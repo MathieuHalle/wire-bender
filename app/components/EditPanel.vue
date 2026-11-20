@@ -6,6 +6,7 @@ import { LOCKED_TITLE, type Tool } from '~/utils/boardView'
 import { blindHint, type Layers } from '~/utils/layers'
 import { MOUNT_SIZES, type MountSize } from '~core/editFeatures'
 import type { BlockKind } from '~/composables/useTools'
+import type { PlaceChoice } from '~/utils/place'
 
 const props = defineProps<{
   canUndo: boolean
@@ -22,6 +23,8 @@ const props = defineProps<{
   breadboard?: boolean
   /** A stripboard: the Cut tool cuts its strips (no other board has it). */
   stripboard?: boolean
+  /** The last part the Place tool set down (the picker's recent list). */
+  lastPlaced?: PlaceChoice | null
 }>()
 const emit = defineEmits<{ undo: [], redo: [] }>()
 
@@ -34,6 +37,7 @@ const TOOLS: { id: Tool, label: string, icon: string, key: string }[] = [
   { id: 'erase', label: 'Erase', icon: 'i-lucide-eraser', key: 'E' },
   { id: 'joint', label: 'Joint', icon: 'i-lucide-circle-dot', key: 'J' },
   { id: 'move', label: 'Move', icon: 'i-lucide-move', key: 'M' },
+  { id: 'place', label: 'Place', icon: 'i-lucide-package-plus', key: 'A' },
   { id: 'cut', label: 'Cut', icon: 'i-lucide-scissors', key: 'C' },
   { id: 'block', label: 'Block', icon: 'i-lucide-square-dashed', key: 'B' }
 ]
@@ -41,6 +45,7 @@ const TOOLS: { id: Tool, label: string, icon: string, key: string }[] = [
 const blockKind = defineModel<BlockKind>('blockKind', { default: 'zone' })
 const blockReason = defineModel<string>('blockReason', { default: 'keep clear' })
 const mountSize = defineModel<MountSize>('mountSize', { default: 'M3' })
+const placeChoice = defineModel<PlaceChoice | null>('placeChoice', { default: null })
 const BLOCK_KINDS = [
   { label: 'No-go zone', value: 'zone' },
   { label: 'Cutout', value: 'cutout' },
@@ -85,6 +90,11 @@ const blind = computed(() => (props.locked ? null : blindHint(tool.value, props.
           @click="(locked && t.id !== 'navigate') || (tool = t.id)"
         />
       </div>
+      <PartPicker
+        v-if="tool === 'place' && !locked"
+        v-model="placeChoice"
+        :last-placed="lastPlaced"
+      />
       <div
         v-if="tool === 'block' && !locked"
         class="mt-2 space-y-2"

@@ -186,8 +186,8 @@ function onLeave() {
 function onClick(ev: MouseEvent) {
   const p = boardPoint(ev)
   if (!p) return
-  // Move and Block act at a point (Block: a mounting hole may sit between holes).
-  if (props.tool === 'move' || props.tool === 'block') return emit('point-click', { col: p.fc, row: p.fr })
+  // Move, Place and Block act at a point (Block: a mounting hole may sit between holes).
+  if (props.tool === 'move' || props.tool === 'block' || props.tool === 'place') return emit('point-click', { col: p.fc, row: p.fr })
   if (props.tool === 'erase') {
     // Between two neighbouring holes along a row or column: that segment.
     const c = Math.round(p.fc)

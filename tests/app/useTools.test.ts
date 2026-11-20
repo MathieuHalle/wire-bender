@@ -773,3 +773,89 @@ describe('the Block tool, changing kind', () => {
     expect(board.value!.board.blocked).toEqual([])
   })
 })
+
+describe('the Place tool', () => {
+  const placeTools = (start: BoardFile = mk({})) => {
+    const f = fakeBoard(start)
+    const t = createTools(f.deps)
+    t.onKeydown(key('a'))
+    return { ...f, t }
+  }
+
+  test('A picks it; a click moves the copy, a second on the same hole places, with the next free ref', () => {
+    const { t, board, applied } = placeTools()
+    expect(t.tool.value).toBe('place')
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(applied).toHaveLength(0)
+    t.placeChoice.value = { entry: 'dip', footprint: 'dip8' }
+    t.onPlaceClick('top', { col: 2.2, row: 1.9 })
+    expect(t.placeView.value?.ref).toBe('U1')
+    expect(applied).toHaveLength(0)
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(applied).toHaveLength(1)
+    expect(board.value!.parts[0]).toMatchObject({ ref: 'U1', footprint: 'dip8', at: 'B2', rotation: 0 })
+    expect(t.lastPlaced.value).toEqual({ entry: 'dip', footprint: 'dip8' })
+    // The tool stays on the same part: the copy is now U2.
+    expect(t.placeView.value?.ref).toBe('U2')
+  })
+
+  test('parts go on the top only', () => {
+    const { t, applied, notes } = placeTools()
+    t.placeChoice.value = { entry: 'dip', footprint: 'dip8' }
+    t.onPlaceClick('bottom', { col: 2, row: 2 })
+    expect(applied).toHaveLength(0)
+    expect(notes.at(-1)).toMatch(/top/)
+  })
+
+  test('R turns and X flips the copy; a refused spot says why and places nothing', () => {
+    const { t, applied, notes } = placeTools()
+    t.placeChoice.value = { entry: 'dip', footprint: 'dip8' }
+    t.onPlaceHover('top', h('B2'))
+    t.onKeydown(key('r'))
+    t.onKeydown(key('x'))
+    expect(t.placeView.value?.part).toMatchObject({ rotation: 90, flip: true })
+    // Turned a quarter, the chip reaches left of column 1.
+    expect(t.placeView.value?.result.reason).toMatch(/off the board/)
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(applied).toHaveLength(0)
+    expect(notes.at(-1)).toMatch(/off the board/)
+  })
+
+  test('a two-lead part: lead a, then lead b along the row; Esc goes back to lead a', () => {
+    const { t, board, applied } = placeTools()
+    t.placeChoice.value = { entry: 'diode', footprint: 'axial' }
+    t.onPlaceHover('top', h('B2'))
+    expect(t.placeView.value?.part).toMatchObject({ at: 'B2', to: 'B5' })
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(t.placing.value.leadA).toEqual(h('B2'))
+    t.onPlaceHover('top', h('B9'))
+    expect(t.placeView.value?.part).toMatchObject({ at: 'B2', to: 'B8' })
+    t.onKeydown(key('Escape'))
+    expect(t.placing.value.leadA).toBeNull()
+    t.onPlaceHover('top', h('B2'))
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    t.onPlaceHover('top', h('F2'))
+    t.onPlaceClick('top', { col: 2, row: 6 })
+    expect(applied).toHaveLength(1)
+    expect(board.value!.parts[0]).toMatchObject({ ref: 'D1', value: '1N4148', at: 'B2', to: 'F2', pins: { a: null, b: null } })
+    expect(t.placing.value.leadA).toBeNull()
+  })
+
+  test('nothing places while locked, and leaving the tool forgets lead a', () => {
+    let locked = false
+    const f = fakeBoard(mk({}))
+    const t = createTools({ ...f.deps, locked: () => locked })
+    t.tool.value = 'place'
+    t.placeChoice.value = { entry: 'resistor', footprint: 'axial' }
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(t.placing.value.leadA).toEqual(h('B2'))
+    locked = true
+    t.onPlaceHover('top', h('B6'))
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(f.applied).toHaveLength(0)
+    locked = false
+    t.tool.value = 'move'
+    expect(t.placing.value).toMatchObject({ leadA: null, target: null })
+  })
+})

@@ -1,6 +1,6 @@
 // The editing tools: pencil (draw trails), erase (cut a segment), joint (toggle a solder
 // joint), move (pick up a part, a wire or a wire end and set it down elsewhere), inspect
-// (no edits), navigate (no edits; every left-drag pans the canvas). Every successful click is one `apply`, so one undo step; a
+// (no edits), navigate (no edits; every left-drag pans the canvas), place (add a part from the library). Every successful click is one `apply`, so one undo step; a
 // rejected edit changes nothing and shows its reason. All edits go through core/edit.
 import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref } from 'vue'
 import type { BoardFile, Side } from '~core/schema'
@@ -10,6 +10,8 @@ import { movePart, moveWire, moveWireEnd, pickAt, type Bend, type MoveResult, ty
 import { holeExists } from '~core/boardShape'
 import { addGridCutout, addMountingHole, addZone, removeFeatureAt, type FeatureEdit, type MountSize } from '~core/editFeatures'
 import { isStripboard } from '~core/strips'
+import { PLACING_START, placePreview, type PlaceChoice, type PlacePreview, type Placing } from '../utils/place'
+import { FOOTPRINTS } from '~core/footprints'
 import type { Tool } from '~/utils/boardView'
 import { stable } from '#shared/yboard'
 import type { LiveBoard } from './useLiveBoard'
@@ -40,7 +42,7 @@ export interface ToolDeps {
 /** A second click this soon on the hole where a drawing just ended is the rest of a double click. */
 const DOUBLE_CLICK_MS = 500
 
-const TOOL_KEYS: Record<string, Tool> = { h: 'navigate', i: 'inspect', p: 'pencil', e: 'erase', j: 'joint', m: 'move', c: 'cut', b: 'block' }
+const TOOL_KEYS: Record<string, Tool> = { h: 'navigate', i: 'inspect', p: 'pencil', e: 'erase', j: 'joint', m: 'move', a: 'place', c: 'cut', b: 'block' }
 
 /** What the Move tool holds: the pick, the side it was picked on, where it would land, how it is turned and bent. */
 export interface Held {
@@ -96,6 +98,17 @@ export function createTools(deps: ToolDeps) {
   const blockReason = ref('keep clear')
   const mountSize = ref<MountSize>('M3')
   const blockStart = ref<Hole | null>(null)
+  /** The Place tool: what the picker chose, where the copy is and how it is turned. */
+  const placeChoice = ref<PlaceChoice | null>(null)
+  const placing = ref<Placing>({ ...PLACING_START })
+  /** The last choice set down (the picker's recent list). */
+  const lastPlaced = ref<PlaceChoice | null>(null)
+  /** The Place copy, on the board as it is now (only in the Place tool). */
+  const placeView: ComputedRef<PlacePreview | null> = computed(() => {
+    const b = deps.board.value
+    return b && tool.value === 'place' ? placePreview(b, placeChoice.value, placing.value) : null
+  })
+  const placingTwoLead = computed(() => !!(placeChoice.value && FOOTPRINTS[placeChoice.value.footprint]?.twoLead))
   /** The held item at its target, on the board as it is now. */
   const preview: ComputedRef<MoveResult | null> = computed(() => {
     const b = deps.board.value
@@ -306,6 +319,74 @@ export function createTools(deps: ToolDeps) {
     }
   }
 
+  /** Place tool: a click on the copy's hole places it (or sets a two-lead part's lead a); elsewhere it moves the copy there. Parts go on the top. */
+  function onPlaceClick(side: Side, point: { col: number, row: number }) {
+    const b = deps.board.value
+    if (!b || tool.value !== 'place' || locked()) return
+    if (side !== 'top') {
+      deps.notify('Parts go on the top side: place them in the top view.')
+      return
+    }
+    if (!placeChoice.value) {
+      deps.notify('Pick a part in the Edit tab first.')
+      return
+    }
+    const hole = { col: Math.round(point.col), row: Math.round(point.row) }
+    if (!holeExists(b.board, hole)) return
+    const s = placing.value
+    if (!s.target || hole.col !== s.target.col || hole.row !== s.target.row) {
+      placing.value = { ...s, target: hole }
+      return
+    }
+    if (placingTwoLead.value && !s.leadA) {
+      placing.value = { ...s, leadA: hole }
+      return
+    }
+    setPart()
+  }
+
+  /** Sets the Place copy down, if allowed; a two-lead part then starts again at lead a. */
+  function setPart() {
+    if (locked()) return
+    const v = placeView.value
+    if (!v) return
+    if (v.result.reason !== null) {
+      message.value = v.result.reason
+      deps.notify(v.result.reason)
+      return
+    }
+    message.value = null
+    if (deps.apply(v.result.board) === false) return deps.notify(`Could not place ${v.ref}: the board is read-only right now.`)
+    lastPlaced.value = placeChoice.value
+    placing.value = { ...placing.value, leadA: null }
+  }
+
+  /** Place tool: the pointer over a top hole moves the copy there. */
+  function onPlaceHover(side: Side, hole: Hole | null) {
+    if (tool.value !== 'place' || side !== 'top' || !hole || locked()) return
+    const t = placing.value.target
+    if (!t || t.col !== hole.col || t.row !== hole.row) placing.value = { ...placing.value, target: hole }
+  }
+
+  /** Place tool: a quarter turn (1 clockwise, -1 counter-clockwise; the top is never mirrored). Lead b, once lead a is set, follows the pointer instead. */
+  function placeTurn(dir: 1 | -1) {
+    if (locked() || placing.value.leadA) return
+    placing.value = { ...placing.value, turns: ((placing.value.turns + (dir === 1 ? 1 : 3)) % 4) as Turns }
+  }
+
+  /** Place tool: mirrors the part (not a two-lead one: its leads are its whole shape). */
+  function placeFlip() {
+    if (locked() || placingTwoLead.value) return
+    placing.value = { ...placing.value, flip: !placing.value.flip }
+  }
+
+  /** Place tool, Esc: a two-lead part goes back to lead a; true when there was one to go back from. */
+  function placeBack(): boolean {
+    if (!placing.value.leadA) return false
+    placing.value = { ...placing.value, leadA: null }
+    return true
+  }
+
   /** Puts the held thing back: nothing changes. */
   function cancel() {
     held.value = null
@@ -356,6 +437,15 @@ export function createTools(deps: ToolDeps) {
         return
       }
     }
+    if (tool.value === 'place' && placeChoice.value) {
+      if (e.key === 'Escape' && placeBack()) return
+      if (key === 'r') return placeTurn(1)
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault()
+        return placeTurn(e.key === 'ArrowRight' ? 1 : -1)
+      }
+      if (key === 'x') return placeFlip()
+    }
     if (e.key === 'Escape') {
       endDrawing()
       blockStart.value = null
@@ -377,6 +467,11 @@ export function createTools(deps: ToolDeps) {
     endDrawing()
     blockStart.value = null
     cancel()
+    placing.value = { ...PLACING_START }
+  }, { flush: 'sync' })
+  // A new choice starts at its lead a, turned as the last one was.
+  watch(placeChoice, () => {
+    placing.value = { ...placing.value, leadA: null, flip: false }
   }, { flush: 'sync' })
   // Undo, a reload or an outside edit can take the drawn trail away.
   watch(deps.board, (b) => {
@@ -397,7 +492,8 @@ export function createTools(deps: ToolDeps) {
   return {
     tool, drawing, message, onHoleClick, onSegmentClick, addJoint, addCut, endDrawing, onKeydown,
     held, preview, onMoveClick, onMoveHover, rotate, switchBend, place, cancel,
-    blockKind, blockReason, mountSize, blockStart, onBlockPoint
+    blockKind, blockReason, mountSize, blockStart, onBlockPoint,
+    placeChoice, placing, placeView, placingTwoLead, lastPlaced, onPlaceClick, onPlaceHover, placeTurn, placeFlip, placeBack, setPart
   }
 }
 

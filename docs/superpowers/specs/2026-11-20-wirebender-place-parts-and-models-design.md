@@ -91,13 +91,13 @@ appears in the picker without touching the app.
   come first (remembered per browser).
 - **Parts with a footprint**: a copy follows the pointer on the top view, snapped by pin 1,
   red with the reason when not allowed. `R` / `→` turn it clockwise, `←` counter-clockwise,
-  `F` flips it. Click sets it down.
+  `X` flips it (KiCad's mirror key; `F` already frames top and bottom). Click sets it down.
 - **Two-lead parts** (axial, LED, electrolytic, disc cap, polyfuse): the first click sets
   lead `a`; then lead `b` follows the pointer along that row or column, held between the
   footprint's `minSpan` and `maxSpan`; the second click sets it. `Esc` goes back to lead `a`.
 - After a placement the tool stays on the same footprint, so a row of resistors is a row of
   clicks. `Esc` with nothing held leaves the picker choice as it is.
-- Touch (iPad): the Move tool's button bar (turn left, turn right, flip, cancel).
+- Touch (iPad): a bar like the Move tool's: Rotate, Flip, Place (Lead a here), Back.
 
 ### Inspect: the part card
 
