@@ -105,22 +105,30 @@ export function movePart(board: BoardFile, ref: string, p: Placement): MoveResul
     legFolds: board.legFolds.map(f => (f.lead.startsWith(prefix) ? { ...f, to: mapName(f.to, p) } : f))
   }
 
-  const pins = placePart(moved.parts[idx]!).pins.map(x => x.hole)
-  const folds = moved.legFolds.filter(f => f.lead.startsWith(prefix)).map(f => parseHole(f.to))
-  const holes: Hole[] = [...pins, ...folds]
-  const off = (h: Hole) => !holeExists(board.board, h)
-  if (pins.some(off)) return { board: moved, reason: offBoard }
-  if (folds.some(off)) return { board: moved, reason: foldOff }
+  return { board: moved, reason: placementReason(moved, ref, partConflicts(board, ref)) }
+}
 
-  for (const h of holes)
+/**
+ * Why the part `ref` can't sit where it is on `board` (null: it can): a pin or one of its leg
+ * folds off the board or on a blocked hole, or a conflict with another part that is not in
+ * `before` (the conflicts it had already). Move and Place share it, so they refuse alike.
+ */
+export function placementReason(board: BoardFile, ref: string, before: ReadonlySet<string>): string | null {
+  const prefix = `${ref}.`
+  const pins = placePart(board.parts.find(x => x.ref === ref)!).pins.map(x => x.hole)
+  const folds = board.legFolds.filter(f => f.lead.startsWith(prefix)).map(f => parseHole(f.to))
+  const off = (h: Hole) => !holeExists(board.board, h)
+  if (pins.some(off)) return `${ref} would be off the board.`
+  if (folds.some(off)) return `${ref}'s folded leg would be off the board.`
+
+  for (const h of [...pins, ...folds])
     for (const b of board.board.blocked)
       if (b.holes.some(n => holeKey(parseHole(n)) === holeKey(h)))
-        return { board: moved, reason: `Hole ${holeName(h)} is blocked: ${b.reason}` }
+        return `Hole ${holeName(h)} is blocked: ${b.reason}`
 
-  const before = partConflicts(board, ref)
-  for (const key of partConflicts(moved, ref))
-    if (!before.has(key)) return { board: moved, reason: message(moved, ref, key) }
-  return { board: moved, reason: null }
+  for (const key of partConflicts(board, ref))
+    if (!before.has(key)) return message(board, ref, key)
+  return null
 }
 
 const blockedReason = (board: BoardFile, h: Hole): string | null => {
