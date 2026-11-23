@@ -93,7 +93,8 @@ const {
   tool, drawing, onHoleClick, onSegmentClick, addJoint, addCut, endDrawing,
   held, preview, onMoveClick, onMoveHover, rotate, switchBend, place, cancel,
   blockKind, blockReason, mountSize, blockStart, onBlockPoint,
-  placeChoice, placing, placeView, placingTwoLead, lastPlaced, onPlaceClick, onPlaceHover, placeTurn, placeFlip, placeBack
+  placeChoice, placing, placeView, placingTwoLead, lastPlaced, onPlaceClick, onPlaceHover, placeTurn, placeFlip, placeBack,
+  selected, onInspectClick, editSelected, deleteSelected
 } = useTools(live, {
   locked: () => lockedTitle.value !== null,
   paused: () => lockedTitle.value === PAUSED_TITLE,
@@ -332,6 +333,16 @@ onMounted(() => {
 })
 onBeforeUnmount(() => coarseQuery?.removeEventListener?.('change', onCoarse))
 /** The touch bar's buttons for what is held: Rotate (a part, a whole wire), Switch bend (a laid-wire end). */
+/** The part selected in Inspect, as it is on the live board now (its card). */
+const selectedPart = computed(() => (selected.value ? live.board.value?.parts.find(p => p.ref === selected.value) ?? null : null))
+// Selecting a part opens the Edit tab, where its card is.
+watch(selected, (r) => {
+  if (r) {
+    panel.value.open = true
+    panel.value.tab = 'edit'
+  }
+})
+
 /** The Place tool's buttons on a touch screen, while its copy shows: Rotate, Flip, Place (or Lead a here), Back. */
 const placeBar = computed(() => (coarse.value && tool.value === 'place' && placeView.value && lockedTitle.value === null
   ? {
@@ -380,7 +391,11 @@ const sideEvents = Object.fromEntries((['top', 'bottom'] as const).map(s => [s, 
     if (tool.value === 'move' && hoverMovesTarget(pointerType)) onMoveHover(s, h)
     if (tool.value === 'place' && hoverMovesTarget(pointerType)) onPlaceHover(s, h)
   },
-  point: (p: { col: number, row: number }) => (tool.value === 'block' ? onBlockPoint(p) : tool.value === 'place' ? onPlaceClick(s, p) : onMoveClick(s, p)),
+  point: (p: { col: number, row: number }) => (tool.value === 'block'
+    ? onBlockPoint(p)
+    : tool.value === 'place'
+      ? onPlaceClick(s, p)
+      : tool.value === 'inspect' ? onInspectClick(s, p) : onMoveClick(s, p)),
   hole: (h: Hole) => (tool.value === 'joint' && editsHidden(s, h)) || onHoleClick(s, h),
   segment: (a: Hole, b: Hole) => (tool.value === 'erase' && editsHidden(s, a, b)) || onSegmentClick(s, a, b)
 }])) as Record<Side, { hover(h: Hole | null, pointerType: string | null): void, point(p: { col: number, row: number }): void, hole(h: Hole): void, segment(a: Hole, b: Hole): void }>
@@ -810,6 +825,7 @@ const sideTitle = (s: Side) => (s === 'top'
                   :hidden="hiddenSet"
                   :highlight-lit="litItem"
                   :moving="moving[f.id]"
+                  :selected-ref="selected"
                   @hover="sideEvents[f.id].hover"
                   @point-click="sideEvents[f.id].point"
                   @hole-click="sideEvents[f.id].hole"
@@ -948,6 +964,7 @@ const sideTitle = (s: Side) => (s === 'top'
             v-model:mount-size="mountSize"
             v-model:place-choice="placeChoice"
             :last-placed="lastPlaced"
+            :selected-part="selectedPart"
             :layers="layers"
             :can-undo="canUndo"
             :can-redo="canRedo"
@@ -956,6 +973,9 @@ const sideTitle = (s: Side) => (s === 'top'
             :view-only="viewOnly"
             :breadboard="board?.board.type === 'breadboard'"
             :stripboard="!!board && isStripboard(board.board)"
+            @edit-part="(f, done) => done(editSelected(f))"
+            @delete-part="deleteSelected()"
+            @close-part="selected = null"
             @undo="cancel(); undo()"
             @redo="cancel(); redo()"
           />

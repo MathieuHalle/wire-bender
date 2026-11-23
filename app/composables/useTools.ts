@@ -12,6 +12,7 @@ import { addGridCutout, addMountingHole, addZone, removeFeatureAt, type FeatureE
 import { isStripboard } from '~core/strips'
 import { PLACING_START, placePreview, type PlaceChoice, type PlacePreview, type Placing } from '../utils/place'
 import { FOOTPRINTS } from '~core/footprints'
+import { deletePart, editPart, type PartEdit, type PartFields } from '~core/placeParts'
 import type { Tool } from '~/utils/boardView'
 import { stable } from '#shared/yboard'
 import type { LiveBoard } from './useLiveBoard'
@@ -109,6 +110,8 @@ export function createTools(deps: ToolDeps) {
     return b && tool.value === 'place' ? placePreview(b, placeChoice.value, placing.value) : null
   })
   const placingTwoLead = computed(() => !!(placeChoice.value && FOOTPRINTS[placeChoice.value.footprint]?.twoLead))
+  /** Inspect: the part whose card is open (its ref). */
+  const selected = ref<string | null>(null)
   /** The held item at its target, on the board as it is now. */
   const preview: ComputedRef<MoveResult | null> = computed(() => {
     const b = deps.board.value
@@ -387,6 +390,52 @@ export function createTools(deps: ToolDeps) {
     return true
   }
 
+  /** Inspect: a click on a part (top view, as drawn) selects it; anywhere else clears the selection. */
+  function onInspectClick(side: Side, point: { col: number, row: number }) {
+    const b = deps.board.value
+    if (!b || tool.value !== 'inspect') return
+    const pick = pickAt(pickable(b), side, point)
+    selected.value = pick?.kind === 'part' ? pick.ref : null
+  }
+
+  /** Applies a part card edit; false (and why) when refused or read-only. */
+  function takePart(r: PartEdit, current: BoardFile): r is Extract<PartEdit, { ok: true }> {
+    if (locked()) return false
+    if (!r.ok) {
+      message.value = r.reason
+      deps.notify(r.reason)
+      return false
+    }
+    message.value = null
+    return r.board === current || deps.apply(r.board) !== false
+  }
+
+  /** The part card: changes the selected part's ref, value or label (one edit). A rename keeps it selected. */
+  function editSelected(fields: PartFields): boolean {
+    const b = deps.board.value
+    const ref = selected.value
+    if (!b || !ref) return false
+    const r = editPart(b, ref, fields)
+    const renamed = r.ok ? r.board.parts.find(p => !b.parts.includes(p))?.ref : undefined
+    // Select the new name first: the board watcher must not take the rename for a deletion.
+    if (renamed && renamed !== ref) selected.value = renamed
+    if (takePart(r, b)) return true
+    selected.value = ref
+    return false
+  }
+
+  /** Deletes the selected part (the card's Delete, or the Delete key). */
+  function deleteSelected() {
+    const b = deps.board.value
+    const ref = selected.value
+    if (!b || !ref) return
+    const r = deletePart(b, ref)
+    if (!r.ok) return void takePart(r, b)
+    selected.value = null
+    if (takePart(r, b)) deps.notify(`Deleted ${ref}. Ctrl/Cmd+Z brings it back.`)
+    else selected.value = ref
+  }
+
   /** Puts the held thing back: nothing changes. */
   function cancel() {
     held.value = null
@@ -437,6 +486,16 @@ export function createTools(deps: ToolDeps) {
         return
       }
     }
+    if (tool.value === 'inspect' && selected.value) {
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        return deleteSelected()
+      }
+      if (e.key === 'Escape') {
+        selected.value = null
+        return
+      }
+    }
     if (tool.value === 'place' && placeChoice.value) {
       if (e.key === 'Escape' && placeBack()) return
       if (key === 'r') return placeTurn(1)
@@ -468,6 +527,7 @@ export function createTools(deps: ToolDeps) {
     blockStart.value = null
     cancel()
     placing.value = { ...PLACING_START }
+    selected.value = null
   }, { flush: 'sync' })
   // A new choice starts at its lead a, turned as the last one was.
   watch(placeChoice, () => {
@@ -475,6 +535,12 @@ export function createTools(deps: ToolDeps) {
   }, { flush: 'sync' })
   // Undo, a reload or an outside edit can take the drawn trail away.
   watch(deps.board, (b) => {
+    // The selected part was deleted (undo, another device): its card closes.
+    const sel = selected.value
+    if (sel && !b?.parts.some(p => p.ref === sel)) {
+      selected.value = null
+      if (b) deps.notify(`${sel} is gone (deleted, renamed or undone).`)
+    }
     const d = drawing.value
     const gone = d && (d.jumper ? !d.start && !b?.wires.some(w => w.id === d.trailId) : !b?.trails.some(t => t.id === d.trailId))
     if (gone) drawing.value = null
@@ -493,6 +559,7 @@ export function createTools(deps: ToolDeps) {
     tool, drawing, message, onHoleClick, onSegmentClick, addJoint, addCut, endDrawing, onKeydown,
     held, preview, onMoveClick, onMoveHover, rotate, switchBend, place, cancel,
     blockKind, blockReason, mountSize, blockStart, onBlockPoint,
+    selected, onInspectClick, editSelected, deleteSelected,
     placeChoice, placing, placeView, placingTwoLead, lastPlaced, onPlaceClick, onPlaceHover, placeTurn, placeFlip, placeBack, setPart
   }
 }

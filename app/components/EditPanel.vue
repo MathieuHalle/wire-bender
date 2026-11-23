@@ -7,6 +7,8 @@ import { blindHint, type Layers } from '~/utils/layers'
 import { MOUNT_SIZES, type MountSize } from '~core/editFeatures'
 import type { BlockKind } from '~/composables/useTools'
 import type { PlaceChoice } from '~/utils/place'
+import type { Part } from '~core/schema'
+import type { PartFields } from '~core/placeParts'
 
 const props = defineProps<{
   canUndo: boolean
@@ -25,8 +27,16 @@ const props = defineProps<{
   stripboard?: boolean
   /** The last part the Place tool set down (the picker's recent list). */
   lastPlaced?: PlaceChoice | null
+  /** The part selected in Inspect: its card shows above the tools. */
+  selectedPart?: Part | null
 }>()
-const emit = defineEmits<{ undo: [], redo: [] }>()
+const emit = defineEmits<{
+  'undo': []
+  'redo': []
+  'edit-part': [fields: PartFields, done: (ok: boolean) => void]
+  'delete-part': []
+  'close-part': []
+}>()
 
 const tool = defineModel<Tool>('tool', { required: true })
 
@@ -67,6 +77,15 @@ const blind = computed(() => (props.locked ? null : blindHint(tool.value, props.
 
 <template>
   <div class="space-y-4 text-sm">
+    <PartCard
+      v-if="selectedPart"
+      :part="selectedPart"
+      :locked="locked"
+      :locked-title="lockTitle"
+      @edit="(f, done) => emit('edit-part', f, done)"
+      @delete="emit('delete-part')"
+      @close="emit('close-part')"
+    />
     <section>
       <h2 class="mb-2 text-lg font-medium">
         Tools

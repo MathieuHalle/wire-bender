@@ -859,3 +859,62 @@ describe('the Place tool', () => {
     expect(t.placing.value).toMatchObject({ leadA: null, target: null })
   })
 })
+
+describe('Inspect: the selected part', () => {
+  const start = () => mk({ parts: [{ ...axial('R1', 'B2', 'B5', null), value: '10k' }], legFolds: [{ lead: 'R1.a', to: 'C2' }] })
+
+  test('a click on a part selects it; elsewhere clears it', () => {
+    const f = fakeBoard(start())
+    const t = createTools(f.deps)
+    t.onInspectClick('top', { col: 3.5, row: 2 })
+    expect(t.selected.value).toBe('R1')
+    t.onInspectClick('top', { col: 8, row: 8 })
+    expect(t.selected.value).toBeNull()
+  })
+
+  test('a rename keeps it selected and moves its leg folds; a refused one says why', () => {
+    const f = fakeBoard(start())
+    const t = createTools(f.deps)
+    t.selected.value = 'R1'
+    expect(t.editSelected({ ref: 'R9' })).toBe(true)
+    expect(t.selected.value).toBe('R9')
+    expect(f.board.value!.legFolds).toEqual([{ lead: 'R9.a', to: 'C2' }])
+    expect(f.notes).toEqual([])
+    expect(t.editSelected({ ref: 'R 2' })).toBe(false)
+    expect(t.selected.value).toBe('R9')
+    expect(f.notes.at(-1)).toMatch(/space/)
+    // Nothing changed: no undo step.
+    expect(t.editSelected({ value: '10k' })).toBe(true)
+    expect(f.applied).toHaveLength(1)
+  })
+
+  test('Delete removes it, undo brings it back; a part deleted elsewhere closes the card', () => {
+    const f = fakeBoard(start())
+    const t = createTools(f.deps)
+    t.selected.value = 'R1'
+    t.onKeydown(key('Delete'))
+    expect(f.board.value!.parts).toEqual([])
+    expect(f.board.value!.legFolds).toEqual([])
+    expect(t.selected.value).toBeNull()
+    expect(f.notes.at(-1)).toMatch(/Deleted R1/)
+    f.deps.undo()
+    expect(f.board.value!.parts).toHaveLength(1)
+    t.selected.value = 'R1'
+    f.board.value = mk({})
+    expect(t.selected.value).toBeNull()
+    expect(f.notes.at(-1)).toMatch(/R1 is gone/)
+  })
+
+  test('nothing is deleted while locked or typing', () => {
+    let locked = true
+    const f = fakeBoard(start())
+    const t = createTools({ ...f.deps, locked: () => locked })
+    t.selected.value = 'R1'
+    t.onKeydown(key('Delete'))
+    t.deleteSelected()
+    expect(f.board.value!.parts).toHaveLength(1)
+    locked = false
+    t.onKeydown(key('Backspace', { target: { tagName: 'INPUT' } }))
+    expect(f.board.value!.parts).toHaveLength(1)
+  })
+})

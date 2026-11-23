@@ -54,7 +54,9 @@ const props = withDefaults(defineProps<{
    * `ghost`.
    */
   moving?: Moving | null
-}>(), { layers: () => ({ ...ALL_LAYERS }), hidden: () => new Set<string>(), highlightLit: null, moving: null, mirror: 'none', highlightNet: null, hoverHole: null, tool: 'inspect', conn: undefined, placed: undefined, drawFrom: null, markHoles: () => [] })
+  /** The part selected in Inspect: outlined. */
+  selectedRef?: string | null
+}>(), { layers: () => ({ ...ALL_LAYERS }), hidden: () => new Set<string>(), highlightLit: null, moving: null, selectedRef: null, mirror: 'none', highlightNet: null, hoverHole: null, tool: 'inspect', conn: undefined, placed: undefined, drawFrom: null, markHoles: () => [] })
 
 const emit = defineEmits<{
   'hole-click': [hole: Hole]
@@ -186,8 +188,8 @@ function onLeave() {
 function onClick(ev: MouseEvent) {
   const p = boardPoint(ev)
   if (!p) return
-  // Move, Place and Block act at a point (Block: a mounting hole may sit between holes).
-  if (props.tool === 'move' || props.tool === 'block' || props.tool === 'place') return emit('point-click', { col: p.fc, row: p.fr })
+  // Move, Place, Inspect (select a part) and Block act at a point (Block: a mounting hole may sit between holes).
+  if (props.tool === 'move' || props.tool === 'block' || props.tool === 'place' || props.tool === 'inspect') return emit('point-click', { col: p.fc, row: p.fr })
   if (props.tool === 'erase') {
     // Between two neighbouring holes along a row or column: that segment.
     const c = Math.round(p.fc)
@@ -321,6 +323,7 @@ const ringed = computed(() => {
           :lit="lit"
           :placed="drawnParts"
           :dim-key="moving?.key"
+          :selected-ref="selectedRef"
         />
         <BoardWires
           v-if="layers.wires"
