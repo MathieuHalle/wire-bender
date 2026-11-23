@@ -76,6 +76,14 @@ export const CATALOGUE: CatalogueEntry[] = [
     sizes: BUTTON_HEIGHTS.map(h => size(`button-6x6-h${h}`, `${h} mm tall`)), defaultFootprint: 'button-6x6-h5'
   }),
   entry({
+    id: 'nano', name: 'Arduino Nano', category: 'Modules', prefix: 'A',
+    sizes: [size('module-nano', 'On its pins'), size('module-nano-socket', 'In female headers')]
+  }),
+  entry({
+    id: 'pico', name: 'Raspberry Pi Pico', category: 'Modules', prefix: 'A',
+    sizes: [size('module-pico', 'On its pins'), size('module-pico-socket', 'In female headers')]
+  }),
+  entry({
     id: 'relay', name: 'Relay', category: 'Relays', prefix: 'K',
     sizes: [size('relay-g5v2', 'Omron G5V-2 (DPDT)'), size('relay-srd', 'Songle SRD (SPDT, bend to fit)')]
   })

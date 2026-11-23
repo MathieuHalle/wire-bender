@@ -1,4 +1,4 @@
-import { bodyHeightMm, isDiodePart, CAP_ELEC_BASE_MM, TO92_LIFT_MM, DIP_SOCKET_LIFT_MM, DIP_SOCKET_RIM_MM, FOOTPRINT_PITCH_MM, TAB_PLATE_MM, tabPlateMm, type PlacedPart, type Rect } from '../footprints'
+import { bodyHeightMm, isDiodePart, MODULE_PCB_MM, MODULE_SOCKET_LIFT_MM, MODULE_SPACER_MM, CAP_ELEC_BASE_MM, TO92_LIFT_MM, DIP_SOCKET_LIFT_MM, DIP_SOCKET_RIM_MM, FOOTPRINT_PITCH_MM, TAB_PLATE_MM, tabPlateMm, type PlacedPart, type Rect } from '../footprints'
 import { holeMm } from '../holes'
 import {
   BOARD_BOTTOM_Y, COLORS, LEG_DIAMETER_MM, LEG_END_Y, LEG_FOLD_Y, SOLDER_BASE_DIAMETER_MM, SOLDER_HEIGHT_MM
@@ -171,6 +171,41 @@ function cornerNear(r: Rect, q: XZ, inset: number): XZ {
   return {
     x: q.x < c.x ? r.x + inset : r.x + r.w - inset,
     z: q.z < c.z ? r.y + inset : r.y + r.h - inset
+  }
+}
+
+/** What sits on a module's PCB, in its own frame: `s` mm down the pin-1 column from pin 1, `t` mm across toward the other row. */
+interface ModuleLook {
+  pcb: string
+  /** The USB socket, at the end of the PCB past pin 1 (`near`) or past the last pin of that column (`far`). */
+  usb: { end: 'near' | 'far', w: number, d: number, h: number }
+  /** Chips and the like: centre (s, t), size along s and across, height above the PCB, colour, metal. */
+  parts: { s: number, t: number, ls: number, lt: number, h: number, color: string, metal?: boolean }[]
+}
+const MODULE_LOOKS: Record<'module-nano' | 'module-pico', ModuleLook> = {
+  // Pins 0..35.56 down the column, the rows 15.24 apart; the USB end is past pin 15.
+  'module-nano': {
+    pcb: '#1d4f9a',
+    usb: { end: 'far', w: 7.6, d: 9.2, h: 4.0 },
+    parts: [
+      { s: 15, t: 7.62, ls: 7, lt: 7, h: 1.2, color: '#1d1f21' }, // ATmega328P
+      { s: 27.5, t: 7.62, ls: 10, lt: 5.3, h: 1.5, color: '#1d1f21' }, // the USB chip
+      { s: 6, t: 7.62, ls: 3, lt: 6, h: 1.8, color: '#e8e8e8' }, // reset button
+      { s: 3, t: 4, ls: 4.5, lt: 3.5, h: 1.4, color: '#1d1f21' }, // regulator
+      ...[3.2, 5.2, 7.2, 9.2].map(t => ({ s: 21.5, t: t + 2.4, ls: 1.2, lt: 0.8, h: 0.6, color: '#f2f2e6' })) // LEDs
+    ]
+  },
+  // Pins 0..48.26 down the column, the rows 17.78 apart; the USB end is past pin 1.
+  'module-pico': {
+    pcb: '#2a7a3c',
+    usb: { end: 'near', w: 7.5, d: 5.6, h: 2.7 },
+    parts: [
+      { s: 24, t: 8.89, ls: 7, lt: 7, h: 0.9, color: '#1d1f21' }, // RP2040
+      { s: 34, t: 8.89, ls: 5.3, lt: 6, h: 1.0, color: '#1d1f21' }, // flash
+      { s: 30, t: 13, ls: 3.2, lt: 2.5, h: 0.8, color: '#c0c4c8', metal: true }, // crystal
+      { s: 9, t: 4.5, ls: 4.5, lt: 3.5, h: 1.6, color: '#e8e8e8' }, // BOOTSEL
+      { s: 6.5, t: 13.5, ls: 1.2, lt: 0.8, h: 0.6, color: '#3fd060' } // LED
+    ]
   }
 }
 
@@ -573,6 +608,52 @@ export function partPrims(
       const p1 = pinNamed('1')
       const bw = halfAlong(r, f) - wall / 2
       out.push(axisBox({ x: p1.x * Math.abs(f.z) + (c.x - f.x * bw) * Math.abs(f.x), z: p1.z * Math.abs(f.x) + (c.z - f.z * bw) * Math.abs(f.z) }, along, 0.6, 0.4, h, h + MARK_MM, COLORS.markDark, body))
+      break
+    }
+    case 'module-nano':
+    case 'module-pico': {
+      // A small board on pins: its header plastic (and the female headers it plugs into), the
+      // PCB, the posts through it with their solder, the USB socket at its end and its chips.
+      const look = MODULE_LOOKS[fp.shape]
+      const n = pins.length / 2
+      const p1 = pinXZ(pins[0]!)
+      const down = leadAxis(p1, pinXZ(pins[n - 1]!)).u
+      const across = leadAxis(p1, pinXZ(pins[2 * n - 1]!)).u
+      const colLen = (n - 1) * FOOTPRINT_PITCH_MM
+      const rowGap = Math.hypot(pinXZ(pins[2 * n - 1]!).x - p1.x, pinXZ(pins[2 * n - 1]!).z - p1.z)
+      /** A rect in the module's frame, s0..s1 down the column and t0..t1 across, as a board rect. */
+      const local = (s0: number, s1: number, t0: number, t1: number): Rect => {
+        const pts = [[s0, t0], [s1, t1]].map(([sv, tv]) => ({ x: p1.x + down.x * sv! + across.x * tv!, z: p1.z + down.z * sv! + across.z * tv! }))
+        const x = Math.min(pts[0]!.x, pts[1]!.x)
+        const y = Math.min(pts[0]!.z, pts[1]!.z)
+        return { x, y, w: Math.abs(pts[1]!.x - pts[0]!.x), h: Math.abs(pts[1]!.z - pts[0]!.z) }
+      }
+      const lift = fp.module?.socket ? MODULE_SOCKET_LIFT_MM : 0
+      const pcb0 = lift + MODULE_SPACER_MM
+      const pcb1 = pcb0 + MODULE_PCB_MM
+      const half = FOOTPRINT_PITCH_MM / 2
+      for (const t of [0, rowGap]) {
+        if (lift) out.push(rectBox(local(-half, colLen + half, t - half, t + half), 0, lift, COLORS.socket, body))
+        out.push(rectBox(local(-half, colLen + half, t - 1.25, t + 1.25), lift, pcb0, COLORS.black, body))
+      }
+      out.push(rectBox(r, pcb0, pcb1, look.pcb, body))
+      for (const pin of pins) {
+        const q = pinXZ(pin)
+        out.push({ kind: 'box', center: [q.x, (lift + pcb1 + 0.6) / 2, q.z], size: [HEADER_POST_MM, pcb1 + 0.6 - lift, HEADER_POST_MM], color: COLORS.headerPin, metal: true, tag: body })
+        out.push({ kind: 'cylinder', a: [q.x, pcb1, q.z], b: [q.x, pcb1 + 0.15, q.z], radius: 0.85, color: COLORS.solder, metal: true, tag: body })
+      }
+      // The PCB in the module frame: s from its pin-1 end to the other, centred across the rows.
+      const sOf = (k: number) => (r.x + r.w / 2 - p1.x) * down.x + (r.y + r.h / 2 - p1.z) * down.z + k * (Math.abs(down.x) * r.w + Math.abs(down.z) * r.h) / 2
+      const sNear = sOf(-1)
+      const sFar = sOf(1)
+      const u = look.usb
+      const [us0, us1] = u.end === 'near' ? [sNear, sNear + u.d] : [sFar - u.d, sFar]
+      out.push({ ...rectBox(local(us0, us1, rowGap / 2 - u.w / 2, rowGap / 2 + u.w / 2), pcb1, h, COLORS.usbShell, body), metal: true })
+      for (const c of look.parts)
+        out.push({ ...rectBox(local(c.s - c.ls / 2, c.s + c.ls / 2, c.t - c.lt / 2, c.t + c.lt / 2), pcb1, pcb1 + c.h, c.color, body), ...(c.metal ? { metal: true } : {}) })
+      // Pin 1: a square pad (the others are round), its corners showing round the solder.
+      out.push(rectBox(local(-0.85, 0.85, -0.85, 0.85), pcb1, pcb1 + MARK_MM, COLORS.markLight, body))
+      allStraight(0)
       break
     }
     case 'button': {

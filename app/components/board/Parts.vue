@@ -129,7 +129,8 @@ const parts = computed(() => props.placed.map((p) => {
     pins: p.pins.map(pin => ({
       id: `lead:${p.part.ref}.${pin.name}`,
       ...g.pt(pin.hole),
-      square: p.fp.mark === 'pin1' && pin.name === '1',
+      // Pin 1, or a module's first pin (its pins are named as printed: D1/TX, GP0).
+      square: p.fp.mark === 'pin1' && (pin.name === '1' || (!!p.fp.module && pin === p.pins[0])),
       color: ink(pin.net ? netColor(props.board, pin.net) : '#ffffff'),
       nc: !pin.net
     }))

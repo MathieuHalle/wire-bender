@@ -51,6 +51,8 @@ export const COLORS = {
   diodeStripe: '#9aa0a6',
   capDisc: '#d9822b',
   socket: '#2b2d30',
+  /** A USB socket's tin shell. */
+  usbShell: '#c3c7cb',
   /** A JST connector's nylon housing. */
   jstHousing: '#ece4cf',
   rubber: '#2a2a2a',

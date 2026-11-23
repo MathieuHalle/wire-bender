@@ -46,11 +46,14 @@ export interface Footprint {
    * `pins` are those snapped to the nearest holes. See `pinFitMm`.
    */
   padsMm?: Record<string, { x: number, y: number }>
+  /** A module (a small board on pins): plugged into female headers, or soldered on its own male pins. */
+  module?: { socket: boolean }
 }
 
 export type FootprintShape
   = | 'relay-g5v2' | 'to220' | 'dip' | 'terminal' | 'header' | 'socket' | 'polyfuse' | 'axial' | 'cap-disc'
     | 'led' | 'cap-elec' | 'to92' | 'button' | 'trimmer-3296w' | 'trimmer-3362p' | 'relay-srd' | 'jst-xh'
+    | 'module-nano' | 'module-pico'
 
 /** An axis-aligned unit vector, x right, y down. */
 export interface Dir { dx: number, dy: number }
@@ -274,6 +277,59 @@ function jstXhFp(n: number): Footprint {
   }
 }
 
+/** A module's PCB sits on its male headers' plastic, this high; in female headers that much higher again. */
+export const MODULE_SPACER_MM = 2.5
+export const MODULE_PCB_MM = 1.6
+export const MODULE_SOCKET_LIFT_MM = HEADER_HEIGHT_MM
+/** The tallest thing on top of each module's PCB (its USB socket), mm. */
+const MODULE_TOP_MM = { nano: 4.0, pico: 2.7 }
+
+/** Power and ground pins of a module, by name. */
+const MODULE_PWR = /^(GND\d*|AGND|VIN|5V|3V3|VSYS|VBUS)$/
+
+/**
+ * A module with `left` pins down one column from pin 1 and `right` pins up the other,
+ * `rows` holes across (counter-clockwise seen from the top, as a DIP). Its PCB, `w` x `l`,
+ * is centred across the rows and reaches `before` mm past pin 1's end. Pin names are the
+ * silkscreen's; a name printed twice gets its pin number (GND4, GND29).
+ */
+function moduleFp(id: string, name: string, shape: FootprintShape, left: string[], right: string[], rows: number,
+  pcb: { w: number, l: number, before: number }, top: number, socket: boolean): Footprint {
+  const n = left.length
+  const pins = [
+    ...left.map((nm, i) => ({ name: nm, dx: 0, dy: i })),
+    ...right.map((nm, i) => ({ name: nm, dx: rows, dy: n - 1 - i }))
+  ].map(pin => (MODULE_PWR.test(pin.name) ? { ...pin, role: 'pwr' as const } : pin))
+  return {
+    id: `${id}${socket ? '-socket' : ''}`, name: `${name}${socket ? ', in female headers' : ''}`,
+    pins,
+    body: {
+      rect: { x: (rows * PITCH) / 2 - pcb.w / 2, y: -pcb.before, w: pcb.w, h: pcb.l },
+      heightMm: (socket ? MODULE_SOCKET_LIFT_MM : 0) + MODULE_SPACER_MM + MODULE_PCB_MM + top, side: 'top'
+    },
+    shape, mark: 'pin1', module: { socket }
+  }
+}
+
+const range1 = (from: number, to: number, f: (i: number) => string) => range(from, to).map(f)
+/**
+ * Arduino Nano (KiCad's Arduino_Nano): pin 1 D1/TX, down to D12 (pin 15); D13 (16) beside it
+ * at the USB end, up to VIN (30). Rows 0.6" apart; the PCB 18 x 43.2, the USB end 5.08 past
+ * pin 15 and the other 2.54 past pin 1.
+ */
+const NANO = (socket: boolean) => moduleFp('module-nano', 'Arduino Nano', 'module-nano',
+  ['D1/TX', 'D0/RX', 'RESET3', 'GND4', ...range1(2, 12, i => `D${i}`)],
+  ['D13', '3V3', 'AREF', ...range1(0, 7, i => `A${i}`), '5V', 'RESET28', 'GND29', 'VIN'],
+  6, { w: 18, l: 43.18, before: 2.54 }, MODULE_TOP_MM.nano, socket)
+/**
+ * Raspberry Pi Pico (its datasheet's pinout): pin 1 GP0 at the USB end, down to GP15 (20);
+ * GP16 (21) beside it, up to VBUS (40). Rows 0.7" apart; the PCB 21 x 51, centred on the pins.
+ */
+const PICO_LEFT = ['GP0', 'GP1', 'GND3', 'GP2', 'GP3', 'GP4', 'GP5', 'GND8', 'GP6', 'GP7', 'GP8', 'GP9', 'GND13', 'GP10', 'GP11', 'GP12', 'GP13', 'GND18', 'GP14', 'GP15']
+const PICO_RIGHT = ['GP16', 'GP17', 'GND23', 'GP18', 'GP19', 'GP20', 'GP21', 'GND28', 'GP22', 'RUN', 'GP26', 'GP27', 'AGND', 'GP28', 'ADC_VREF', '3V3', '3V3_EN', 'GND38', 'VSYS', 'VBUS']
+const PICO = (socket: boolean) => moduleFp('module-pico', 'Raspberry Pi Pico', 'module-pico', PICO_LEFT, PICO_RIGHT,
+  7, { w: 21, l: 51, before: (51 - 19 * PITCH) / 2 }, MODULE_TOP_MM.pico, socket)
+
 const FAMILIES: Footprint[] = [
   RELAY_SRD,
   TO92,
@@ -286,7 +342,8 @@ const FAMILIES: Footprint[] = [
   ...range(DIP_PINS.min, DIP_PINS.max, 2).flatMap(n => [dipFp(n, false, false), dipFp(n, false, true)]),
   ...range(DIP_PINS.wideMin, DIP_PINS.max, 2).flatMap(n => [dipFp(n, true, false), dipFp(n, true, true)]),
   ...range(TERMINAL_POLES.min, TERMINAL_POLES.max).map(terminalFp),
-  ...range(JST_XH_PINS.min, JST_XH_PINS.max).map(jstXhFp)
+  ...range(JST_XH_PINS.min, JST_XH_PINS.max).map(jstXhFp),
+  ...[false, true].flatMap(socket => [NANO(socket), PICO(socket)])
 ]
 
 export const FOOTPRINTS: Record<string, Footprint> = Object.fromEntries([...SINGLES, ...FAMILIES].map(fp => [fp.id, fp]))

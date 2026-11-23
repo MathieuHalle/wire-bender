@@ -171,6 +171,16 @@ Same ids, pins, body rects and heights; the 3D only:
 5. Off-grid: `padsMm`, the bench note, JST-XH.
 6. Modules (after the owner's measurements).
 
+## My calls (mark for the owner)
+
+- Module pin names are the silkscreen's; a name printed twice gets its pin number (`GND4`,
+  `GND29`, `RESET3`; the Pico's analog ground is `AGND`), since a part's pins are keyed by name.
+- The Nano and the Pico were built before the measurements came back: their pinouts and PCB
+  sizes are standard (KiCad's Arduino_Nano, the Pico datasheet). Only the ESP32 and the buck
+  boards wait for the boards in hand.
+- `X` flips in the Place tool (KiCad's mirror key), since `F` already frames top and bottom.
+- Selecting a part in Inspect opens the side panel on the Edit tab, where its card is.
+
 ## Calls made (owner, 2026-11-20)
 
 1. Diode default value: `1N4148`.
