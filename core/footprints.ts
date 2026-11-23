@@ -41,11 +41,16 @@ export interface Footprint {
   tab?: Dir
   /** The pin the metal tab is connected to (TO-220: the drain). */
   tabPin?: string
+  /**
+   * Off-grid parts: the real pin positions, mm from pin 1 at rotation 0 (x right, y down);
+   * `pins` are those snapped to the nearest holes. See `pinFitMm`.
+   */
+  padsMm?: Record<string, { x: number, y: number }>
 }
 
 export type FootprintShape
   = | 'relay-g5v2' | 'to220' | 'dip' | 'terminal' | 'header' | 'socket' | 'polyfuse' | 'axial' | 'cap-disc'
-    | 'led' | 'cap-elec' | 'to92' | 'button' | 'trimmer-3296w' | 'trimmer-3362p' | 'relay-srd'
+    | 'led' | 'cap-elec' | 'to92' | 'button' | 'trimmer-3296w' | 'trimmer-3362p' | 'relay-srd' | 'jst-xh'
 
 /** An axis-aligned unit vector, x right, y down. */
 export interface Dir { dx: number, dy: number }
@@ -244,7 +249,29 @@ const RELAY_SRD: Footprint = {
   id: 'relay-srd', name: 'Relay SRD (Songle, bend to fit)',
   pins: [p('1', 0, 0), p('2', 1, 2), p('3', 6, 2), p('4', 6, -2), p('5', 1, -2)],
   // 19 x 15.5 x 15, placed as KiCad's fab outline (its long side from 1.0 mm behind pad 1).
-  body: { rect: { x: -1.0, y: -7.75, w: 19, h: 15.5 }, heightMm: 15, side: 'top' }, shape: 'relay-srd', mark: 'pin1'
+  body: { rect: { x: -1.0, y: -7.75, w: 19, h: 15.5 }, heightMm: 15, side: 'top' }, shape: 'relay-srd', mark: 'pin1',
+  padsMm: RELAY_SRD_PADS_MM
+}
+
+/** JST XH: 2.50 mm pitch, 2 to 8 pins (more drift too far off the 2.54 grid). */
+export const JST_XH_PINS = { min: 2, max: 8 }
+export const JST_XH_PITCH_MM = 2.5
+export const JST_XH_HEIGHT_MM = 7
+/**
+ * A JST XH top-entry header (B<N>B-XH-A), pins snapped one hole apart: they drift 0.04 mm a
+ * pitch, so centred on its holes the worst pin of an 8 is 0.14 mm out, which the holes take.
+ * The housing is (N - 1) x 2.5 + 4.9 wide and 5.75 deep, 2.35 behind the pins and 3.4 in front
+ * (KiCad's fab outline), centred on the snapped pins.
+ */
+function jstXhFp(n: number): Footprint {
+  const w = (n - 1) * JST_XH_PITCH_MM + 4.9
+  return {
+    id: `jst-xh-${n}p`, name: `JST XH ${n}P (2.50)`,
+    pins: range(0, n - 1).map(i => p(String(i + 1), i, 0)),
+    body: { rect: { x: ((n - 1) * PITCH) / 2 - w / 2, y: -2.35, w, h: 5.75 }, heightMm: JST_XH_HEIGHT_MM, side: 'top' },
+    shape: 'jst-xh', mark: 'pin1',
+    padsMm: Object.fromEntries(range(0, n - 1).map(i => [String(i + 1), { x: i * JST_XH_PITCH_MM, y: 0 }]))
+  }
 }
 
 const FAMILIES: Footprint[] = [
@@ -258,10 +285,30 @@ const FAMILIES: Footprint[] = [
   ...([1, 2] as const).flatMap(rows => (['header', 'socket'] as const).flatMap(kind => range(1, HEADER_MAX).map(n => headerFp(kind, rows, n)))),
   ...range(DIP_PINS.min, DIP_PINS.max, 2).flatMap(n => [dipFp(n, false, false), dipFp(n, false, true)]),
   ...range(DIP_PINS.wideMin, DIP_PINS.max, 2).flatMap(n => [dipFp(n, true, false), dipFp(n, true, true)]),
-  ...range(TERMINAL_POLES.min, TERMINAL_POLES.max).map(terminalFp)
+  ...range(TERMINAL_POLES.min, TERMINAL_POLES.max).map(terminalFp),
+  ...range(JST_XH_PINS.min, JST_XH_PINS.max).map(jstXhFp)
 ]
 
 export const FOOTPRINTS: Record<string, Footprint> = Object.fromEntries([...SINGLES, ...FAMILIES].map(fp => [fp.id, fp]))
+
+/** A pin further than this from its hole (after centring the part) has to be bent to fit, mm. */
+export const BEND_TO_FIT_MM = 0.3
+
+/**
+ * How far the worst pin of an off-grid part is from its hole, mm, with the part centred on
+ * its holes (the mean offset taken out, as it sits once pushed in). 0 for a part on the grid.
+ */
+export function pinFitMm(fp: Footprint): number {
+  const pads = fp.padsMm
+  if (!pads) return 0
+  const d = fp.pins.map((pin) => {
+    const q = pads[pin.name] ?? { x: pin.dx * PITCH, y: pin.dy * PITCH }
+    return { x: pin.dx * PITCH - q.x, y: pin.dy * PITCH - q.y }
+  })
+  const mx = d.reduce((s, v) => s + v.x, 0) / d.length
+  const my = d.reduce((s, v) => s + v.y, 0) / d.length
+  return Math.max(...d.map(v => Math.hypot(v.x - mx, v.y - my)))
+}
 
 /**
  * Standing axial parts are 7 mm tall and cover a circle over lead a: 2.7 mm for a diode

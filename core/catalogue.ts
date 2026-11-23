@@ -1,7 +1,7 @@
 // What the Place tool's picker offers: the footprint library as parts a maker reaches for,
 // grouped by category. A family (headers, DIPs, terminals…) is one entry with its sizes, each
 // size one footprint id. Built over FOOTPRINTS, so a footprint the library drops can't linger.
-import { BUTTON_HEIGHTS, CAP_ELEC_SIZES, DIP_PINS, FOOTPRINTS, HEADER_MAX, TERMINAL_POLES } from './footprints'
+import { BUTTON_HEIGHTS, CAP_ELEC_SIZES, DIP_PINS, FOOTPRINTS, HEADER_MAX, JST_XH_PINS, TERMINAL_POLES } from './footprints'
 
 export const CATEGORIES = ['Passives', 'LEDs', 'Semiconductors', 'ICs', 'Connectors', 'Switches', 'Relays', 'Modules'] as const
 export type Category = (typeof CATEGORIES)[number]
@@ -66,6 +66,10 @@ export const CATALOGUE: CatalogueEntry[] = [
   entry({
     id: 'terminal-508', name: 'Screw terminal, 5.08', category: 'Connectors', prefix: 'J',
     sizes: range(TERMINAL_POLES.min, TERMINAL_POLES.max).map(n => size(`terminal-${n}p-508`, `${n} poles`))
+  }),
+  entry({
+    id: 'jst-xh', name: 'JST XH connector (2.50)', category: 'Connectors', prefix: 'J',
+    sizes: range(JST_XH_PINS.min, JST_XH_PINS.max).map(n => size(`jst-xh-${n}p`, `${n} pins`))
   }),
   entry({
     id: 'button-6x6', name: 'Tact switch 6 x 6', category: 'Switches', prefix: 'SW',

@@ -3,7 +3,7 @@
 import { holeName, parseHole, tryParseHole, type Hole } from '../holes'
 import { stripHoles } from '../strips'
 import { printedName } from '../holeLabel'
-import { bodyHeightMm, FOOTPRINT_PITCH_MM, isStanding, placePart, type PlacedPart } from '../footprints'
+import { BEND_TO_FIT_MM, bodyHeightMm, FOOTPRINT_PITCH_MM, isStanding, pinFitMm, placePart, type PlacedPart } from '../footprints'
 import { buildConnectivity } from '../connectivity'
 import { runCheck, type CheckResult, type Finding } from '../check'
 import type { BoardFile, HoleName } from '../schema'
@@ -68,7 +68,14 @@ function facing(board: BoardFile, pp: PlacedPart, pitch: number): string {
   return col < 1 ? 'toward the left edge' : `toward column ${col}`
 }
 
+/** The orientation, and for an off-grid part whose pins are well off their holes, the bend it needs. */
 function orientation(board: BoardFile, pp: PlacedPart, pitch: number): string {
+  const o = markOrientation(board, pp, pitch)
+  const off = pinFitMm(pp.fp)
+  return off > BEND_TO_FIT_MM ? `${o}; bend the legs to fit (up to ${Math.round(off * 10) / 10} mm)` : o
+}
+
+function markOrientation(board: BoardFile, pp: PlacedPart, pitch: number): string {
   const pin = (name: string) => pp.pins.find(p => p.name === name)
   const at = (h: Hole) => printedName(board.board, h)
   switch (pp.fp.mark) {

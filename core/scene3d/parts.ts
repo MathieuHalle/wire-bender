@@ -551,6 +551,30 @@ export function partPrims(
       allStraight(0)
       break
     }
+    case 'jst-xh': {
+      // An ivory shroud: a floor, four walls round the open top, the pins standing in it,
+      // and the key slot in the middle of the front wall (the side the pins are nearer the back of).
+      const floor = 1.2
+      const wall = 0.7
+      const inner: Rect = { x: r.x + wall, y: r.y + wall, w: r.w - 2 * wall, h: r.h - 2 * wall }
+      out.push(rectBox(r, 0, floor, COLORS.jstHousing, body))
+      out.push(...frameBoxes(r, inner, floor, h, COLORS.jstHousing, body))
+      // The front is the long side farther from the pins.
+      const f = awayFromPins(r, pins)
+      const along: XZ = { x: -f.z, z: f.x }
+      const fw = halfAlong(r, f) - wall / 2
+      out.push(axisBox({ x: c.x + f.x * fw, z: c.z + f.z * fw }, along, 1.6, wall + 2 * MARK_MM, h - 2.5, h + MARK_MM, COLORS.slot, body))
+      for (const pin of pins) {
+        const q = pinXZ(pin)
+        out.push({ kind: 'box', center: [q.x, (floor + h - 1) / 2, q.z], size: [HEADER_POST_MM, h - 1 - floor, HEADER_POST_MM], color: COLORS.leg, metal: true, tag: body })
+        out.push({ kind: 'cylinder', a: [q.x, 0, q.z], b: [q.x, legEnd(pin), q.z], radius: HEADER_POST_MM / 2, color: COLORS.leg, metal: true, tag: legTag(pin) })
+      }
+      // Pin 1: a moulded triangle on the back wall's top, over pin 1.
+      const p1 = pinNamed('1')
+      const bw = halfAlong(r, f) - wall / 2
+      out.push(axisBox({ x: p1.x * Math.abs(f.z) + (c.x - f.x * bw) * Math.abs(f.x), z: p1.z * Math.abs(f.x) + (c.z - f.z * bw) * Math.abs(f.z) }, along, 0.6, 0.4, h, h + MARK_MM, COLORS.markDark, body))
+      break
+    }
     case 'button': {
       // A 6 x 6 tact switch: a black base under a metal cover, four corner studs, the plunger.
       const base = Math.min(BUTTON_BASE_MM, h - 0.8)

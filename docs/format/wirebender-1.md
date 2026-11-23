@@ -97,6 +97,7 @@ Built-in footprint ids, with their pin names. `N` stands for a number in the ran
 - `dipN`, `dipN-socket` (N even, 4 to 40): a DIP chip, pins `1` to `N/2` down one side and the rest back up the other, the sides 3 holes (0.3") apart. `-socket` is the chip in a turned-pin socket, 3 mm higher.
 - `dipN-wide`, `dipN-wide-socket` (N even, 24 to 40): the same with the sides 6 holes (0.6") apart.
 - `terminal-Np-508` (N 2 to 6): a screw terminal block, pins `1` to `N`, 2 holes (5.08 mm) apart.
+- `jst-xh-Np` (N 2 to 8): a JST XH top-entry header (B<N>B-XH-A), pins `1` to `N` in a row. Its 2.50 mm pitch is put one hole (2.54) apart: centred on its holes, the worst pin of an 8 is 0.14 mm out, which the holes take.
 - `relay-g5v2` (`1`, `16`, `4`, `13`, `6`, `11`, `8`, `9`), `to220-gds` (`G`, `D`, `S`).
 - `relay-srd` (the Songle SRD-05VDC-SL-C and kin, numbered as KiCad's `Relay_SPDT_SANYOU_SRD_Series_Form_C`): `1` COM, `2` and `5` the coil, `3` and `4` the contacts. Which contact is NO and which NC is not given: check it with a meter (with the coil off, NC beeps to COM) or on the diagram printed on the relay. Its pins are off the 2.54 grid; the footprint puts them in the nearest holes, 1 to 1.5 mm out, so the legs are bent to fit.
 - `to92` (`1`, `2`, `3` in a row; the flat face toward the next row at rotation 0). The pin order differs between parts (E B C, C B E, …): map each pin to its net.
