@@ -97,12 +97,13 @@ describe('scene3d parts', () => {
   })
 
   it('DIP-8 box stands 0.5 off the board with its top at the footprint height', () => {
-    const box = bodies('U1').find(p => p.kind === 'box')
-    expect(box?.kind).toBe('box')
-    if (box?.kind !== 'box') return
-    expect(box.size[1]).toBeCloseTo(4.0)
-    expect(box.center[1] - box.size[1] / 2).toBeCloseTo(0.5)
-    expect(box.center[1] + box.size[1] / 2).toBeCloseTo(4.5)
+    // The block and its narrower chamfered top.
+    const black = bodies('U1').filter((p): p is Extract<Prim, { kind: 'box' }> => p.kind === 'box' && p.color === COLORS.black)
+    expect(black).toHaveLength(2)
+    expect(Math.min(...black.map(p => p.center[1] - p.size[1] / 2))).toBeCloseTo(0.5)
+    expect(Math.max(...black.map(p => p.center[1] + p.size[1] / 2))).toBeCloseTo(4.5)
+    const [lo, hi] = [...black].sort((p, q) => p.center[1] - q.center[1])
+    expect(hi!.size[0] * hi!.size[2]).toBeLessThan(lo!.size[0] * lo!.size[2])
   })
 
   it('every part\'s highest body point is its bench-sheet height', () => {
@@ -124,23 +125,50 @@ describe('scene3d parts', () => {
     expect(seen.size).toBe(8)
   })
 
-  it('lying axial is a 2.5 cylinder along the lead axis, body-rect long', () => {
+  it('lying axial is 2.5 across, along the lead axis, body-rect long', () => {
     const part = b.parts.find(p => p.ref === 'RGA')!
-    const cyl = bodies('RGA').find(p => p.kind === 'cylinder')
-    expect(cyl?.kind).toBe('cylinder')
-    if (cyl?.kind !== 'cylinder') return
-    expect(cyl.radius * 2).toBeCloseTo(2.5)
-    const r = placePart(part).bodyRectMm
-    const len = Math.hypot(cyl.b[0] - cyl.a[0], cyl.b[1] - cyl.a[1], cyl.b[2] - cyl.a[2])
-    expect(len).toBeCloseTo(Math.max(r.w, r.h))
+    const cyls = bodies('RGA').filter((p): p is Extract<Prim, { kind: 'cylinder' }> => p.kind === 'cylinder')
+    expect(cyls.length).toBeGreaterThanOrEqual(3)
+    // The caps are the widest part (bands stand a hair proud).
+    expect(Math.max(...cyls.filter(c => c.color === COLORS.resistor).map(c => c.radius)) * 2).toBeCloseTo(2.5)
     const a = pinXZ(part, 'a')
     const bb = pinXZ(part, 'b')
-    // Parallel to a -> b and horizontal, resting on the board.
-    const ax = [cyl.b[0] - cyl.a[0], cyl.b[2] - cyl.a[2]]
     const lx = [bb.x - a.x, bb.z - a.z]
-    expect(ax[0]! * lx[1]! - ax[1]! * lx[0]!).toBeCloseTo(0)
-    expect(cyl.a[1]).toBeCloseTo(1.25)
-    expect(cyl.b[1]).toBeCloseTo(1.25)
+    const len = Math.hypot(lx[0]!, lx[1]!)
+    const u = [lx[0]! / len, lx[1]! / len]
+    const m = [(a.x + bb.x) / 2, (a.z + bb.z) / 2]
+    const along = (q: V3) => (q[0] - m[0]!) * u[0]! + (q[2] - m[1]!) * u[1]!
+    for (const c of cyls) {
+      // Parallel to a -> b and horizontal, resting on the board.
+      const ax = [c.b[0] - c.a[0], c.b[2] - c.a[2]]
+      expect(ax[0]! * lx[1]! - ax[1]! * lx[0]!).toBeCloseTo(0)
+      expect(c.a[1]).toBeCloseTo(1.25)
+      expect(c.b[1]).toBeCloseTo(1.25)
+    }
+    const r = placePart(part).bodyRectMm
+    const ends = cyls.flatMap(c => [along(c.a), along(c.b)])
+    expect(Math.max(...ends) - Math.min(...ends)).toBeCloseTo(Math.max(r.w, r.h))
+  })
+
+  it('a resistor wears its value as colour bands; a 1N4148 is glass', () => {
+    const parts: Part[] = [
+      { ref: 'R1', footprint: 'axial', at: 'B2', to: 'B6', rotation: 0, value: '4k7', pins: {} },
+      { ref: 'R2', footprint: 'axial', at: 'D2', to: 'D6', rotation: 0, value: 'pull-up', pins: {} },
+      { ref: 'D1', footprint: 'axial', at: 'F2', to: 'F6', rotation: 0, value: '1N4148', pins: {} },
+      { ref: 'D2', footprint: 'axial', at: 'H2', to: 'H6', rotation: 0, value: '1N4001', pins: {} }
+    ]
+    const sc = buildScene(mk({ parts }))
+    const own = (ref: string) => sc.prims.filter(p => p.tag.kind === 'part' && p.tag.id === ref)
+    const colors = (ref: string) => own(ref).map(p => p.color)
+    // Yellow violet red gold, from the lead-a end.
+    const bands = own('R1').filter(p => p.color !== COLORS.resistor)
+    expect(bands.map(p => p.color)).toEqual(['#f2cf1d', '#8a45b8', '#d02a2a', '#c9a646'])
+    const x = bands.map(p => (p.kind === 'cylinder' ? (p.a[0] + p.b[0]) / 2 : NaN))
+    expect([...x].sort((p, q) => p - q)).toEqual(x)
+    expect(colors('R2').every(c => c === COLORS.resistor)).toBe(true)
+    expect(colors('D1')).toContain(COLORS.diodeGlass)
+    expect(colors('D2')).toContain(COLORS.diode)
+    expect(colors('D2')).not.toContain(COLORS.diodeGlass)
   })
 
   it('standing axial is a vertical 7 mm cylinder over lead a', () => {
@@ -244,8 +272,13 @@ describe('scene3d parts', () => {
   it('header has a gold post per pin', () => {
     const part = b.parts.find(p => p.ref === 'JH')!
     const pp = placePart(part)
-    const posts = bodies('JH').filter(p => p.kind === 'box' && p.color === '#d4af37')
+    const gold = bodies('JH').filter((p): p is Extract<Prim, { kind: 'box' }> => p.kind === 'box' && p.color === '#d4af37')
+    const posts = gold.filter(p => close(p.size[0], 0.64))
     expect(posts).toHaveLength(pp.pins.length)
+    // A narrower pointed tip on each, reaching the footprint height.
+    const tips = gold.filter(p => p.size[0] < 0.64)
+    expect(tips).toHaveLength(pp.pins.length)
+    for (const t of tips) expect(t.center[1] + t.size[1] / 2).toBeCloseTo(8.5)
     const black = bodies('JH').filter((p): p is Extract<Prim, { kind: 'box' }> => p.kind === 'box' && p.color === COLORS.black)
     // The bar is two boxes: the full bar and a narrower chamfered top.
     expect(black).toHaveLength(2)
@@ -261,7 +294,7 @@ describe('scene3d parts', () => {
       expect(post.size[0]).toBeCloseTo(0.64)
       expect(post.size[2]).toBeCloseTo(0.64)
       expect(post.center[1] - post.size[1] / 2).toBeCloseTo(barTop)
-      expect(post.size[1]).toBeCloseTo(6)
+      expect(post.size[1]).toBeCloseTo(5.75)
       // The post's tail under the board is the gold leg.
       const leg = legs('JH').find(l => l.tag.id === `JH.${pin.name}`)!
       expect(leg.color).toBe('#d4af37')
@@ -389,10 +422,11 @@ describe('scene3d parts', () => {
       // Flat leads: 0.5 x 0.25 boxes tagged as the pin's leg.
       const flat = sc.prims.filter(p => p.tag.kind === 'leg' && p.kind === 'box' && p.tag.id === 'U9.1')
       expect(flat.length).toBeGreaterThanOrEqual(2)
-      for (const f of flat) {
-        if (f.kind !== 'box') continue
-        expect([...f.size].sort((p, q) => p - q).slice(0, 2).map(v => +v.toFixed(3))).toEqual([0.25, 0.5])
-      }
+      // All 0.25 thick: the narrow 0.5 pin into the hole, and the wider shoulder above it.
+      const dims = flat.map(f => (f.kind === 'box' ? [...f.size].sort((p, q) => p - q).map(v => +v.toFixed(3)) : []))
+      for (const d of dims) expect(d[0]).toBe(0.25)
+      expect(dims.some(d => d[1] === 0.5)).toBe(true)
+      expect(dims.some(d => d.includes(1.2))).toBe(true)
     })
   }
 

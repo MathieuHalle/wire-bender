@@ -1,9 +1,10 @@
-import { bodyHeightMm, isDiodePart, CAP_ELEC_BASE_MM, TO92_LIFT_MM, DIP_SOCKET_LIFT_MM, DIP_SOCKET_RIM_MM, FOOTPRINT_PITCH_MM, TAB_PLATE_MM, tabPlateMm, type PlacedPart, type Rect } from '../footprints'
+import { bodyHeightMm, isDiodePart, MODULE_PCB_MM, MODULE_SOCKET_LIFT_MM, MODULE_SPACER_MM, CAP_ELEC_BASE_MM, TO92_LIFT_MM, DIP_SOCKET_LIFT_MM, DIP_SOCKET_RIM_MM, FOOTPRINT_PITCH_MM, TAB_PLATE_MM, tabPlateMm, type PlacedPart, type Rect } from '../footprints'
 import { holeMm } from '../holes'
 import {
   BOARD_BOTTOM_Y, COLORS, LEG_DIAMETER_MM, LEG_END_Y, LEG_FOLD_Y, SOLDER_BASE_DIAMETER_MM, SOLDER_HEIGHT_MM
 } from './dims'
 import { dOutline, roundedRect } from './shapes'
+import { BAND_COLORS, resistorBands } from './resistorBands'
 import type { Prim, Tag, V3 } from './types'
 
 const LEG_R = LEG_DIAMETER_MM / 2
@@ -48,6 +49,31 @@ const CAP_ELEC_STRIPE_RAD = 0.45
 const DOME_STEPS = 8
 /** TO-92 legs leave the body this far either side of the middle one (1.27 pitch), mm. */
 const TO92_LEG_GAP_MM = 1.27
+/** A relay G5V-2's dark base under its cover, and the cover's chamfered top. */
+const RELAY_BASE_MM = 0.8
+const RELAY_TOP_MM = 0.35
+/** The TO-220 plastic's chamfered top edge; the notches at the tab's top corners. */
+const TO220_CHAMFER_MM = 0.4
+const TO220_NOTCH_MM = 1.0
+/** A DIP's top edge chamfer, and its leads' wide shoulders (where they leave the body). */
+const DIP_CHAMFER_MM = 0.3
+const DIP_SHOULDER_W_MM = 1.2
+/** A terminal block's top step: this tall, set back this far from the face away from the wires. */
+const TERMINAL_STEP_MM = 1.5
+const TERMINAL_STEP_BACK_MM = 1.0
+/** A header post's pointed tip: this long, this wide. */
+const HEADER_TIP_MM = 0.25
+const HEADER_TIP_W_MM = 0.4
+/** A resistor's end caps: this long at most, the body between them this much thinner. */
+const RESISTOR_CAP_MM = 1.6
+const RESISTOR_WAIST = 0.86
+const BAND_MM = 0.45
+/** A glass diode (1N4148, 1N914): the glass, read from the value. */
+const GLASS_DIODE = /4148|914|glass/i
+/** A disc capacitor's legs leave its body at most this far either side of the middle. */
+const DISC_LEG_GAP_MM = 1.27
+/** A polyfuse's kinked leads: the kink's depth and where it sits under the body. */
+const KINK_MM = 0.5
 /** A tact switch's base is this tall (its metal cover included); the plunger stands above it. */
 const BUTTON_BASE_MM = 3.5
 
@@ -148,6 +174,41 @@ function cornerNear(r: Rect, q: XZ, inset: number): XZ {
   }
 }
 
+/** What sits on a module's PCB, in its own frame: `s` mm down the pin-1 column from pin 1, `t` mm across toward the other row. */
+interface ModuleLook {
+  pcb: string
+  /** The USB socket, at the end of the PCB past pin 1 (`near`) or past the last pin of that column (`far`). */
+  usb: { end: 'near' | 'far', w: number, d: number, h: number }
+  /** Chips and the like: centre (s, t), size along s and across, height above the PCB, colour, metal. */
+  parts: { s: number, t: number, ls: number, lt: number, h: number, color: string, metal?: boolean }[]
+}
+const MODULE_LOOKS: Record<'module-nano' | 'module-pico', ModuleLook> = {
+  // Pins 0..35.56 down the column, the rows 15.24 apart; the USB end is past pin 15.
+  'module-nano': {
+    pcb: '#1d4f9a',
+    usb: { end: 'far', w: 7.6, d: 9.2, h: 4.0 },
+    parts: [
+      { s: 15, t: 7.62, ls: 7, lt: 7, h: 1.2, color: '#1d1f21' }, // ATmega328P
+      { s: 27.5, t: 7.62, ls: 10, lt: 5.3, h: 1.5, color: '#1d1f21' }, // the USB chip
+      { s: 6, t: 7.62, ls: 3, lt: 6, h: 1.8, color: '#e8e8e8' }, // reset button
+      { s: 3, t: 4, ls: 4.5, lt: 3.5, h: 1.4, color: '#1d1f21' }, // regulator
+      ...[3.2, 5.2, 7.2, 9.2].map(t => ({ s: 21.5, t: t + 2.4, ls: 1.2, lt: 0.8, h: 0.6, color: '#f2f2e6' })) // LEDs
+    ]
+  },
+  // Pins 0..48.26 down the column, the rows 17.78 apart; the USB end is past pin 1.
+  'module-pico': {
+    pcb: '#2a7a3c',
+    usb: { end: 'near', w: 7.5, d: 5.6, h: 2.7 },
+    parts: [
+      { s: 24, t: 8.89, ls: 7, lt: 7, h: 0.9, color: '#1d1f21' }, // RP2040
+      { s: 34, t: 8.89, ls: 5.3, lt: 6, h: 1.0, color: '#1d1f21' }, // flash
+      { s: 30, t: 13, ls: 3.2, lt: 2.5, h: 0.8, color: '#c0c4c8', metal: true }, // crystal
+      { s: 9, t: 4.5, ls: 4.5, lt: 3.5, h: 1.6, color: '#e8e8e8' }, // BOOTSEL
+      { s: 6.5, t: 13.5, ls: 1.2, lt: 0.8, h: 0.6, color: '#3fd060' } // LED
+    ]
+  }
+}
+
 /**
  * Lead b of a standing axial: out of the top cap, a hairpin arc over the top, then down beside
  * the body. The down run is at most a pitch from the body axis; a farther hole gets a kink out
@@ -201,11 +262,18 @@ export function partPrims(
   const c = centreOf(r)
 
   switch (fp.shape) {
-    case 'relay-g5v2':
-      out.push(rectBox(r, 0, h, COLORS.relay, body))
+    case 'relay-g5v2': {
+      // A dark base, the cover with rounded upright edges, its top chamfered, a printed label
+      // and the pin-1 dot on top.
+      const inset = (k: number): Rect => ({ x: r.x + k, y: r.y + k, w: r.w - 2 * k, h: r.h - 2 * k })
+      out.push(rectBox(r, 0, RELAY_BASE_MM, COLORS.relayBase, body))
+      out.push({ kind: 'extrude', outline: roundedRect(inset(0.15), 0.8), y0: RELAY_BASE_MM, y1: h - RELAY_TOP_MM, color: COLORS.relay, tag: body })
+      out.push({ kind: 'extrude', outline: roundedRect(inset(0.15 + RELAY_TOP_MM), 0.6), y0: h - RELAY_TOP_MM, y1: h, color: COLORS.relay, tag: body })
+      out.push(rectBox(inset(2.6), h, h + MARK_MM, COLORS.relayPrint, body))
       out.push(disc(cornerNear(r, pinNamed('1'), PIN1_DOT_IN_MM), h, 0.6, COLORS.markLight, body))
       allStraight(0)
       break
+    }
     case 'to220': {
       // Straight-mounted on its legs (the owner's choice): the body stands over the pins and
       // the tab plate (core's tabPlateMm) is its back face on the tab side, reaching the full
@@ -218,8 +286,23 @@ export function partPrims(
       const front: Rect = n.x !== 0
         ? { ...r, x: n.x > 0 ? r.x : r.x + tab.w, w: r.w - tab.w }
         : { ...r, y: n.z > 0 ? r.y : r.y + tab.h, h: r.h - tab.h }
-      out.push(rectBox(front, y0, top - TO220_TAB_ABOVE_MM, COLORS.black, body))
+      // The plastic's top edge is chamfered: the full block, then a narrower cap (not on the plate side).
+      const plastic = top - TO220_TAB_ABOVE_MM
+      const k = TO220_CHAMFER_MM
+      const cap: Rect = n.x !== 0
+        ? { x: front.x + (n.x > 0 ? k : 0), y: front.y + k, w: front.w - k, h: front.h - 2 * k }
+        : { x: front.x + k, y: front.y + (n.z > 0 ? k : 0), w: front.w - 2 * k, h: front.h - k }
+      out.push(rectBox(front, y0, plastic - k, COLORS.black, body))
+      out.push(rectBox(cap, plastic - k, plastic, COLORS.black, body))
       out.push({ ...rectBox(tab, y0, top, COLORS.tab, body), metal: true })
+      // The notches at the tab's top corners, dark through the plate.
+      const along: XZ = { x: -n.z, z: n.x }
+      const half = halfAlong(tab, along) - TO220_NOTCH_MM / 2
+      const tc = centreOf(tab)
+      for (const sgn of [-1, 1]) {
+        const q = { x: tc.x + along.x * sgn * half, z: tc.z + along.z * sgn * half }
+        out.push(axisBox(q, along, TO220_NOTCH_MM, TAB_PLATE_MM + 2 * MARK_MM, top - 1.4, top - 0.4, COLORS.tabHole, body))
+      }
       // The mounting hole: a dark disc through the plate, centred on the part above the body.
       const hc = centreOf(tab)
       const hy = top - TO220_TAB_ABOVE_MM / 2
@@ -259,7 +342,9 @@ export function partPrims(
       const y0 = base + DIP_LIFT_MM
       const y1 = h
       const cc = centreOf(chip)
-      out.push(rectBox(chip, y0, y1, COLORS.black, body))
+      const k = DIP_CHAMFER_MM
+      out.push(rectBox(chip, y0, y1 - k, COLORS.black, body))
+      out.push(rectBox({ x: chip.x + k, y: chip.y + k, w: chip.w - 2 * k, h: chip.h - 2 * k }, y1 - k, y1, COLORS.black, body))
       // The notch on the pin-1 end (the end with pins 1 and N) and the pin-1 dot.
       const end = leadAxis(cc, { x: (p1.x + pn.x) / 2, z: (p1.z + pn.z) / 2 }).u
       const v = Math.abs(end.x) > Math.abs(end.z) ? { x: Math.sign(end.x), z: 0 } : { x: 0, z: Math.sign(end.z) }
@@ -279,17 +364,26 @@ export function partPrims(
         const tag = legTag(pin)
         const sh = base + DIP_SHOULDER_Y
         out.push({ ...axisBox(across, n, outer - inner, DIP_LEAD_W_MM, sh - DIP_LEAD_T_MM / 2, sh + DIP_LEAD_T_MM / 2, COLORS.leg, tag), metal: true })
-        out.push({ ...axisBox(q, n, DIP_LEAD_T_MM, DIP_LEAD_W_MM, base, sh + DIP_LEAD_T_MM / 2, COLORS.leg, tag), metal: true })
+        // Down the outside: the wide shoulder, then the narrow pin into the hole.
+        const neck = base + DIP_SHOULDER_Y - 0.6
+        out.push({ ...axisBox(q, n, DIP_LEAD_T_MM, DIP_SHOULDER_W_MM, neck, sh + DIP_LEAD_T_MM / 2, COLORS.leg, tag), metal: true })
+        out.push({ ...axisBox(q, n, DIP_LEAD_T_MM, DIP_LEAD_W_MM, base, neck, COLORS.leg, tag), metal: true })
       }
       allStraight(0)
       break
     }
     case 'terminal': {
-      out.push(rectBox(r, 0, h, COLORS.terminal, body))
       // The wire side is the long face the pins are nearer.
       const w = awayFromPins(r, pins)
       w.x = -w.x
       w.z = -w.z
+      // The block, its top stepped down along the back (the face away from the wires).
+      const back = TERMINAL_STEP_BACK_MM
+      const upper: Rect = w.x !== 0
+        ? { ...r, x: w.x > 0 ? r.x + back : r.x, w: r.w - back }
+        : { ...r, y: w.z > 0 ? r.y + back : r.y, h: r.h - back }
+      out.push(rectBox(r, 0, h - TERMINAL_STEP_MM, COLORS.terminal, body))
+      out.push(rectBox(upper, h - TERMINAL_STEP_MM, h, COLORS.terminal, body))
       const along = { x: -w.z, z: w.x }
       const face = halfAlong(r, w) - 0.14 // 0.3 deep, 0.02 proud of the face
       for (const pin of pins) {
@@ -330,8 +424,14 @@ export function partPrims(
       out.push(rectBox({ x: r.x + k, y: r.y + k, w: r.w - 2 * k, h: r.h - 2 * k }, HEADER_BAR_MM - k, HEADER_BAR_MM, COLORS.black, body))
       for (const pin of pins) {
         const q = pinXZ(pin)
+        // The post, and its pointed tip (a narrower block).
+        const tip = h - HEADER_TIP_MM
         out.push({
-          kind: 'box', center: [q.x, (HEADER_BAR_MM + h) / 2, q.z], size: [HEADER_POST_MM, h - HEADER_BAR_MM, HEADER_POST_MM],
+          kind: 'box', center: [q.x, (HEADER_BAR_MM + tip) / 2, q.z], size: [HEADER_POST_MM, tip - HEADER_BAR_MM, HEADER_POST_MM],
+          color: COLORS.headerPin, metal: true, tag: body
+        })
+        out.push({
+          kind: 'box', center: [q.x, (tip + h) / 2, q.z], size: [HEADER_TIP_W_MM, HEADER_TIP_MM, HEADER_TIP_W_MM],
           color: COLORS.headerPin, metal: true, tag: body
         })
         // The post's tail under the bar is the leg, in gold.
@@ -351,11 +451,36 @@ export function partPrims(
       }
       break
     }
-    case 'polyfuse':
-      // Standing radial: a thin plate across the two leads.
-      out.push(axisBox(axis!.mid, axis!.u, fp.body.rect.w, fp.body.rect.h, RADIAL_LIFT_MM, h, COLORS.polyfuse, body))
-      allStraight(RADIAL_LIFT_MM)
+    case 'polyfuse': {
+      // Standing radial: a flat plate across the two leads, its edges rounded (a pill seen
+      // face on), on kinked leads.
+      const { u, mid } = axis!
+      const L = fp.body.rect.w
+      const t = fp.body.rect.h
+      const k = t / 2
+      const lo = RADIAL_LIFT_MM + k
+      const hi = h - k
+      out.push(axisBox(mid, u, L - t, t, lo, hi, COLORS.polyfuse, body))
+      const along = (d: number): XZ => ({ x: mid.x + u.x * d, z: mid.z + u.z * d })
+      for (const sgn of [-1, 1]) {
+        const e = along(sgn * (L / 2 - k))
+        out.push({ kind: 'cylinder', a: [e.x, lo, e.z], b: [e.x, hi, e.z], radius: k, color: COLORS.polyfuse, tag: body })
+      }
+      const ea = along(-(L / 2 - k))
+      const eb = along(L / 2 - k)
+      for (const y of [lo, hi])
+        out.push({ kind: 'cylinder', a: [ea.x, y, ea.z], b: [eb.x, y, eb.z], radius: k, color: COLORS.polyfuse, tag: body })
+      // Each lead jogs out across the plate and back just under it: the kink that holds it up.
+      const nrm: XZ = { x: -u.z, z: u.x }
+      for (const pin of pins) {
+        const q = pinXZ(pin)
+        out.push({
+          kind: 'tube', radius: LEG_R, color: COLORS.leg, metal: true, tag: legTag(pin),
+          points: [[q.x, lo, q.z], [q.x, RADIAL_LIFT_MM - 0.2, q.z], [q.x + nrm.x * KINK_MM, RADIAL_LIFT_MM - 0.8, q.z + nrm.z * KINK_MM], [q.x, RADIAL_LIFT_MM - 1.4, q.z], [q.x, legEnd(pin), q.z]]
+        })
+      }
       break
+    }
     case 'cap-disc': {
       // A disc standing on edge, its face containing the lead axis.
       const R = fp.body.rect.w / 2
@@ -363,14 +488,31 @@ export function partPrims(
       const cy = h - R
       const n = { x: -axis!.u.z, z: axis!.u.x }
       const m = axis!.mid
-      out.push({
-        kind: 'cylinder', radius: R, color: COLORS.capDisc, tag: body,
-        a: [m.x - n.x * t / 2, cy, m.z - n.z * t / 2], b: [m.x + n.x * t / 2, cy, m.z + n.z * t / 2]
+      // Dipped: a thin full-size disc and a fatter, smaller one make the rounded rim; the
+      // dip runs down round the leads at the bottom.
+      const across = (y: number, w: number, radius: number, at: XZ = m): Prim => ({
+        kind: 'cylinder', radius, color: COLORS.capDisc, tag: body,
+        a: [at.x - n.x * w / 2, y, at.z - n.z * w / 2], b: [at.x + n.x * w / 2, y, at.z + n.z * w / 2]
       })
+      out.push(across(cy, t * 0.6, R), across(cy, t, R - 0.35))
+      // The legs leave the bottom at most DISC_LEG_GAP_MM from the middle, each from a drop of
+      // the dip; a wider hole gets a kink out to it.
       for (const pin of pins) {
-        const c = pinXZ(pin)
-        const d = Math.hypot(c.x - m.x, c.z - m.z)
-        straight.set(pin.name, d < R ? cy - Math.sqrt(R * R - d * d) : cy)
+        const q = pinXZ(pin)
+        const off = (q.x - m.x) * axis!.u.x + (q.z - m.z) * axis!.u.z
+        const out1 = Math.sign(off) * Math.min(Math.abs(off), DISC_LEG_GAP_MM)
+        const exitY = cy - Math.sqrt(Math.max(0, R * R - out1 * out1)) + 0.35
+        const e = { x: m.x + axis!.u.x * out1, z: m.z + axis!.u.z * out1 }
+        out.push(across(exitY, t * 0.7, 0.7, e))
+        if (Math.abs(off) - DISC_LEG_GAP_MM < 1e-6) {
+          straight.set(pin.name, exitY)
+          continue
+        }
+        const kinkY = Math.min(exitY - 0.3, 2.2)
+        out.push({
+          kind: 'tube', radius: LEG_R, color: COLORS.leg, metal: true, tag: legTag(pin),
+          points: [[e.x, exitY, e.z], [e.x, kinkY, e.z], [q.x, kinkY - 0.9, q.z], [q.x, legEnd(pin), q.z]]
+        })
       }
       break
     }
@@ -444,6 +586,76 @@ export function partPrims(
       allStraight(0)
       break
     }
+    case 'jst-xh': {
+      // An ivory shroud: a floor, four walls round the open top, the pins standing in it,
+      // and the key slot in the middle of the front wall (the side the pins are nearer the back of).
+      const floor = 1.2
+      const wall = 0.7
+      const inner: Rect = { x: r.x + wall, y: r.y + wall, w: r.w - 2 * wall, h: r.h - 2 * wall }
+      out.push(rectBox(r, 0, floor, COLORS.jstHousing, body))
+      out.push(...frameBoxes(r, inner, floor, h, COLORS.jstHousing, body))
+      // The front is the long side farther from the pins.
+      const f = awayFromPins(r, pins)
+      const along: XZ = { x: -f.z, z: f.x }
+      const fw = halfAlong(r, f) - wall / 2
+      out.push(axisBox({ x: c.x + f.x * fw, z: c.z + f.z * fw }, along, 1.6, wall + 2 * MARK_MM, h - 2.5, h + MARK_MM, COLORS.slot, body))
+      for (const pin of pins) {
+        const q = pinXZ(pin)
+        out.push({ kind: 'box', center: [q.x, (floor + h - 1) / 2, q.z], size: [HEADER_POST_MM, h - 1 - floor, HEADER_POST_MM], color: COLORS.leg, metal: true, tag: body })
+        out.push({ kind: 'cylinder', a: [q.x, 0, q.z], b: [q.x, legEnd(pin), q.z], radius: HEADER_POST_MM / 2, color: COLORS.leg, metal: true, tag: legTag(pin) })
+      }
+      // Pin 1: a moulded triangle on the back wall's top, over pin 1.
+      const p1 = pinNamed('1')
+      const bw = halfAlong(r, f) - wall / 2
+      out.push(axisBox({ x: p1.x * Math.abs(f.z) + (c.x - f.x * bw) * Math.abs(f.x), z: p1.z * Math.abs(f.x) + (c.z - f.z * bw) * Math.abs(f.z) }, along, 0.6, 0.4, h, h + MARK_MM, COLORS.markDark, body))
+      break
+    }
+    case 'module-nano':
+    case 'module-pico': {
+      // A small board on pins: its header plastic (and the female headers it plugs into), the
+      // PCB, the posts through it with their solder, the USB socket at its end and its chips.
+      const look = MODULE_LOOKS[fp.shape]
+      const n = pins.length / 2
+      const p1 = pinXZ(pins[0]!)
+      const down = leadAxis(p1, pinXZ(pins[n - 1]!)).u
+      const across = leadAxis(p1, pinXZ(pins[2 * n - 1]!)).u
+      const colLen = (n - 1) * FOOTPRINT_PITCH_MM
+      const rowGap = Math.hypot(pinXZ(pins[2 * n - 1]!).x - p1.x, pinXZ(pins[2 * n - 1]!).z - p1.z)
+      /** A rect in the module's frame, s0..s1 down the column and t0..t1 across, as a board rect. */
+      const local = (s0: number, s1: number, t0: number, t1: number): Rect => {
+        const pts = [[s0, t0], [s1, t1]].map(([sv, tv]) => ({ x: p1.x + down.x * sv! + across.x * tv!, z: p1.z + down.z * sv! + across.z * tv! }))
+        const x = Math.min(pts[0]!.x, pts[1]!.x)
+        const y = Math.min(pts[0]!.z, pts[1]!.z)
+        return { x, y, w: Math.abs(pts[1]!.x - pts[0]!.x), h: Math.abs(pts[1]!.z - pts[0]!.z) }
+      }
+      const lift = fp.module?.socket ? MODULE_SOCKET_LIFT_MM : 0
+      const pcb0 = lift + MODULE_SPACER_MM
+      const pcb1 = pcb0 + MODULE_PCB_MM
+      const half = FOOTPRINT_PITCH_MM / 2
+      for (const t of [0, rowGap]) {
+        if (lift) out.push(rectBox(local(-half, colLen + half, t - half, t + half), 0, lift, COLORS.socket, body))
+        out.push(rectBox(local(-half, colLen + half, t - 1.25, t + 1.25), lift, pcb0, COLORS.black, body))
+      }
+      out.push(rectBox(r, pcb0, pcb1, look.pcb, body))
+      for (const pin of pins) {
+        const q = pinXZ(pin)
+        out.push({ kind: 'box', center: [q.x, (lift + pcb1 + 0.6) / 2, q.z], size: [HEADER_POST_MM, pcb1 + 0.6 - lift, HEADER_POST_MM], color: COLORS.headerPin, metal: true, tag: body })
+        out.push({ kind: 'cylinder', a: [q.x, pcb1, q.z], b: [q.x, pcb1 + 0.15, q.z], radius: 0.85, color: COLORS.solder, metal: true, tag: body })
+      }
+      // The PCB in the module frame: s from its pin-1 end to the other, centred across the rows.
+      const sOf = (k: number) => (r.x + r.w / 2 - p1.x) * down.x + (r.y + r.h / 2 - p1.z) * down.z + k * (Math.abs(down.x) * r.w + Math.abs(down.z) * r.h) / 2
+      const sNear = sOf(-1)
+      const sFar = sOf(1)
+      const u = look.usb
+      const [us0, us1] = u.end === 'near' ? [sNear, sNear + u.d] : [sFar - u.d, sFar]
+      out.push({ ...rectBox(local(us0, us1, rowGap / 2 - u.w / 2, rowGap / 2 + u.w / 2), pcb1, h, COLORS.usbShell, body), metal: true })
+      for (const c of look.parts)
+        out.push({ ...rectBox(local(c.s - c.ls / 2, c.s + c.ls / 2, c.t - c.lt / 2, c.t + c.lt / 2), pcb1, pcb1 + c.h, c.color, body), ...(c.metal ? { metal: true } : {}) })
+      // Pin 1: a square pad (the others are round), its corners showing round the solder.
+      out.push(rectBox(local(-0.85, 0.85, -0.85, 0.85), pcb1, pcb1 + MARK_MM, COLORS.markLight, body))
+      allStraight(0)
+      break
+    }
     case 'button': {
       // A 6 x 6 tact switch: a black base under a metal cover, four corner studs, the plunger.
       const base = Math.min(BUTTON_BASE_MM, h - 0.8)
@@ -498,7 +710,28 @@ export function partPrims(
         const L = fp.body.rect.w
         const ea: V3 = [mid.x - u.x * L / 2, R, mid.z - u.z * L / 2]
         const eb: V3 = [mid.x + u.x * L / 2, R, mid.z + u.z * L / 2]
-        out.push({ kind: 'cylinder', a: ea, b: eb, radius: R, color, tag: body })
+        const at = (d: number): V3 => [mid.x + u.x * d, R, mid.z + u.z * d]
+        /** A slice of the body along the axis, from d0 to d1 mm from the middle. */
+        const slice = (d0: number, d1: number, radius: number, c: string): Prim => ({ kind: 'cylinder', a: at(d0), b: at(d1), radius, color: c, tag: body })
+        if (!diode) {
+          // End caps, the thinner middle, and the colour bands from the value (plain without one).
+          const cap = Math.min(RESISTOR_CAP_MM, L / 4)
+          const waist = R * RESISTOR_WAIST
+          out.push(slice(-L / 2, -L / 2 + cap, R, color), slice(-L / 2 + cap, L / 2 - cap, waist, color), slice(L / 2 - cap, L / 2, R, color))
+          const bands = resistorBands(part.value)
+          if (bands) {
+            // The digits and multiplier from the lead-a end (the first on its cap), the tolerance near lead b.
+            const step = BAND_MM * 1.7
+            const ds = bands.length === 1 ? [0] : [...bands.slice(0, -1).map((_, i) => -L / 2 + cap * 0.6 + i * step), L / 2 - cap * 0.6]
+            bands.forEach((c, i) => {
+              const d = ds[i]!
+              const onCap = Math.abs(d) + BAND_MM / 2 > L / 2 - cap
+              out.push(slice(d - BAND_MM / 2, d + BAND_MM / 2, (onCap ? R : waist) + STRIPE_PROUD_MM, BAND_COLORS[c]))
+            })
+          }
+        } else {
+          out.push({ kind: 'cylinder', a: ea, b: eb, radius: R, color: GLASS_DIODE.test(`${part.value ?? ''} ${part.label ?? ''}`) ? COLORS.diodeGlass : color, tag: body })
+        }
         if (diode) {
           // The cathode band, at the lead-b end (mark stripe-b).
           const off = L / 2 - 0.4 - STRIPE_MM / 2

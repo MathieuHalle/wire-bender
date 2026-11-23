@@ -26,10 +26,11 @@ export function hoverHole(fc: number, fr: number, exists: (h: Hole) => boolean, 
 
 /**
  * Whether a side's hover snaps every point to a hole (`hoverHole`'s `snapAll`): only in the Move
- * tool while this side holds the item, as only then does a click there round to a hole. With
+ * tool while this side holds the item (or the Place tool while it shows its copy), as only then
+ * does a click there round to a hole. With
  * nothing held a click picks, so the gaps between holes have no hole, as in the other tools.
  * (The bottom's copy of a part's folds, `folds`, is not holding: clicks there do nothing.)
  */
 export function hoverSnaps(tool: string, moving: Moving | null | undefined): boolean {
-  return tool === 'move' && !!moving && !moving.folds
+  return (tool === 'move' || tool === 'place') && !!moving && !moving.folds
 }

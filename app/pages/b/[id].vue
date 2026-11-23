@@ -20,7 +20,8 @@ import {
 import { benchUrl, loadFlip, saveFlip } from '~/utils/bottomFlip'
 import { moveHint } from '~/utils/moveHint'
 import { hoverMovesTarget } from '~/utils/movePointer'
-import { moveSides } from '~/utils/moveCopy'
+import { moveSides, type Moving } from '~/utils/moveCopy'
+import { placeHint } from '~/utils/place'
 import { moveBar as moveBarFor } from '~/utils/moveBar'
 import type { Flip, Mirror } from '~core/sideView'
 
@@ -91,7 +92,9 @@ const lockedTitle = computed(() => (previewing.value
 const {
   tool, drawing, onHoleClick, onSegmentClick, addJoint, addCut, endDrawing,
   held, preview, onMoveClick, onMoveHover, rotate, switchBend, place, cancel,
-  blockKind, blockReason, mountSize, blockStart, onBlockPoint
+  blockKind, blockReason, mountSize, blockStart, onBlockPoint,
+  placeChoice, placing, placeView, placingTwoLead, lastPlaced, onPlaceClick, onPlaceHover, placeTurn, placeFlip, placeBack,
+  selected, onInspectClick, editSelected, deleteSelected
 } = useTools(live, {
   locked: () => lockedTitle.value !== null,
   paused: () => lockedTitle.value === PAUSED_TITLE,
@@ -130,7 +133,7 @@ function pickMode(m: '2d' | '3d') {
 }
 
 /** The keys, under the 2D canvas (the full line in its tooltip when it is cut). */
-const KEYS = 'H: navigate (drag pans) · I P E J M: tools · M then click: pick up, R ← →: rotate, Tab: bend, Esc: put back · Ctrl/Cmd+Z: undo · Esc: end trail · scroll: zoom · drag, right-drag or Space+drag: pan · F: frame top/bottom · 0: fit both · + −: zoom · 3: 3D view · [: side panel'
+const KEYS = 'H: navigate (drag pans) · I P E J M A: tools · M then click: pick up, R ← →: rotate, Tab: bend, Esc: put back · A: place, X: flip · Ctrl/Cmd+Z: undo · Esc: end trail · scroll: zoom · drag, right-drag or Space+drag: pan · F: frame top/bottom · 0: fit both · + −: zoom · 3: 3D view · [: side panel'
 
 /** What the 2D canvas frames, from the buttons on it. */
 const FRAMINGS = [
@@ -307,10 +310,17 @@ const hint = computed(() => (drawing.value
   ? drawing.value.jumper
     ? `Drawing jumper ${drawing.value.trailId}: click the last hole again or press Esc to end`
     : `Drawing ${drawing.value.trailId} on ${drawing.value.side}: click the last hole again or press Esc to end`
-  : moveHint(held.value, preview.value, lockedTitle.value === PAUSED_TITLE)))
+  : tool.value === 'place' && lockedTitle.value === null
+    ? placeHint(placeChoice.value, placing.value, placeView.value, placingTwoLead.value)
+    : moveHint(held.value, preview.value, lockedTitle.value === PAUSED_TITLE)))
 
 /** What the Move tool holds, as each side draws it (a held part's leg folds on the bottom too). */
-const moving = computed(() => moveSides(held.value, preview.value))
+const moving = computed<Record<Side, Moving | null>>(() => {
+  const v = placeView.value
+  // The Place copy: the new part, drawn like a held one (top only: parts go on the top).
+  if (tool.value === 'place' && v) return { top: { board: v.result.board, key: `part:${v.ref}`, ok: v.result.reason === null }, bottom: null }
+  return moveSides(held.value, preview.value)
+})
 
 /** A touch screen (no hover, no keys): the Move tool gets a bar of buttons while holding. */
 const coarse = ref(false)
@@ -323,6 +333,31 @@ onMounted(() => {
 })
 onBeforeUnmount(() => coarseQuery?.removeEventListener?.('change', onCoarse))
 /** The touch bar's buttons for what is held: Rotate (a part, a whole wire), Switch bend (a laid-wire end). */
+/** The part selected in Inspect, as it is on the live board now (its card). */
+const selectedPart = computed(() => (selected.value ? live.board.value?.parts.find(p => p.ref === selected.value) ?? null : null))
+// Selecting a part opens the Edit tab, where its card is.
+watch(selected, (r) => {
+  if (r) {
+    panel.value.open = true
+    panel.value.tab = 'edit'
+  }
+})
+
+/** The Place tool's buttons on a touch screen, while its copy shows: Rotate, Flip, Place (or Lead a here), Back. */
+const placeBar = computed(() => (coarse.value && tool.value === 'place' && placeView.value && lockedTitle.value === null
+  ? {
+      turn: !placing.value.leadA,
+      flip: !placingTwoLead.value,
+      canPlace: placeView.value.result.reason === null,
+      label: placingTwoLead.value && !placing.value.leadA ? 'Lead a here' : 'Place',
+      back: !!placing.value.leadA
+    }
+  : null))
+/** The touch bar's Place: a tap on the copy's own hole, so it sets lead a or places, as a second tap would. */
+function placeBarPlace() {
+  const t = placing.value.target
+  if (t) onPlaceClick('top', t)
+}
 const moveBar = computed(() => moveBarFor({
   coarse: coarse.value,
   held: held.value,
@@ -354,8 +389,13 @@ const sideEvents = Object.fromEntries((['top', 'bottom'] as const).map(s => [s, 
     onHover(s, h)
     // Only a mouse drags the target along; a tap previews first (a finger's jiggle must not place).
     if (tool.value === 'move' && hoverMovesTarget(pointerType)) onMoveHover(s, h)
+    if (tool.value === 'place' && hoverMovesTarget(pointerType)) onPlaceHover(s, h)
   },
-  point: (p: { col: number, row: number }) => (tool.value === 'block' ? onBlockPoint(p) : onMoveClick(s, p)),
+  point: (p: { col: number, row: number }) => (tool.value === 'block'
+    ? onBlockPoint(p)
+    : tool.value === 'place'
+      ? onPlaceClick(s, p)
+      : tool.value === 'inspect' ? onInspectClick(s, p) : onMoveClick(s, p)),
   hole: (h: Hole) => (tool.value === 'joint' && editsHidden(s, h)) || onHoleClick(s, h),
   segment: (a: Hole, b: Hole) => (tool.value === 'erase' && editsHidden(s, a, b)) || onSegmentClick(s, a, b)
 }])) as Record<Side, { hover(h: Hole | null, pointerType: string | null): void, point(p: { col: number, row: number }): void, hole(h: Hole): void, segment(a: Hole, b: Hole): void }>
@@ -785,6 +825,7 @@ const sideTitle = (s: Side) => (s === 'top'
                   :hidden="hiddenSet"
                   :highlight-lit="litItem"
                   :moving="moving[f.id]"
+                  :selected-ref="selected"
                   @hover="sideEvents[f.id].hover"
                   @point-click="sideEvents[f.id].point"
                   @hole-click="sideEvents[f.id].hole"
@@ -835,6 +876,48 @@ const sideTitle = (s: Side) => (s === 'top'
                 @click="cancel()"
               />
             </div>
+            <!-- The Place tool on a touch screen: its keys as buttons. -->
+            <div
+              v-if="placeBar"
+              class="absolute inset-x-0 bottom-2 z-10 flex justify-center gap-2"
+              role="toolbar"
+              aria-label="Place"
+            >
+              <UButton
+                v-if="placeBar.turn"
+                size="sm"
+                color="neutral"
+                variant="outline"
+                icon="i-lucide-rotate-cw"
+                label="Rotate"
+                @click="placeTurn(1)"
+              />
+              <UButton
+                v-if="placeBar.flip"
+                size="sm"
+                color="neutral"
+                variant="outline"
+                icon="i-lucide-flip-horizontal-2"
+                label="Flip"
+                @click="placeFlip()"
+              />
+              <UButton
+                size="sm"
+                icon="i-lucide-check"
+                :label="placeBar.label"
+                :disabled="!placeBar.canPlace"
+                @click="placeBarPlace()"
+              />
+              <UButton
+                v-if="placeBar.back"
+                size="sm"
+                color="neutral"
+                variant="outline"
+                icon="i-lucide-undo-2"
+                label="Back"
+                @click="placeBack()"
+              />
+            </div>
           </div>
           <!-- While drawing or moving, the hint takes the keys' place (one line either way: no jump). -->
           <p
@@ -879,6 +962,9 @@ const sideTitle = (s: Side) => (s === 'top'
             v-model:block-kind="blockKind"
             v-model:block-reason="blockReason"
             v-model:mount-size="mountSize"
+            v-model:place-choice="placeChoice"
+            :last-placed="lastPlaced"
+            :selected-part="selectedPart"
             :layers="layers"
             :can-undo="canUndo"
             :can-redo="canRedo"
@@ -887,6 +973,9 @@ const sideTitle = (s: Side) => (s === 'top'
             :view-only="viewOnly"
             :breadboard="board?.board.type === 'breadboard'"
             :stripboard="!!board && isStripboard(board.board)"
+            @edit-part="(f, done) => done(editSelected(f))"
+            @delete-part="deleteSelected()"
+            @close-part="selected = null"
             @undo="cancel(); undo()"
             @redo="cancel(); redo()"
           />

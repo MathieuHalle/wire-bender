@@ -773,3 +773,148 @@ describe('the Block tool, changing kind', () => {
     expect(board.value!.board.blocked).toEqual([])
   })
 })
+
+describe('the Place tool', () => {
+  const placeTools = (start: BoardFile = mk({})) => {
+    const f = fakeBoard(start)
+    const t = createTools(f.deps)
+    t.onKeydown(key('a'))
+    return { ...f, t }
+  }
+
+  test('A picks it; a click moves the copy, a second on the same hole places, with the next free ref', () => {
+    const { t, board, applied } = placeTools()
+    expect(t.tool.value).toBe('place')
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(applied).toHaveLength(0)
+    t.placeChoice.value = { entry: 'dip', footprint: 'dip8' }
+    t.onPlaceClick('top', { col: 2.2, row: 1.9 })
+    expect(t.placeView.value?.ref).toBe('U1')
+    expect(applied).toHaveLength(0)
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(applied).toHaveLength(1)
+    expect(board.value!.parts[0]).toMatchObject({ ref: 'U1', footprint: 'dip8', at: 'B2', rotation: 0 })
+    expect(t.lastPlaced.value).toEqual({ entry: 'dip', footprint: 'dip8' })
+    // The tool stays on the same part: the copy is now U2.
+    expect(t.placeView.value?.ref).toBe('U2')
+  })
+
+  test('parts go on the top only', () => {
+    const { t, applied, notes } = placeTools()
+    t.placeChoice.value = { entry: 'dip', footprint: 'dip8' }
+    t.onPlaceClick('bottom', { col: 2, row: 2 })
+    expect(applied).toHaveLength(0)
+    expect(notes.at(-1)).toMatch(/top/)
+  })
+
+  test('R turns and X flips the copy; a refused spot says why and places nothing', () => {
+    const { t, applied, notes } = placeTools()
+    t.placeChoice.value = { entry: 'dip', footprint: 'dip8' }
+    t.onPlaceHover('top', h('B2'))
+    t.onKeydown(key('r'))
+    t.onKeydown(key('x'))
+    expect(t.placeView.value?.part).toMatchObject({ rotation: 90, flip: true })
+    // Turned a quarter, the chip reaches left of column 1.
+    expect(t.placeView.value?.result.reason).toMatch(/off the board/)
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(applied).toHaveLength(0)
+    expect(notes.at(-1)).toMatch(/off the board/)
+  })
+
+  test('a two-lead part: lead a, then lead b along the row; Esc goes back to lead a', () => {
+    const { t, board, applied } = placeTools()
+    t.placeChoice.value = { entry: 'diode', footprint: 'axial' }
+    t.onPlaceHover('top', h('B2'))
+    expect(t.placeView.value?.part).toMatchObject({ at: 'B2', to: 'B5' })
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(t.placing.value.leadA).toEqual(h('B2'))
+    t.onPlaceHover('top', h('B9'))
+    expect(t.placeView.value?.part).toMatchObject({ at: 'B2', to: 'B8' })
+    t.onKeydown(key('Escape'))
+    expect(t.placing.value.leadA).toBeNull()
+    t.onPlaceHover('top', h('B2'))
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    t.onPlaceHover('top', h('F2'))
+    t.onPlaceClick('top', { col: 2, row: 6 })
+    expect(applied).toHaveLength(1)
+    expect(board.value!.parts[0]).toMatchObject({ ref: 'D1', value: '1N4148', at: 'B2', to: 'F2', pins: { a: null, b: null } })
+    expect(t.placing.value.leadA).toBeNull()
+  })
+
+  test('nothing places while locked, and leaving the tool forgets lead a', () => {
+    let locked = false
+    const f = fakeBoard(mk({}))
+    const t = createTools({ ...f.deps, locked: () => locked })
+    t.tool.value = 'place'
+    t.placeChoice.value = { entry: 'resistor', footprint: 'axial' }
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(t.placing.value.leadA).toEqual(h('B2'))
+    locked = true
+    t.onPlaceHover('top', h('B6'))
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(f.applied).toHaveLength(0)
+    locked = false
+    t.tool.value = 'move'
+    expect(t.placing.value).toMatchObject({ leadA: null, target: null })
+  })
+})
+
+describe('Inspect: the selected part', () => {
+  const start = () => mk({ parts: [{ ...axial('R1', 'B2', 'B5', null), value: '10k' }], legFolds: [{ lead: 'R1.a', to: 'C2' }] })
+
+  test('a click on a part selects it; elsewhere clears it', () => {
+    const f = fakeBoard(start())
+    const t = createTools(f.deps)
+    t.onInspectClick('top', { col: 3.5, row: 2 })
+    expect(t.selected.value).toBe('R1')
+    t.onInspectClick('top', { col: 8, row: 8 })
+    expect(t.selected.value).toBeNull()
+  })
+
+  test('a rename keeps it selected and moves its leg folds; a refused one says why', () => {
+    const f = fakeBoard(start())
+    const t = createTools(f.deps)
+    t.selected.value = 'R1'
+    expect(t.editSelected({ ref: 'R9' })).toBe(true)
+    expect(t.selected.value).toBe('R9')
+    expect(f.board.value!.legFolds).toEqual([{ lead: 'R9.a', to: 'C2' }])
+    expect(f.notes).toEqual([])
+    expect(t.editSelected({ ref: 'R 2' })).toBe(false)
+    expect(t.selected.value).toBe('R9')
+    expect(f.notes.at(-1)).toMatch(/space/)
+    // Nothing changed: no undo step.
+    expect(t.editSelected({ value: '10k' })).toBe(true)
+    expect(f.applied).toHaveLength(1)
+  })
+
+  test('Delete removes it, undo brings it back; a part deleted elsewhere closes the card', () => {
+    const f = fakeBoard(start())
+    const t = createTools(f.deps)
+    t.selected.value = 'R1'
+    t.onKeydown(key('Delete'))
+    expect(f.board.value!.parts).toEqual([])
+    expect(f.board.value!.legFolds).toEqual([])
+    expect(t.selected.value).toBeNull()
+    expect(f.notes.at(-1)).toMatch(/Deleted R1/)
+    f.deps.undo()
+    expect(f.board.value!.parts).toHaveLength(1)
+    t.selected.value = 'R1'
+    f.board.value = mk({})
+    expect(t.selected.value).toBeNull()
+    expect(f.notes.at(-1)).toMatch(/R1 is gone/)
+  })
+
+  test('nothing is deleted while locked or typing', () => {
+    let locked = true
+    const f = fakeBoard(start())
+    const t = createTools({ ...f.deps, locked: () => locked })
+    t.selected.value = 'R1'
+    t.onKeydown(key('Delete'))
+    t.deleteSelected()
+    expect(f.board.value!.parts).toHaveLength(1)
+    locked = false
+    t.onKeydown(key('Backspace', { target: { tagName: 'INPUT' } }))
+    expect(f.board.value!.parts).toHaveLength(1)
+  })
+})

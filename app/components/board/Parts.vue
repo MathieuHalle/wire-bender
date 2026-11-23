@@ -2,7 +2,8 @@
 // Part bodies at real size (solid on top, dashed ghost on the bottom), leads on both
 // sides, and orientation marks (pin 1, TO-220 tab, diode stripe). A part lit as a whole
 // (`part:<ref>`, hovered in the Layers tab) is ringed. The Move tool dims the held part
-// (`dimKey`) and draws its copy in a single colour when it cannot go there (`tint`).
+// (`dimKey`) and draws its copy in a single colour when it cannot go there (`tint`). The part
+// selected in Inspect (`selectedRef`) gets a blue outline, on both sides.
 import { holeMm } from '~core/holes'
 import type { BoardFile, Side } from '~core/schema'
 import type { PlacedPart } from '~core/footprints'
@@ -18,6 +19,8 @@ const props = defineProps<{
   dimKey?: string | null
   /** Draws every part in this colour (the Move copy where it cannot go). */
   tint?: string | null
+  /** The part selected in Inspect (its card is open): outlined. */
+  selectedRef?: string | null
   /** The Move copy drawn turned by this many degrees (`ghostTurn`): labels turn back, to read upright. */
   upright?: number
 }>()
@@ -115,6 +118,7 @@ const parts = computed(() => props.placed.map((p) => {
     op: props.dimKey === `part:${p.part.ref}` ? HELD_OPACITY : 1,
     /** Lit as a whole: the part hovered in the Layers tab. */
     lit: props.lit?.ids.has(`part:${p.part.ref}`) ?? false,
+    selected: props.selectedRef === p.part.ref,
     body,
     round,
     c: v(centre),
@@ -125,7 +129,8 @@ const parts = computed(() => props.placed.map((p) => {
     pins: p.pins.map(pin => ({
       id: `lead:${p.part.ref}.${pin.name}`,
       ...g.pt(pin.hole),
-      square: p.fp.mark === 'pin1' && pin.name === '1',
+      // Pin 1, or a module's first pin (its pins are named as printed: D1/TX, GP0).
+      square: p.fp.mark === 'pin1' && (pin.name === '1' || (!!p.fp.module && pin === p.pins[0])),
       color: ink(pin.net ? netColor(props.board, pin.net) : '#ffffff'),
       nc: !pin.net
     }))
@@ -161,6 +166,33 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
           :width="p.body.w + 0.6"
           :height="p.body.h + 0.6"
           rx="0.6"
+        />
+      </template>
+    </g>
+    <!-- the part selected in Inspect -->
+    <g
+      fill="none"
+      stroke="#3b82f6"
+      stroke-width="0.3"
+      stroke-dasharray="0.9 0.5"
+    >
+      <template
+        v-for="p in parts.filter(x => x.selected)"
+        :key="`s${p.ref}`"
+      >
+        <circle
+          v-if="p.round"
+          :cx="p.c.x"
+          :cy="p.c.y"
+          :r="p.body.w / 2 + 0.5"
+        />
+        <rect
+          v-else
+          :x="p.body.x - 0.5"
+          :y="p.body.y - 0.5"
+          :width="p.body.w + 1"
+          :height="p.body.h + 1"
+          rx="0.7"
         />
       </template>
     </g>
