@@ -79,5 +79,4 @@ export function errorLines(status: number, json: unknown): string[] {
   return [`HTTP ${status}`]
 }
 
-/** A board id or share link id: nothing that could leave `/api/boards/`. */
-export const BOARD_KEY = /^[A-Za-z0-9_-]+$/
+export { BOARD_KEY } from '../shared/mcpServer'
