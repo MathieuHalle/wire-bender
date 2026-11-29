@@ -1,6 +1,7 @@
 import type { H3Event } from 'h3'
 import { TOKEN_REFUSED, gate, legacyRedirect, publicGate, refusal, tokenRefusal } from '../utils/access'
 import { cookieSecure, enforceCookieSecure, type CookieRes } from '../utils/cookieSecure'
+import { mcpChallengeFor } from '../utils/mcpHttp'
 import { checkMode, type Mode } from '../utils/mode'
 import { INVALID_TOKEN, resolveSession, sessionCookieName, type SessionState } from '../utils/who'
 
@@ -24,6 +25,9 @@ import { INVALID_TOKEN, resolveSession, sessionCookieName, type SessionState } f
 function tokenAnswer(event: H3Event, s: SessionState) {
   if (s.invalidToken) {
     setResponseStatus(event, 401)
+    // On /mcp an expired access token must say where to sign in again (server/utils/mcpHttp.ts).
+    const challenge = mcpChallengeFor(event.path, true)
+    if (challenge) setResponseHeader(event, 'www-authenticate', challenge)
     return { error: INVALID_TOKEN }
   }
   if (s.who.kind !== 'anonymous' && s.who.token && tokenRefusal(event.path, event.method)) {

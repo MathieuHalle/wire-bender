@@ -15,6 +15,7 @@ import { createBoard, getBoard, getBoardRow } from './boards'
 import { closeRoom, kickAccount, kickNonOwnerPeers } from './rooms'
 import { tokensRevoked } from './tokenEvents'
 import { userTokenIds } from './accounts'
+import { deleteUserOAuth } from './oauthServer'
 import type { SessionState, Who } from './who'
 
 export const TRASH_DAYS = 30
@@ -237,6 +238,7 @@ export function purge(db: Db, now = Date.now()): { boards: number, users: number
       tx.delete(identities).where(eq(identities.userId, userId)).run()
       tx.delete(linkVisits).where(eq(linkVisits.userId, userId)).run()
       tx.delete(tokens).where(eq(tokens.userId, userId)).run()
+      deleteUserOAuth(tx, userId)
       tx.delete(users).where(eq(users.id, userId)).run()
     })
     boardCount += owned.length
