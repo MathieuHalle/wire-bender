@@ -8,9 +8,10 @@ import { useDb, type Db } from '../db'
 import { users } from '../db/schema'
 import { bearerOf, cookieOf, trust, type TrustSource } from './access'
 import { checkMode, type Mode } from './mode'
+import { ACCESS_FORMAT, grantByAccess, touchGrant } from './oauthServer'
 import { tokenByBearer, touchToken } from './tokens'
 
-/** The personal API token a request was made with (never the token string itself). */
+/** The personal API token, or the connection (an approved assistant), a request was made with (never the token string itself). */
 export interface WhoToken { id: string, name: string }
 
 /**
@@ -80,14 +81,18 @@ const LOCAL_TOKEN_OWNER = 'Local'
  */
 function tokenState(db: Db, mode: Mode, bearer: string): SessionState {
   const invalid: SessionState = { who: ANONYMOUS, account: null, pendingDeletion: false, invalidToken: true }
-  const token = tokenByBearer(db, bearer)
+  // A connection's access token (`wbo_`, an assistant approved on the consent page) is a
+  // token like a personal one (`wb_`): same user checks, same limits, its own name.
+  const grant = ACCESS_FORMAT.test(bearer) ? grantByAccess(db, bearer) : null
+  const token = grant ?? tokenByBearer(db, bearer)
   if (!token) return invalid
   const row = db.select().from(users).where(eq(users.id, token.userId)).get()
   if (!row || row.suspendedAt !== null || row.deletedAt !== null) return invalid
   if ((mode === 'local') !== (row.id === 'local')) return invalid
   // Bookkeeping only: a failed write (a busy or read-only database) never fails the request.
   try {
-    touchToken(db, token)
+    if (grant) touchGrant(db, grant)
+    else touchToken(db, token)
   } catch {
     // The next use tries again.
   }

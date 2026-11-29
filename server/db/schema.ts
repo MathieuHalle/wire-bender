@@ -113,3 +113,54 @@ export const tokens = sqliteTable('tokens', {
 }, t => [
   index('tokens_user_idx').on(t.userId)
 ])
+
+/**
+ * OAuth clients that registered themselves (`POST /oauth/register`), for assistants that
+ * connect to `/mcp`. A client named by a metadata document URL has no row: its URL is its id.
+ */
+export const oauthClients = sqliteTable('oauth_clients', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  /** JSON array of the redirect addresses it registered. */
+  redirectUris: text('redirect_uris').notNull(),
+  /** Hex sha256 of its secret; null for a public client (PKCE only). */
+  secretHash: text('secret_hash'),
+  createdAt: integer('created_at').notNull()
+})
+
+/** Authorization codes: single-use, five minutes. Only the sha256 of a code is stored. */
+export const oauthCodes = sqliteTable('oauth_codes', {
+  hash: text('hash').primaryKey(),
+  userId: text('user_id').notNull(),
+  clientId: text('client_id').notNull(),
+  /** The client's name as the person saw it when approving. */
+  clientName: text('client_name').notNull(),
+  redirectUri: text('redirect_uri').notNull(),
+  /** The PKCE `code_challenge` (S256). */
+  challenge: text('challenge').notNull(),
+  expiresAt: integer('expires_at').notNull()
+})
+
+/** A connection: an assistant a user approved. To the rest of the server it is a token (`who.token`). */
+export const oauthGrants = sqliteTable('oauth_grants', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  clientId: text('client_id').notNull(),
+  name: text('name').notNull(),
+  createdAt: integer('created_at').notNull(),
+  lastUsedAt: integer('last_used_at')
+}, t => [
+  index('oauth_grants_user_idx').on(t.userId)
+])
+
+export const OAUTH_TOKEN_KINDS = ['access', 'refresh'] as const
+
+/** A connection's access and refresh tokens. Only the sha256 of a token is stored. */
+export const oauthTokens = sqliteTable('oauth_tokens', {
+  hash: text('hash').primaryKey(),
+  grantId: text('grant_id').notNull(),
+  kind: text('kind', { enum: OAUTH_TOKEN_KINDS }).notNull(),
+  expiresAt: integer('expires_at').notNull()
+}, t => [
+  index('oauth_tokens_grant_idx').on(t.grantId)
+])

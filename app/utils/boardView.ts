@@ -145,7 +145,8 @@ export function returnEntry(path: string, now = Date.now()): string {
 
 /**
  * The path in a stored entry if it is a board page (a share link or board id) or a dashboard
- * page (the board lists, the settings tabs) of this app, stored less than RETURN_TTL_MS ago,
+ * page (the board lists, the settings tabs) of this app, or the consent page an assistant sent
+ * the person to (/oauth/authorize), stored less than RETURN_TTL_MS ago,
  * else null: never another site, never a stale one.
  */
 export function returnPath(stored: string | null, now = Date.now()): string | null {
@@ -161,6 +162,8 @@ export function returnPath(stored: string | null, now = Date.now()): string | nu
   const known = /^\/b\/[\w-]{1,64}$/.test(path)
     || /^\/boards(\/(shared|trash))?$/.test(path)
     || /^\/settings(\/(account|devices|connections|admin))?$/.test(path)
+    // The consent page, with the assistant's request as its query (form-encoded, so no other characters).
+    || /^\/oauth\/authorize\?[\w.~%&=+*-]{1,4000}$/.test(path)
   return known ? path : null
 }
 
