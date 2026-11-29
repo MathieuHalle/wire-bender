@@ -1,9 +1,11 @@
 // Who this browser is (GET /api/me), shared by every page: the mode, the signed-in user or
 // none, and the sign-in providers. Loaded on the client only: who is signed in is per browser.
+import type { MeLimits } from '~/utils/limits'
 
 export type Provider = 'github' | 'google'
 export interface MeUser { id: string, name: string, avatar: string | null, isAdmin: boolean, isPremium: boolean, providers: Provider[], deletedAt: number | null, isOnlyAdmin: boolean }
-export interface Me { mode: 'local' | 'public', user: MeUser | null, providers: Provider[] }
+/** `limits`: where the account stands against the server's board and storage limits; null signed out. */
+export interface Me { mode: 'local' | 'public', user: MeUser | null, providers: Provider[], limits?: MeLimits | null }
 
 /** Hosts the sign-in providers serve avatars from; any other avatar URL (a peer can claim one) is not loaded. */
 const AVATAR_HOSTS = new Set(['avatars.githubusercontent.com', 'lh3.googleusercontent.com'])

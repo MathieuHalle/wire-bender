@@ -10,6 +10,7 @@ const draft = ref<NewBoardDraft>(fresh())
 /** A preset's size shows read-only; Custom shows (and edits) the draft's own. */
 const size = computed(() => shownSize(draft.value))
 const createErrors = ref<string[]>([])
+const { me, load: loadMe } = useMe()
 const SIDES = [
   { label: 'One-sided', value: 'one-sided' },
   { label: 'Two-sided', value: 'two-sided' }
@@ -29,6 +30,8 @@ async function create() {
     await navigateTo(`/b/${id}`)
   } catch (e) {
     createErrors.value = errorsOf(e)
+    // A refusal for a limit: the page behind shows where the account stands now.
+    if (me.value?.mode === 'public') void loadMe(true)
   }
 }
 </script>
