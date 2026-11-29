@@ -178,7 +178,7 @@ export type Gate = 'pass' | 'deny' | 'redirect'
 
 /** Paths an unpaired device may load: the pairing page and the app's own assets. */
 const OPEN_PREFIXES = ['/_nuxt/', '/api/_nuxt_icon/']
-const OPEN_FILES = new Set(['/pair', '/icon.svg', '/favicon.ico'])
+const OPEN_FILES = new Set(['/pair', '/icon.svg', '/favicon.ico', '/robots.txt'])
 /** The healthcheck (Docker, a load balancer): answers `{ ok }` and `mode` to anyone, local or public. */
 const HEALTH = '/api/health'
 

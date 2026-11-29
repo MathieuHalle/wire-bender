@@ -75,7 +75,7 @@ elements removed, centred on a 1200 × 630 plain background, turned into a PNG b
 `@resvg/resvg-js` (prebuilt binaries for linux x64 and arm64, glibc and musl, from the npm
 registry; no system library). It is rendered off the main thread (`renderAsync`), kept in
 memory by a hash of the board (the newest 64), and answered with an `ETag`; `If-None-Match`
-gets `304` without rendering. A link without a password is `Cache-Control: public,
+gets `304` without rendering. `HEAD` is answered like `GET`. A link without a password is `Cache-Control: public,
 max-age=300`; everything else `private, no-cache`.
 
 **robots.txt** (`server/routes/robots.txt.ts`): in public mode it allows pages and
