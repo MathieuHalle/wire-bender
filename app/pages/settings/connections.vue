@@ -16,6 +16,7 @@ const ROUTES: [string, string][] = [
   ['GET /api/boards/:id/download', 'the board as a `.wirebender.json` file'],
   ['GET /api/boards/:id/bundle', 'the board with its whole history as `<name>.wirebender.zip` (view; one at a time and 6 a minute with the other exports, per account or per address, then `429`)'],
   ['GET /api/boards/:id/thumbnail', 'an SVG of the top side, for the board lists'],
+  ['GET /api/boards/:id/preview.png', 'the top side as a 1200 × 630 PNG, for link previews (a padlock for a link whose password is not entered)'],
   ['GET /api/boards/:id/revisions', 'history'],
   ['GET /api/boards/:id/revisions/:n', 'the board as it was at revision `n`'],
   ['POST /api/boards/:id/revisions/:n/restore', 'makes revision `n` the board again, as a new revision'],
