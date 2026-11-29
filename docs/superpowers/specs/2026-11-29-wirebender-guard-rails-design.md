@@ -1,6 +1,6 @@
 # WireBender: guard rails for a server others can reach — design (short)
 
-Date: 2026-11-29 · Status: draft, built on branch `guard-rails` for the owner to review.
+Date: 2026-11-29 · Status: built on branch `guard-rails`; not yet reviewed by the owner.
 Extends `2026-11-06-wirebender-service-design.md` (§13 left "request rate limits; a cap on boards
 per account" to the builder). Changes nothing in the board format or the database schema.
 
@@ -150,9 +150,20 @@ the local user; `storage` is `null` when no ceiling is set. `count` leaves out t
 - My boards: the header shows `<count> of <limit> boards` when there is a limit, and a notice
   above the list when the account is at the board cap or the storage ceiling, saying what still
   works and how to make room.
-- New board, Import, Duplicate and Fork already show the server's message; they now also reload
-  `/api/me` so the count is current.
+- New board, Import and Duplicate already show the server's message; they now also reload
+  `/api/me` so the count and the notice are current. Fork on a board page shows the message as before.
 - Settings › Account shows boards and storage used.
+
+## As built
+
+- `server/utils/limits.ts` (settings, counting, measuring), `server/utils/rateLimit.ts` (buckets),
+  `server/middleware/0.rateLimit.ts` (per address, before `access.ts`) and
+  `server/middleware/rateLimitAccount.ts` (per account, after it). `access.ts`, `nuxt.config.ts`,
+  `package.json` and the database schema are untouched.
+- Tried on a public-mode dev server with two seeded accounts and tokens (limits 2 boards, 1 MB,
+  40 / 12 / 3 a minute): the cap, the ceiling, editing over both, the three rate classes and
+  `Retry-After` behaved as written here. The app's notice and count were not looked at in a
+  browser (sign-in needs a real OAuth app).
 
 ## Not covered (found while reading)
 
