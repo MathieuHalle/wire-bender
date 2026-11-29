@@ -1,10 +1,10 @@
 // The general request rate limit (guard rails spec, 2026-11-29), in public mode: every
-// `/api/*` and `/auth/*` request is counted for its client address (server/middleware/
+// `/api/*`, `/auth/*`, `/oauth/*` and `/mcp` request is counted for its client address (server/middleware/
 // 0.rateLimit.ts, before anything else runs), and a signed-in or token request for its
 // account too (server/middleware/rateLimitAccount.ts, once access.ts knows who asks).
 //
 // Three allowances a minute per key (utils/limits.ts): every request, the writes among them
-// (anything but GET and HEAD), and sign-in (`/auth/*`). Each is a token bucket: it holds one
+// (anything but GET and HEAD), and sign-in (`/auth/*`, `/oauth/*`). Each is a token bucket: it holds one
 // minute's allowance and refills evenly, so a burst up to the whole allowance passes. A
 // refused request (429 with Retry-After) uses nothing.
 //
@@ -25,8 +25,14 @@ export interface RateClass { write: boolean, signIn: boolean }
 export function rateClass(method: string, path: string): RateClass | null {
   // As a router would read it: no query, repeated slashes as one, any case.
   const pathname = path.split('?')[0]!.replace(/\/{2,}/g, '/').toLowerCase()
-  const signIn = pathname === '/auth' || pathname.startsWith('/auth/')
-  if (!signIn && pathname !== '/api' && !pathname.startsWith('/api/')) return null
+  const under = (root: string) => pathname === root || pathname.startsWith(`${root}/`)
+  // The remote MCP endpoint: counted as one request, never as a write. Each tool call is an
+  // API call made in process as the same caller (selfCall.ts), and that call is counted for
+  // what it is, so a read through /mcp does not use the write allowance.
+  if (under('/mcp')) return { write: false, signIn: false }
+  // `/oauth/*` (an assistant registering, the consent page, tokens) counts as sign-in, like `/auth/*`.
+  const signIn = under('/auth') || under('/oauth')
+  if (!signIn && !under('/api')) return null
   if (pathname === HEALTH || pathname.startsWith(ICONS)) return null
   const m = method.toUpperCase()
   return { write: m !== 'GET' && m !== 'HEAD', signIn }

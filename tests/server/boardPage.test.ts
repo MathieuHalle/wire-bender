@@ -298,7 +298,7 @@ describe('robots.txt', () => {
   it('public mode: pages and preview pictures allowed; the API, sign-in and the app\'s own pages are not', () => {
     const lines = robotsTxt('public').split('\n')
     expect(lines[0]).toBe('User-agent: *')
-    for (const p of ['/api/', '/auth/', '/_ws/', '/settings', '/account', '/boards', '/login', '/logout', '/pair', '/setup']) expect(lines).toContain(`Disallow: ${p}`)
+    for (const p of ['/api/', '/auth/', '/oauth/', '/mcp', '/_ws/', '/settings', '/account', '/boards', '/login', '/logout', '/pair', '/setup']) expect(lines).toContain(`Disallow: ${p}`)
     // The picture's Allow comes before the API's Disallow, for readers that take the first match.
     expect(lines.indexOf('Allow: /api/boards/*/preview.png')).toBe(1)
     // No rule's prefix covers a board page or the front page, and nothing lists boards.

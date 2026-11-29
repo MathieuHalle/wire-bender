@@ -25,6 +25,15 @@ describe('what is counted', () => {
     expect(rateClass('GET', '/api')).toEqual({ write: false, signIn: false })
     expect(rateClass('GET', '/auth/github?code=abc')).toEqual({ write: false, signIn: true })
     expect(rateClass('GET', '/auth/google')).toEqual({ write: false, signIn: true })
+    // The remote MCP endpoint is one request, never a write: its tool calls are counted as the API calls they make.
+    expect(rateClass('POST', '/mcp')).toEqual({ write: false, signIn: false })
+    expect(rateClass('GET', '/mcp')).toEqual({ write: false, signIn: false })
+    // An assistant connecting (`/oauth/*`) counts as sign-in.
+    expect(rateClass('POST', '/oauth/token')).toEqual({ write: true, signIn: true })
+    expect(rateClass('POST', '/oauth/register')).toEqual({ write: true, signIn: true })
+    expect(rateClass('GET', '/oauth/authorize?client_id=x')).toEqual({ write: false, signIn: true })
+    expect(rateClass('GET', '/mcpx')).toBeNull()
+    expect(rateClass('GET', '/oauthx')).toBeNull()
   })
 
   it('whatever the spelling of the path', () => {

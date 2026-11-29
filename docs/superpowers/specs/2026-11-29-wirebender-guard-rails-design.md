@@ -116,9 +116,9 @@ minute's allowance and refills evenly, so a burst up to the full allowance is fi
 
 | Setting | Default (per minute) | Counts |
 |---|---|---|
-| `WIREBENDER_RATE_LIMIT` | 600 | every `/api/*` and `/auth/*` request |
+| `WIREBENDER_RATE_LIMIT` | 600 | every `/api/*`, `/auth/*`, `/oauth/*` and `/mcp` request (the last two added when the remote MCP branch was merged) |
 | `WIREBENDER_RATE_LIMIT_WRITES` | 120 | of those, the ones that are not `GET` or `HEAD` |
-| `WIREBENDER_RATE_LIMIT_SIGN_IN` | 20 | `/auth/*` (sign-in start and the provider's return) |
+| `WIREBENDER_RATE_LIMIT_SIGN_IN` | 20 | `/auth/*` (sign-in start and the provider's return) and `/oauth/*` (an assistant connecting) |
 
 - **Two keys.** Each request is counted for its client address before anything else runs (so
   refused requests count too). A signed-in or token request is then also counted for its
