@@ -8,10 +8,14 @@ import type { BoardRow, Visibility } from '~/composables/useBoardList'
 // typing the name). The dashboard pages put it in their panel.
 const props = defineProps<{ list: BoardList }>()
 
-const { me, failed: meFailed } = useMe()
+const { me, failed: meFailed, load: loadMe } = useMe()
 const toast = useToast()
 const isPublic = computed(() => me.value?.mode === 'public')
-const { rows, sharedRows, status: listStatus, refresh } = useBoardList(props.list)
+const { rows, sharedRows, status: listStatus, refresh: refreshList } = useBoardList(props.list)
+/** The list again and, where there are limits (public mode), the account's board count and storage. */
+async function refresh() {
+  await Promise.all([refreshList(), isPublic.value ? loadMe(true) : null])
+}
 
 const EMPTY: Record<BoardList, string> = {
   mine: 'No boards yet. Import a .wirebender.json or .wirebender.zip file or start a new board.',
@@ -78,6 +82,8 @@ async function copyOf(key: string, name: string, own: boolean) {
     }
   } catch (e) {
     failToast(e)
+    // A refusal for a limit: show where the account stands now.
+    if (isPublic.value) void loadMe(true)
   } finally {
     busy.value = null
   }

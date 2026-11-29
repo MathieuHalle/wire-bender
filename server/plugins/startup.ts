@@ -3,6 +3,7 @@ import { setupNotice } from '../utils/accounts'
 import { insecureCookieWarning } from '../utils/cookieSecure'
 import { schedulePurge } from '../utils/lifecycle'
 import { parseTrustProxy } from '../utils/clientAddress'
+import { limitSettings } from '../utils/limits'
 import { checkMode, publicBase, startupSecretProblem } from '../utils/mode'
 
 // The mode is checked before the database is opened: a wrong mode creates nothing.
@@ -19,6 +20,8 @@ export default defineNitroPlugin((nitroApp) => {
     const mode = checkMode(process.env)
     // A wrong WIREBENDER_TRUST_PROXY stops the server here, not at the first visitor.
     if (mode === 'public') parseTrustProxy(process.env.WIREBENDER_TRUST_PROXY)
+    // So does a wrong limit setting (WIREBENDER_MAX_BOARDS, _MAX_STORAGE_MB, _RATE_LIMIT*). Local mode has no limits.
+    if (mode === 'public') limitSettings(process.env)
     useDb()
     const problem = startupSecretProblem(mode, useRuntimeConfig().appSecret, dataDir(), process.env)
     if (problem) throw new Error(problem)

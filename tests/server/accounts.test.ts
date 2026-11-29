@@ -146,6 +146,7 @@ describe('GET /api/me body', () => {
     expect(meBody(db, 'local', local, ['github'])).toEqual({
       mode: 'local',
       user: { id: 'local', name: 'Local', avatar: null, isAdmin: true, isPremium: true, providers: [], deletedAt: null, isOnlyAdmin: false },
+      limits: { boards: { count: 0, limit: null }, storage: null },
       providers: []
     })
   })
@@ -154,7 +155,7 @@ describe('GET /api/me body', () => {
     const a = userId(signIn(db, 'github', { id: '42', name: 'Ada' }))
     const signedIn = { who: { kind: 'user' as const, userId: a, author: 'Ada', isAdmin: false, isPremium: false }, account: null, pendingDeletion: false }
     expect(meBody(db, 'public', signedIn, ['github', 'google'])).toMatchObject({ mode: 'public', user: { id: a, name: 'Ada', providers: ['github'] }, providers: ['github', 'google'] })
-    expect(meBody(db, 'public', anonymous, ['google'])).toEqual({ mode: 'public', user: null, providers: ['google'] })
+    expect(meBody(db, 'public', anonymous, ['google'])).toEqual({ mode: 'public', user: null, limits: null, providers: ['google'] })
   })
 
   it('isOnlyAdmin is true for the one active admin only (R13)', () => {

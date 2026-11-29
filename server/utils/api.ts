@@ -84,8 +84,11 @@ const PRESET_ERROR = `preset: must be one of ${PRESET_IDS.join(', ')}`
 /**
  * `POST /api/boards`, owned by `ownerId`: `{ board }` imports; `{ name, cols, rows, type }` creates an
  * empty board; `{ name, preset }` one from a preset (`custom` is the size fields again).
+ * `fits` is asked with the new board's stored size before it is made (403 when it would not fit).
  */
-export function createOrImport(db: Db, text: string, author = AUTHOR, ownerId = 'local', tokenId: string | null = null): ApiResult {
+export function createOrImport(
+  db: Db, text: string, author = AUTHOR, ownerId = 'local', tokenId: string | null = null, fits: (bytes: number) => ApiResult | null = () => null
+): ApiResult {
   const p = parseBody(text)
   if (!p.ok) return p.result
   const { json } = p
@@ -105,6 +108,9 @@ export function createOrImport(db: Db, text: string, author = AUTHOR, ownerId = 
   if (!parsed.ok) return invalid(...parsed.errors)
   const big = boardTooLarge(parsed.board)
   if (big) return big
+  // Stored twice: the board and its first revision (the account's storage ceiling, utils/limits.ts).
+  const full = fits(2 * boardBytes(parsed.board))
+  if (full) return full
   return ok({ id: createBoard(db, parsed.board, importing ? 'import' : 'create', author, ownerId, ownerId, undefined, tokenId).id })
 }
 

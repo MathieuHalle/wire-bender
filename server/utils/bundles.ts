@@ -9,7 +9,7 @@ import type { Db } from '../db'
 import { boards, revisions, users, REVISION_HOW, type RevisionHow } from '../db/schema'
 import { withAccess, type ApiResult, type BoardRequest } from './api'
 import { fileStem } from './bench'
-import { MAX_BOARD_BYTES, getBoard, listBoards } from './boards'
+import { MAX_BOARD_BYTES, boardBytes, getBoard, listBoards } from './boards'
 import { authorIdOf, type Who } from './who'
 
 const downloadHeaders = (filename: string): Record<string, string> => ({
@@ -63,9 +63,10 @@ const howOf = (how: string, n: number): RevisionHow => !isHow(how) || (n === 1 &
  * bundle order, undo, redo and restore targets follow (none left if the target is not in the bundle or is not older
  * than its own revision), and #1 is `import` unless it is a `create`, `import` or `fork`. Their authors are kept as
  * names only and flagged `imported`; one more `import` revision by `who` makes the bundle's board current.
- * All or nothing. `who` is signed in: the route answers 401 to anonymous callers before reading the body.
+ * All or nothing. `fits` is asked with what the import would store before anything is (403 when it would not fit).
+ * `who` is signed in: the route answers 401 to anonymous callers before reading the body.
  */
-export function importBundle(db: Db, bytes: Uint8Array, who: Exclude<Who, { kind: 'anonymous' }>): ApiResult {
+export function importBundle(db: Db, bytes: Uint8Array, who: Exclude<Who, { kind: 'anonymous' }>, fits: (bytes: number) => ApiResult | null = () => null): ApiResult {
   const decoded = decodeBundle(bytes, { maxBoardBytes: MAX_BOARD_BYTES })
   if (!decoded.ok) return { status: decoded.status, body: { error: decoded.error } }
   const { bundle } = decoded
@@ -78,6 +79,9 @@ export function importBundle(db: Db, bytes: Uint8Array, who: Exclude<Who, { kind
   const author = who.author
   const tokenId = who.token?.id ?? null
   const stored = (board: BoardFile, n: number) => JSON.stringify({ ...board, revision: n })
+  // What the import stores: every revision, and the board twice (current, and the `import` revision).
+  const full = fits(bundle.revisions.reduce((sum, r) => sum + boardBytes(r.board), 2 * boardBytes(bundle.board)))
+  if (full) return full
   db.transaction((tx) => {
     tx.insert(boards).values({ id, name: bundle.board.name, createdAt: now, updatedAt: now, current: stored(bundle.board, head), head, ownerId, linkId: randomUUID() }).run()
     bundle.revisions.forEach((r, i) => {
