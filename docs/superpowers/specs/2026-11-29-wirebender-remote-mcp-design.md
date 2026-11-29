@@ -57,7 +57,7 @@ without touching a terminal.**
 
 - `shared/mcpServer.ts` holds `createMcpServer(call)` (moved from `cli/mcp.ts`, which keeps
   the stdio runner). Each tool gets `title` and `annotations`.
-- `POST /mcp` (`server/routes/mcp.post.ts`) builds one server per request (stateless, JSON
+- `POST /mcp` (`server/routes/mcp.ts`) builds one server per request (stateless, JSON
   answers, no session id) on the SDK's `WebStandardStreamableHTTPServerTransport`. `GET`
   and `DELETE /mcp` answer 405.
 - A tool's API call is sent **through the server's own request handler, in process**, with
@@ -160,6 +160,23 @@ One migration (`0006`), four tables: `oauth_clients` (registered clients), `oaut
   for tools.
 - `WIREBENDER_URL` is assumed to have no path (the well-known documents sit at the root).
 
-## Not tested here
+- **A client that asks for a secret at registration gets one** (`client_secret_post` or
+  `client_secret_basic`), so a client that insists on being confidential still connects.
+  A metadata-document client is public only (no `private_key_jwt`).
+- **A token given back (`/oauth/revoke`) ends the whole connection**, whichever of its
+  tokens it was.
+- **The sign-in comes back to the consent page** through the existing return path (one
+  more allowed pattern in `returnPath`): 10 minutes, this tab only.
 
-A real connection from claude.ai or ChatGPT (it needs the public server and their side).
+## Tested, and not
+
+- Tested (vitest): the MCP SDK's own client, with its OAuth support, against the
+  middleware and the real routes: discovery from the `401`, registration, consent, code
+  exchange, tool calls, refresh, disconnect; every route a token may not use; local mode.
+- Tested by hand: a dev server and a production build in public mode (registration, token
+  exchange, the ten tools over HTTP, refusals, refresh, revoke; the code was put in the
+  database, since the consent step needs a real sign-in), and a dev server in local mode.
+- **Not tested**: a real connection from claude.ai or ChatGPT (it needs the public server
+  and their side); the consent page in a browser with a real GitHub or Google sign-in;
+  fetching a real Client ID Metadata Document over the network (the fetch is blocked on
+  the build machine; its parsing and its address rules are tested).

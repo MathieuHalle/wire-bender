@@ -1,5 +1,5 @@
 // The MCP server's tools, once: the stdio command (cli/mcp.ts) and the app server's /mcp
-// route (server/routes/mcp.post.ts) both build it, each with its own way to call the API.
+// route (server/routes/mcp.ts) both build it, each with its own way to call the API.
 // Every tool is one ordinary API call, so it is live, recorded and checked like any other.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'

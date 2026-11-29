@@ -5,7 +5,7 @@
 // request was not. No socket is opened.
 import { Readable, Writable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { toNodeListener, type H3Event } from 'h3'
+import type { H3Event } from 'h3'
 import type { Call } from '../../shared/mcpServer'
 import { PEER_HEADER } from './peerAddress'
 

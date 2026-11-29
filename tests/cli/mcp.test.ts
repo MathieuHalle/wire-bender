@@ -33,6 +33,24 @@ const textOf = (r: unknown): string => ((r as { content: { type: string, text: s
 const isError = (r: unknown): boolean => (r as { isError?: boolean }).isError === true
 
 describe('mcp server', () => {
+  it('every tool has a title and says whether it only reads or changes a board', async () => {
+    const { client } = await connect(() => ({ status: 200, json: {} }))
+    const { tools } = await client.listTools()
+    const kind = Object.fromEntries(tools.map(t => [t.name, t.annotations?.readOnlyHint ? 'reads' : t.annotations?.destructiveHint ? 'changes' : 'adds']))
+    expect(kind).toEqual({
+      list_boards: 'reads', get_board: 'reads', check_board: 'reads', list_revisions: 'reads', get_revision: 'reads',
+      create_board: 'adds',
+      replace_board: 'changes', undo: 'changes', redo: 'changes', restore_revision: 'changes'
+    })
+    for (const t of tools) {
+      expect(t.title, t.name).toMatch(/^[A-Z][a-z]+( [a-z]+)*$/)
+      expect(t.annotations?.openWorldHint, t.name).toBe(false)
+      // A tool that writes says so both ways: never a missing hint a client would have to guess.
+      if (!t.annotations?.readOnlyHint) expect(typeof t.annotations?.destructiveHint, t.name).toBe('boolean')
+    }
+    expect(new Set(tools.map(t => t.title)).size).toBe(tools.length)
+  })
+
   it('tools are listed with these names', async () => {
     const { client } = await connect(() => ({ status: 200, json: {} }))
     const { tools } = await client.listTools()
