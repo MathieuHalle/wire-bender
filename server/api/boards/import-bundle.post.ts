@@ -28,5 +28,5 @@ export default defineEventHandler(async (event) => {
   if (Number(getRequestHeader(event, 'content-length') ?? 0) > MAX_BUNDLE_BYTES) return tooLarge()
   const bytes = await readCappedBytes(event.node.req, MAX_BUNDLE_BYTES)
   if (bytes === null) return tooLarge()
-  return sendResult(event, withCreateLimit(db, who, () => importBundle(db, bytes, who)))
+  return sendResult(event, withCreateLimit(db, who, fits => importBundle(db, bytes, who, fits)))
 })

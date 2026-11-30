@@ -3,15 +3,19 @@
 // are deleted only by `purge` (30 days after a board was trashed or an account deleted) and
 // by `deleteBoardForGood`, the owner's one immediate delete, of a board already in the trash.
 //
-// Limits (Global Constraints) hold for signed-in accounts: boards not in the trash are
-// capped, and creates, imports, forks and duplicates are rate-limited per user. The local
-// user (one trusted machine and its paired devices) has none. The rate counters live in
+// Limits (Global Constraints; guard rails spec) hold for signed-in accounts: boards not in the
+// trash are capped (the number is a setting, utils/limits.ts), a new board must fit under the
+// account's storage ceiling when one is set, and creates, imports, forks and duplicates are
+// rate-limited per user. An account over a limit keeps everything it has and can still open,
+// edit, export, trash and delete it: only making one more board is refused. The local user
+// (one trusted machine and its paired devices) has no limits. The rate counters live in
 // memory; a restart drops them.
-import { and, count, eq, inArray, isNotNull, isNull, lt, ne } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, lt, ne } from 'drizzle-orm'
 import type { Db } from '../db'
 import { boards, identities, linkVisits, revisions, tokens, users } from '../db/schema'
 import { invalid, notFound, parseBody, withAccess, withOwner, type ApiResult, type BoardRequest } from './api'
-import { createBoard, getBoard, getBoardRow } from './boards'
+import { boardBytes, createBoard, getBoard, getBoardRow } from './boards'
+import { boardCount, boardLimitOf, storageRefusal } from './limits'
 import { closeRoom, kickAccount, kickNonOwnerPeers } from './rooms'
 import { tokensRevoked } from './tokenEvents'
 import { userTokenIds } from './accounts'
@@ -19,8 +23,6 @@ import type { SessionState, Who } from './who'
 
 export const TRASH_DAYS = 30
 const DAY_MS = 24 * 3600_000
-export const FREE_BOARD_LIMIT = 200
-export const PREMIUM_BOARD_LIMIT = 2000
 export const CREATES_PER_MINUTE = 30
 const RATE_WINDOW_MS = 60_000
 /** A permanent delete's body is `{ confirm }`: never read more than this. */
@@ -51,26 +53,34 @@ function recentCreates(userId: string, now: number): number[] {
   return kept
 }
 
-/** The 403 for an account at its board limit (boards not in the trash), or null. */
+/** The 403 for an account at (or over) its board limit (boards not in the trash), or null. */
 function capRefusal(db: Db, who: Who): ApiResult | null {
   if (who.kind !== 'user') return null
-  const limit = who.isPremium ? PREMIUM_BOARD_LIMIT : FREE_BOARD_LIMIT
-  const n = db.select({ n: count() }).from(boards).where(and(eq(boards.ownerId, who.userId), isNull(boards.trashedAt))).get()?.n ?? 0
-  return n >= limit ? limitReached(limit, who.isPremium) : null
+  const limit = boardLimitOf(who.isPremium)
+  return boardCount(db, who.userId) >= limit ? limitReached(limit, who.isPremium) : null
 }
 
-/** Before a create's body is read: the 403 (board limit) or 429 (create rate) to answer with, or null. */
+/**
+ * Before a create's body is read: the 429 (create rate) or 403 (board limit, or an account
+ * already at its storage ceiling) to answer with, or null.
+ */
 export function createRefusal(db: Db, who: Who, now = Date.now()): ApiResult | null {
   if (who.kind !== 'user') return null
   if (recentCreates(who.userId, now).length >= CREATES_PER_MINUTE) return { status: 429, body: { error: TOO_MANY_CREATES } }
-  return capRefusal(db, who)
+  return capRefusal(db, who) ?? storageRefusal(db, who)
 }
 
-/** Make a board with `make` unless a limit refuses; only a made board (200 or 201) counts toward the rate. */
-export function withCreateLimit(db: Db, who: Who, make: () => ApiResult, now = Date.now()): ApiResult {
+/** Asked by a create once it knows the new board's stored size: the 403 if it does not fit under the storage ceiling, or null. */
+export type Fits = (bytes: number) => ApiResult | null
+
+/**
+ * Make a board with `make` unless a limit refuses; only a made board (200 or 201) counts
+ * toward the rate. `make` asks `fits` before it stores anything.
+ */
+export function withCreateLimit(db: Db, who: Who, make: (fits: Fits) => ApiResult, now = Date.now()): ApiResult {
   const refused = createRefusal(db, who, now)
   if (refused) return refused
-  const r = make()
+  const r = make(bytes => storageRefusal(db, who, bytes))
   if ((r.status === 200 || r.status === 201) && who.kind === 'user') {
     if (createsBy.size > SWEEP_AT) for (const id of [...createsBy.keys()]) recentCreates(id, now)
     createsBy.set(who.userId, [...recentCreates(who.userId, now), now])
@@ -91,11 +101,14 @@ export function fork(db: Db, req: BoardRequest, now = Date.now()): ApiResult {
     if (who.kind === 'anonymous') return { status: 403, body: { error: 'Sign in to fork.' } }
     const source = getBoard(db, a.boardId)
     if (!source) return notFound()
-    return withCreateLimit(db, who, () => {
+    return withCreateLimit(db, who, (fits) => {
       const own = getBoardRow(db, a.boardId)?.ownerId === who.userId
       // The live name: a rename still grouping is in the board, not yet in the row.
       const name = source.board.name
       const board = { ...source.board, name: own ? `${name} (copy)` : name }
+      // Stored twice: the board and its one revision.
+      const full = fits(2 * boardBytes(board))
+      if (full) return full
       const { id } = createBoard(db, board, 'fork', who.author, who.userId, who.userId, { summary: `forked from ${name}`, forkedFrom: a.boardId, forkedFromLink: a.viaLink ? req.key : null }, who.token?.id)
       return { status: 200, body: { id } }
     }, now)

@@ -11,9 +11,10 @@ import * as api from '../../server/utils/api'
 import { recordVisit, unlockEntry } from '../../server/utils/boardAccess'
 import { createBoard, getBoardRow, listRevisions } from '../../server/utils/boards'
 import {
-  CREATES_PER_MINUTE, FREE_BOARD_LIMIT, PREMIUM_BOARD_LIMIT, TRASH_DAYS,
+  CREATES_PER_MINUTE, TRASH_DAYS,
   PURGE_EVERY_MS, deleteAccount, deleteBoardForGood, fork, purge, resetCreateRate, restoreAccount, restoreSession, schedulePurge, trashBoard, untrashBoard, withCreateLimit
 } from '../../server/utils/lifecycle'
+import { FREE_BOARD_LIMIT, PREMIUM_BOARD_LIMIT } from '../../server/utils/limits'
 import { openRoom, type PeerLink } from '../../server/utils/rooms'
 import { getSharing, patchSharing, regenerateLink } from '../../server/utils/sharing'
 import type { Who } from '../../server/utils/who'
