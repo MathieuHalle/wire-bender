@@ -107,6 +107,8 @@ A sitemap or a gallery needs the owner's consent per board, because "public" was
   (`INDEX_VIEW_LINKS` in `server/utils/boardPage.ts`) turns it back to `noindex` everywhere.
   Boards shared before this change become indexable too: the owner may prefer `noindex` by
   default until the "listed" flag exists.
+  **Overruled (owner, 2026-11-30): the constant is `false`.** Every board page is `noindex`
+  until the "listed" flag exists; service spec §13 stands.
 - **Edit links are never indexable**: a search result would hand every signed-in stranger a
   link that edits the board. They still get a title, description and picture for chats.
 - **A board id never gets link metadata**, even for its owner: only the owner can open that

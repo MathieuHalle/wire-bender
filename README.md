@@ -117,7 +117,7 @@ The Sharing tab also lists the signed-in people who opened the link: what the li
 
 A share link pasted into a forum or a chat shows the board's name, a one-line description (board type, size, the kinds of parts) and a picture of its top side (`/api/boards/<link id>/preview.png`, 1200 × 630). The page itself carries the same text, the parts list and a link to the bench sheet without JavaScript. A link with a password shows a padlock and `Password-protected board`, nothing of the board; a private board's link is a `404`.
 
-Nothing lists boards: there is no gallery and no sitemap, and `/robots.txt` keeps crawlers out of the API and the app's own pages. A search engine can only reach a board whose link someone posted publicly. A **view** link may then be indexed; an **edit** link, a password link and a board's own address (its id) are marked `noindex`.
+Nothing lists boards: there is no gallery and no sitemap, and `/robots.txt` keeps crawlers out of the API and the app's own pages. Every board page is marked `noindex`, so search engines do not list boards even when a link was posted publicly; the link's title, description and picture still show where it is pasted.
 
 Boards opened by someone else's link are listed under **Shared with me**. A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
 
@@ -137,9 +137,9 @@ Public mode only: local mode has no limits and reads none of these settings. Eac
 | --- | --- | --- |
 | `WIREBENDER_MAX_BOARDS` | `200` | the boards a non-premium account may own, not counting the trash. A premium account may own 2000, or this number if it is larger |
 | `WIREBENDER_MAX_STORAGE_MB` | none | what one account may store, premium or not, in MB (1 MB is 1 000 000 bytes) |
-| `WIREBENDER_RATE_LIMIT` | `600` | `/api` and `/auth` requests a minute; `0` turns all three rate limits off |
+| `WIREBENDER_RATE_LIMIT` | `600` | `/api`, `/auth`, `/oauth` and `/mcp` requests a minute; `0` turns all three rate limits off |
 | `WIREBENDER_RATE_LIMIT_WRITES` | `120` | of those, the writes (anything but `GET` and `HEAD`) a minute; `0` is off |
-| `WIREBENDER_RATE_LIMIT_SIGN_IN` | `20` | `/auth` requests (sign-in) a minute; `0` is off |
+| `WIREBENDER_RATE_LIMIT_SIGN_IN` | `20` | `/auth` and `/oauth` requests (sign-in, an assistant connecting) a minute; `0` is off |
 
 **Boards and storage.** An account at a limit keeps everything it has: it can still open, edit, undo, restore, export, trash and delete its boards. Only making one more board is refused, by every route that makes one (new, import, bundle import, duplicate, fork), with `403` and a message that says how to make room; My boards shows the same. This also holds for an account that ends up over a limit because the setting was lowered or its premium flag was removed.
 
@@ -148,7 +148,7 @@ Public mode only: local mode has no limits and reads none of these settings. Eac
 - Editing is never refused, so the history of existing boards can grow past the ceiling. The ceiling stops new boards, not edits. A board's storage counts for its owner, also when someone else edits it through an edit link.
 - `GET /api/me` shows where the caller stands (`limits`), and so does Settings › Account.
 
-**Request rate.** Every `/api` and `/auth` request is counted for the visitor's address (an IPv6 address by its `/64`), and a signed-in or token request also for its account, with the same numbers; a token shares its account's allowance. Each allowance is for a minute and refills evenly, so a burst up to the whole of it passes. Past it the answer is `429 { "error": "Too many requests. Wait <n> seconds and try again." }` with a `Retry-After: <n>` header; a refused request uses none of the allowance. `/api/health`, the pages, static files and the live-editing socket are not counted. People who share one address (a school, a makerspace) share its allowance: raise the numbers there. Behind a reverse proxy, set `WIREBENDER_TRUST_PROXY` (above), or every visitor counts as the proxy. The counters are in memory and start empty after a restart.
+**Request rate.** Every `/api`, `/auth`, `/oauth` and `/mcp` request is counted for the visitor's address (an IPv6 address by its `/64`), and a signed-in or token request also for its account, with the same numbers; a token shares its account's allowance. Each allowance is for a minute and refills evenly, so a burst up to the whole of it passes. Past it the answer is `429 { "error": "Too many requests. Wait <n> seconds and try again." }` with a `Retry-After: <n>` header; a refused request uses none of the allowance. `/api/health`, the pages, static files and the live-editing socket are not counted. People who share one address (a school, a makerspace) share its allowance: raise the numbers there. So do the people of one hosted assistant: its requests to `/mcp` all come from the assistant's own servers, a few addresses for everyone, so a busy server needs higher numbers (the per-account count still holds each account). A call to `/mcp` counts once as a request, and the API call it makes counts as itself. Behind a reverse proxy, set `WIREBENDER_TRUST_PROXY` (above), or every visitor counts as the proxy. The counters are in memory and start empty after a restart.
 
 ## Data and backups
 

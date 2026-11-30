@@ -14,7 +14,7 @@ import { gate, publicGate } from '../../server/utils/access'
 import { signIn } from '../../server/utils/accounts'
 import * as api from '../../server/utils/api'
 import { unlockEntry } from '../../server/utils/boardAccess'
-import { boardPageInfo, boardPageKey, MAX_PAGE_PARTS } from '../../server/utils/boardPage'
+import { boardPageInfo, boardPageKey, INDEX_VIEW_LINKS, MAX_PAGE_PARTS } from '../../server/utils/boardPage'
 import { getBoardRow } from '../../server/utils/boards'
 import { trashBoard } from '../../server/utils/lifecycle'
 import { LOCKED_SVG, MAX_PREVIEW_HOLES, PLAIN_SVG, previewBoard, previewSvg, renderPng, resetPreviews } from '../../server/utils/preview'
@@ -75,11 +75,14 @@ const png = (r: api.ApiResult): Buffer => {
 }
 
 describe('boardPageInfo', () => {
-  it('a view link: the board in words, its link and picture by link id, indexable', () => {
+  it('a view link: the board in words, its link and picture by link id; indexable only when INDEX_VIEW_LINKS is on', () => {
     const b = adaBoard()
     const info = boardPageInfo(db, { key: b.linkId, who: ANON }, BASE)
+    // Off (owner, 2026-11-30): no board page is indexable until a board can be listed on purpose.
+    expect(INDEX_VIEW_LINKS).toBe(false)
+    expect(boardHead(info).meta).toContainEqual({ name: 'robots', content: 'noindex' })
     expect(info).toMatchObject({
-      kind: 'shared', name: NAME, index: true,
+      kind: 'shared', name: NAME, index: INDEX_VIEW_LINKS,
       url: `${BASE}/b/${b.linkId}`,
       image: `${BASE}/api/boards/${b.linkId}/preview.png?v=1`,
       bench: `/api/boards/${b.linkId}/bench`,
@@ -298,7 +301,7 @@ describe('robots.txt', () => {
   it('public mode: pages and preview pictures allowed; the API, sign-in and the app\'s own pages are not', () => {
     const lines = robotsTxt('public').split('\n')
     expect(lines[0]).toBe('User-agent: *')
-    for (const p of ['/api/', '/auth/', '/_ws/', '/settings', '/account', '/boards', '/login', '/logout', '/pair', '/setup']) expect(lines).toContain(`Disallow: ${p}`)
+    for (const p of ['/api/', '/auth/', '/oauth/', '/mcp', '/_ws/', '/settings', '/account', '/boards', '/login', '/logout', '/pair', '/setup']) expect(lines).toContain(`Disallow: ${p}`)
     // The picture's Allow comes before the API's Disallow, for readers that take the first match.
     expect(lines.indexOf('Allow: /api/boards/*/preview.png')).toBe(1)
     // No rule's prefix covers a board page or the front page, and nothing lists boards.

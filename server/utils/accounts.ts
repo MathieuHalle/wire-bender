@@ -5,7 +5,7 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { and, count, desc, eq, isNull, ne } from 'drizzle-orm'
 import type { Db } from '../db'
-import { IDENTITY_PROVIDERS, boards, identities, setup, tokens, users } from '../db/schema'
+import { IDENTITY_PROVIDERS, boards, identities, oauthGrants, setup, tokens, users } from '../db/schema'
 import { accountLimits, type AccountLimits } from './limits'
 import type { Mode } from './mode'
 import { kickAccount } from './rooms'

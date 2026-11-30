@@ -1,7 +1,7 @@
 import type { Mode } from './mode'
 
 /** What only a signed-in person, a script or the app itself has a use for. */
-export const ROBOTS_DISALLOW = ['/api/', '/auth/', '/_ws/', '/settings', '/account', '/boards', '/login', '/logout', '/pair', '/setup']
+export const ROBOTS_DISALLOW = ['/api/', '/auth/', '/oauth/', '/mcp', '/_ws/', '/settings', '/account', '/boards', '/login', '/logout', '/pair', '/setup']
 
 /**
  * `/robots.txt`. Public mode: pages (a board's `/b/<link>` among them) and the boards' preview
