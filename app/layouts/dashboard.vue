@@ -22,7 +22,7 @@ const links = computed<NavigationMenuItem[]>(() => [
 const help: NavigationMenuItem[] = [{
   label: 'Help & docs',
   icon: 'i-lucide-circle-help',
-  to: 'https://github.com/MathieuHalle/wire-bender#readme',
+  to: 'https://github.com/WireBenderNetOrg/wire-bender#readme',
   target: '_blank'
 }]
 </script>

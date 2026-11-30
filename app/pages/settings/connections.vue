@@ -80,7 +80,7 @@ const mcpHttpExample = mcpAddHttp(origin)
       <p class="text-sm">
         The board JSON is described in the
         <a
-          href="https://github.com/MathieuHalle/wire-bender/blob/main/docs/format/wirebender-1.md"
+          href="https://github.com/WireBenderNetOrg/wire-bender/blob/main/docs/format/wirebender-1.md"
           class="underline"
           target="_blank"
           rel="noopener"

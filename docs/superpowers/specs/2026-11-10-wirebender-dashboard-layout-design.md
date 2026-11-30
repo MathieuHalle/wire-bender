@@ -153,7 +153,7 @@ Only what the move needs:
 ## Help & docs
 
 Claude's call: today the only docs are the README and the API page. "Help & docs" links
-to the project README on GitHub (`https://github.com/MathieuHalle/wire-bender#readme`,
+to the project README on GitHub (`https://github.com/WireBenderNetOrg/wire-bender#readme`,
 new tab) until there is a docs section. The API docs live in Settings › Connections.
 
 ## Constraints
