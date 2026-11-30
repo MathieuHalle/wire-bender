@@ -4,6 +4,7 @@
 import { signInError as signInErrorText } from '~/utils/nav'
 import { saveZip } from '~/utils/download'
 import type { Me, Provider } from '~/composables/useMe'
+import { boardsLabel, storageLabel } from '~/utils/limits'
 
 useHead({ title: 'Account · WireBender' })
 
@@ -13,6 +14,8 @@ const signInError = computed(() => signInErrorText(typeof route.query.error === 
 
 const { me, load } = useMe()
 const user = computed(() => me.value?.user ?? null)
+/** Where the account stands against the server's limits; empty when it sets none (local mode). */
+const usage = computed(() => [boardsLabel(me.value?.limits), storageLabel(me.value?.limits)].filter((s): s is string => s !== null))
 const toLink = computed(() => (me.value?.providers ?? []).filter(p => !user.value?.providers.includes(p)))
 
 const name = ref('')
@@ -145,6 +148,18 @@ async function deleteAccount() {
         />
       </section>
     </template>
+
+    <section
+      v-if="user && usage.length"
+      class="space-y-1"
+    >
+      <h2 class="text-sm font-medium">
+        Usage
+      </h2>
+      <p class="text-sm text-muted">
+        {{ usage.join(' · ') }}. Boards in the trash do not count as boards; they still count as storage.
+      </p>
+    </section>
 
     <UButton
       v-if="me?.mode === 'local' || user"

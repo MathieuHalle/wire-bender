@@ -49,12 +49,15 @@ Set these before you start:
 | `WIREBENDER_URL` | the address people use to reach this server, e.g. `https://wire.example.org`. Without it the server stops: `public mode needs WIREBENDER_URL, the address people use to reach this server` |
 | `WIREBENDER_DATA` | the data folder, as above |
 | `WIREBENDER_TRUST_PROXY` | behind a reverse proxy: its addresses or ranges, comma-separated (e.g. `192.168.213.2` or `10.0.0.0/8`). See below |
+| `WIREBENDER_MAX_BOARDS` | optional: the most boards a non-premium account may own, not counting the trash (default `200`). See Limits |
+| `WIREBENDER_MAX_STORAGE_MB` | optional: the most one account may store, in MB, premium or not (default: no ceiling). See Limits |
+| `WIREBENDER_RATE_LIMIT`, `WIREBENDER_RATE_LIMIT_WRITES`, `WIREBENDER_RATE_LIMIT_SIGN_IN` | optional: API requests a minute per visitor address and per account (defaults `600`, `120`, `20`; `0` is off). See Limits |
 | `NUXT_OAUTH_GITHUB_CLIENT_ID`, `NUXT_OAUTH_GITHUB_CLIENT_SECRET` | the GitHub sign-in |
 | `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` | the Google sign-in |
 
 You need at least one provider pair, or the server stops: `public mode needs a sign-in provider: set NUXT_OAUTH_GITHUB_CLIENT_ID and NUXT_OAUTH_GITHUB_CLIENT_SECRET, or the Google pair`.
 
-**Behind a reverse proxy** (Caddy, nginx, a load balancer), every request comes from the proxy, so the per-address limits (setup codes, password-link tries, bundle downloads for visitors) would lump all signed-out visitors together. Set `WIREBENDER_TRUST_PROXY` to the proxy's address: a request from it is counted by the visitor address it adds to `X-Forwarded-For` (the last entry that is not itself a listed proxy). A request from anywhere else is counted by its own address, whatever it sends. List only your proxies: anything listed can choose which address its requests count as. A wrong entry stops the server at start, naming it. Local mode never reads it. The Docker setup below sets it for you.
+**Behind a reverse proxy** (Caddy, nginx, a load balancer), every request comes from the proxy, so the per-address limits (the request rate limit, setup codes, password-link tries, bundle downloads for visitors) would lump all signed-out visitors together. Set `WIREBENDER_TRUST_PROXY` to the proxy's address: a request from it is counted by the visitor address it adds to `X-Forwarded-For` (the last entry that is not itself a listed proxy). A request from anywhere else is counted by its own address, whatever it sends. List only your proxies: anything listed can choose which address its requests count as. A wrong entry stops the server at start, naming it. Local mode never reads it. The Docker setup below sets it for you.
 
 **Register the OAuth app** with each provider:
 
@@ -110,6 +113,12 @@ Changing the settings disconnects everyone who joined by link; they reconnect an
 
 The Sharing tab also lists the signed-in people who opened the link: what the link gives them now, and when they last opened it, or **here now**. People who only had a link replaced by **New link** show greyed out as **old link**. Visitors who aren't signed in leave no trace. A signed-in visitor sees a line on the board saying the owner can see that they opened it.
 
+### Link previews and search engines
+
+A share link pasted into a forum or a chat shows the board's name, a one-line description (board type, size, the kinds of parts) and a picture of its top side (`/api/boards/<link id>/preview.png`, 1200 × 630). The page itself carries the same text, the parts list and a link to the bench sheet without JavaScript. A link with a password shows a padlock and `Password-protected board`, nothing of the board; a private board's link is a `404`.
+
+Nothing lists boards: there is no gallery and no sitemap, and `/robots.txt` keeps crawlers out of the API and the app's own pages. A search engine can only reach a board whose link someone posted publicly. A **view** link may then be indexed; an **edit** link, a password link and a board's own address (its id) are marked `noindex`.
+
 Boards opened by someone else's link are listed under **Shared with me**. A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
 
 ## Trash, deletion and limits
@@ -118,7 +127,28 @@ Boards opened by someone else's link are listed under **Shared with me**. A sign
 - **Delete for good** works only from the trash, and you must type the board's exact name.
 - Deleting your account starts a 30-day wait. Sign in again within 30 days and choose **Restore** on the page it shows (`/account/deleted`) to keep it. After that the account and its boards are purged.
 - A board can be up to 2 000 000 bytes, measured as it is stored (compact JSON). A board's own download is pretty-printed and so larger; a write body (import, `PUT`) may be up to 4 000 000 bytes, so any board that downloads imports again.
-- Limits, for signed-in accounts in public mode: 200 boards (not counting the trash) for free accounts, 2000 for premium, and 30 creates, imports or forks per minute. Local mode has no limits.
+- 30 creates, imports or forks per minute per account in public mode, then `429`.
+
+### Limits
+
+Public mode only: local mode has no limits and reads none of these settings. Each is a whole number; a wrong value stops the server at start, naming the variable.
+
+| Variable | Default | Limits |
+| --- | --- | --- |
+| `WIREBENDER_MAX_BOARDS` | `200` | the boards a non-premium account may own, not counting the trash. A premium account may own 2000, or this number if it is larger |
+| `WIREBENDER_MAX_STORAGE_MB` | none | what one account may store, premium or not, in MB (1 MB is 1 000 000 bytes) |
+| `WIREBENDER_RATE_LIMIT` | `600` | `/api` and `/auth` requests a minute; `0` turns all three rate limits off |
+| `WIREBENDER_RATE_LIMIT_WRITES` | `120` | of those, the writes (anything but `GET` and `HEAD`) a minute; `0` is off |
+| `WIREBENDER_RATE_LIMIT_SIGN_IN` | `20` | `/auth` requests (sign-in) a minute; `0` is off |
+
+**Boards and storage.** An account at a limit keeps everything it has: it can still open, edit, undo, restore, export, trash and delete its boards. Only making one more board is refused, by every route that makes one (new, import, bundle import, duplicate, fork), with `403` and a message that says how to make room; My boards shows the same. This also holds for an account that ends up over a limit because the setting was lowered or its premium flag was removed.
+
+- The board limit does not count the trash, so moving a board to the trash makes room. Restoring a board from the trash is refused while the account is at the limit.
+- Storage is the size of every board the account owns plus every revision of them, each revision being a full copy of the board (compact JSON). Boards in the trash count until they are purged or deleted for good. As a guide, a board with about 30 parts and their wiring is around 11 kB, so 1 000 revisions of it are 11 MB; the database file is about 13 % larger than this figure. A new board must fit: an import whose history would pass the ceiling is refused whole.
+- Editing is never refused, so the history of existing boards can grow past the ceiling. The ceiling stops new boards, not edits. A board's storage counts for its owner, also when someone else edits it through an edit link.
+- `GET /api/me` shows where the caller stands (`limits`), and so does Settings › Account.
+
+**Request rate.** Every `/api` and `/auth` request is counted for the visitor's address (an IPv6 address by its `/64`), and a signed-in or token request also for its account, with the same numbers; a token shares its account's allowance. Each allowance is for a minute and refills evenly, so a burst up to the whole of it passes. Past it the answer is `429 { "error": "Too many requests. Wait <n> seconds and try again." }` with a `Retry-After: <n>` header; a refused request uses none of the allowance. `/api/health`, the pages, static files and the live-editing socket are not counted. People who share one address (a school, a makerspace) share its allowance: raise the numbers there. Behind a reverse proxy, set `WIREBENDER_TRUST_PROXY` (above), or every visitor counts as the proxy. The counters are in memory and start empty after a restart.
 
 ## Data and backups
 
@@ -252,6 +282,7 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `GET /api/boards/:id/download` | the board as a `.wirebender.json` file |
 | `GET /api/boards/:id/bundle` | the board with its whole history as `<name>.wirebender.zip` (view; one at a time and 6 a minute with the other exports, per account or per address, then `429`) |
 | `GET /api/boards/:id/thumbnail` | an SVG of the top side, for the board lists |
+| `GET /api/boards/:id/preview.png` | the top side as a 1200 × 630 PNG, for link previews (a padlock for a link whose password is not entered) |
 | `GET /api/boards/:id/revisions` | history |
 | `GET /api/boards/:id/revisions/:n` | the board as it was at revision `n` |
 | `POST /api/boards/:id/revisions/:n/restore` | makes revision `n` the board again, as a new revision |
@@ -265,7 +296,7 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `PATCH /api/boards/:id/sharing` | `{ "visibility"?: "view"\|"edit"\|"private", "password"?: string\|null }`; answers like the GET (owner, public mode) |
 | `POST /api/boards/:id/sharing/regenerate` | a new share link, `{ link }`; the old one stops working (owner, public mode) |
 | `POST /api/links/:linkId/unlock` | `{ "password" }` opens a password link for this session (public mode; 5 wrong tries per address per 10 minutes, then `429`) |
-| `GET /api/me` | `{ mode, user, providers }`: who is signed in (`id`, `name`, `avatar`, `isAdmin`, `isPremium`, `providers`, `deletedAt`), or `user: null` |
+| `GET /api/me` | `{ mode, user, limits, providers }`: who is signed in (`id`, `name`, `avatar`, `isAdmin`, `isPremium`, `providers`, `deletedAt`, `isOnlyAdmin`), or `user: null`; `limits` is `{ boards: { count, limit }, storage: { usedBytes, limitBytes } }` (`limit` is `null` in local mode, `storage` is `null` when the server sets no ceiling), or `null` signed out |
 | `PATCH /api/me` | `{ "name" }` sets your display name (1 to 60 characters) |
 | `DELETE /api/me` | deletes your account, restorable for 30 days, and signs you out (public mode; `409` for the only admin) |
 | `POST /api/me/restore` | restores your deleted account after signing in again (public mode) |

@@ -5,7 +5,8 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { and, count, desc, eq, isNull, ne } from 'drizzle-orm'
 import type { Db } from '../db'
-import { IDENTITY_PROVIDERS, boards, identities, oauthGrants, setup, tokens, users } from '../db/schema'
+import { IDENTITY_PROVIDERS, boards, identities, setup, tokens, users } from '../db/schema'
+import { accountLimits, type AccountLimits } from './limits'
 import type { Mode } from './mode'
 import { kickAccount } from './rooms'
 import { tokensRevoked } from './tokenEvents'
@@ -145,14 +146,17 @@ export function rename(db: Db, userId: string, name: unknown): boolean {
 export interface MeBody {
   mode: Mode
   user: Me | null
+  /** Where the account stands against the server's limits (boards, storage); null when no one is signed in. */
+  limits: AccountLimits | null
   /** The providers one can sign in with here (none in local mode: there is nothing to sign in to). */
   providers: Provider[]
 }
 
-/** `GET /api/me`: the mode, who is signed in (a pendingDeletion session too, with deletedAt), and the sign-in providers. */
-export function meBody(db: Db, mode: Mode, state: SessionState, configured: Provider[]): MeBody {
+/** `GET /api/me`: the mode, who is signed in (a pendingDeletion session too, with deletedAt), their limits, and the sign-in providers. */
+export function meBody(db: Db, mode: Mode, state: SessionState, configured: Provider[], env: Record<string, string | undefined> = process.env): MeBody {
   const id = state.who.kind !== 'anonymous' ? state.who.userId : state.pendingDeletion ? state.account?.id : undefined
-  return { mode, user: id === undefined ? null : me(db, id), providers: mode === 'public' ? configured : [] }
+  const user = id === undefined ? null : me(db, id)
+  return { mode, user, limits: user ? accountLimits(db, state, env) : null, providers: mode === 'public' ? configured : [] }
 }
 
 // The first admin (spec §3). A public server with no admin makes a new setup code at every
