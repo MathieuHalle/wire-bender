@@ -10,7 +10,17 @@ export function curlBoards(origin: string): string {
   return `curl -H "Authorization: Bearer $WIREBENDER_TOKEN" ${origin}/api/boards`
 }
 
-/** Adds the MCP server to Claude Code, pointed at this server. */
+/** The address an assistant takes as a custom connector (remote MCP). */
+export function mcpUrl(origin: string): string {
+  return `${origin}/mcp`
+}
+
+/** Adds this server's own MCP endpoint to Claude Code: nothing to clone; Claude Code signs in in the browser. */
+export function mcpAddHttp(origin: string): string {
+  return `claude mcp add --transport http wirebender ${mcpUrl(origin)}`
+}
+
+/** Adds the stdio MCP server to Claude Code, pointed at this server. */
 export function mcpAdd(origin: string): string {
   return `claude mcp add wirebender --env WIREBENDER_SERVER=${origin} --env WIREBENDER_TOKEN=<your token> -- pnpm --silent --dir <path to wire-bender> wirebender mcp`
 }

@@ -38,6 +38,11 @@ export default defineNuxtConfig({
     '~core': fileURLToPath(new URL('./core', import.meta.url))
   },
 
+  // The page where a person approves an assistant must never be shown inside another site's frame.
+  routeRules: {
+    '/oauth/authorize': { headers: { 'x-frame-options': 'DENY', 'content-security-policy': 'frame-ancestors \'none\'' } }
+  },
+
   compatibilityDate: '2026-06-30',
 
   // Live boards speak the y-websocket protocol on /_ws/board/<id>.

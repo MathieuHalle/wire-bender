@@ -14,9 +14,11 @@ import type { SessionState } from './who'
 
 export type Provider = typeof IDENTITY_PROVIDERS[number]
 
-/** The ids of a user's personal API tokens. */
-export const userTokenIds = (db: Db, userId: string): string[] =>
-  db.select({ id: tokens.id }).from(tokens).where(eq(tokens.userId, userId)).all().map(t => t.id)
+/** The ids of a user's personal API tokens and of their connections (approved assistants): all stop with the account. */
+export const userTokenIds = (db: Db, userId: string): string[] => [
+  ...db.select({ id: tokens.id }).from(tokens).where(eq(tokens.userId, userId)).all().map(t => t.id),
+  ...db.select({ id: oauthGrants.id }).from(oauthGrants).where(eq(oauthGrants.userId, userId)).all().map(g => g.id)
+]
 
 export const PROVIDERS: readonly Provider[] = IDENTITY_PROVIDERS
 

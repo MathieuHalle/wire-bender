@@ -56,10 +56,13 @@ const parts = (text: string) => text.split('`').map((t, i) => ({ t, code: i % 2 
 const origin = serverOrigin(useRequestURL({ xForwardedProto: true }))
 const curlExample = curlBoards(origin)
 const mcpExample = mcpAdd(origin)
+const mcpHttpExample = mcpAddHttp(origin)
 </script>
 
 <template>
   <div class="flex max-w-3xl flex-col gap-8">
+    <ConnectAiPanel :origin="origin" />
+
     <TokensPanel />
 
     <section
@@ -107,7 +110,7 @@ const mcpExample = mcpAdd(origin)
         <ul class="list-disc space-y-1 pl-5 text-sm">
           <li>delete your account or restore it</li>
           <li>delete a board, or change its sharing or share link</li>
-          <li>make, list or revoke tokens</li>
+          <li>make, list or revoke tokens; approve, list or disconnect assistants (<code>/api/connections*</code>, <code>/api/oauth/*</code>, <code>/oauth/*</code>)</li>
           <li>admin and first-setup routes</li>
           <li>sign-in routes (<code>/auth/*</code>, <code>/api/_auth/*</code>)</li>
           <li>pairing and devices (<code>/api/pair*</code>, <code>/api/devices*</code>)</li>
@@ -191,6 +194,26 @@ const mcpExample = mcpAdd(origin)
                   List, make and revoke your tokens. Browser session only: a token cannot call them.
                 </td>
               </tr>
+              <tr class="border-b border-default align-top">
+                <td class="py-1 pr-3">
+                  <code class="break-all">GET /api/connections, DELETE /api/connections/:id</code>
+                </td>
+                <td class="py-1">
+                  List and disconnect the assistants you connected. Browser session only.
+                </td>
+              </tr>
+              <tr class="border-b border-default align-top">
+                <td class="py-1 pr-3">
+                  <code class="break-all">POST /mcp</code>
+                </td>
+                <td class="py-1">
+                  The MCP server over HTTP (one JSON answer per request, no session). Public mode: with a token, or
+                  through OAuth, which a client finds from the <code>401</code> answer
+                  (<code>/.well-known/oauth-protected-resource</code>, <code>/.well-known/oauth-authorization-server</code>,
+                  <code>/oauth/register</code>, <code>/oauth/authorize</code>, <code>/oauth/token</code>, <code>/oauth/revoke</code>).
+                  Local mode: this computer and paired devices, no sign-in.
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -201,7 +224,16 @@ const mcpExample = mcpAdd(origin)
           MCP server
         </h3>
         <p class="text-sm">
-          An MCP server lets Claude and other AI tools read and edit your boards with a token. It reads
+          The MCP server lets Claude and other AI tools read and edit your boards. For an assistant on the web, see
+          <NuxtLink
+            to="/settings/connections#connect"
+            class="underline"
+          >Connect your AI</NuxtLink> above. Claude Code can use the same address; it opens the browser to sign in
+          (or add <code>--header "Authorization: Bearer &lt;your token&gt;"</code> to use a token):
+        </p>
+        <pre class="overflow-x-auto rounded-md bg-elevated p-3 text-xs">{{ mcpHttpExample }}</pre>
+        <p class="text-sm">
+          The same server also runs as a command on your computer, from a clone of the repository, with a token. It reads
           <code>WIREBENDER_SERVER</code> (default <code>http://localhost:3000</code>) and <code>WIREBENDER_TOKEN</code>.
         </p>
         <pre class="overflow-x-auto rounded-md bg-elevated p-3 text-xs">{{ mcpExample }}</pre>

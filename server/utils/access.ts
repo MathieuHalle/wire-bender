@@ -215,7 +215,11 @@ const ANONYMOUS_WRITES: [string, RegExp][] = [
   ['POST', /^\/api\/boards\/[^/]+\/(undo|redo)$/],
   ['POST', /^\/api\/boards\/[^/]+\/revisions\/[^/]+\/restore$/],
   ['POST', /^\/api\/links\/[^/]+\/unlock$/],
-  ['POST', /^\/api\/setup$/]
+  ['POST', /^\/api\/setup$/],
+  // An assistant connecting (remote MCP): /mcp answers 401 with where to sign in, and the
+  // OAuth endpoints are called by clients that have no session.
+  ['POST', /^\/mcp$/],
+  ['POST', /^\/oauth\/(register|token|revoke)$/]
 ]
 
 function anonymousWrite(method: string, pathname: string): boolean {
@@ -243,7 +247,12 @@ const TOKEN_DENIED: [string, RegExp][] = [
   ['*', /^\/api\/_auth(\/.*)?$/],
   ['*', /^\/api\/pair(\/.*)?$/],
   ['*', /^\/api\/devices(\/.*)?$/],
-  ['POST', /^\/api\/links\/[^/]+\/unlock$/]
+  ['POST', /^\/api\/links\/[^/]+\/unlock$/],
+  // Approving an assistant, and listing or ending connections, are the browser session's:
+  // a token (or a connection) can never make or end one.
+  ['*', /^\/api\/oauth(\/.*)?$/],
+  ['*', /^\/api\/connections(\/.*)?$/],
+  ['*', /^\/oauth(\/.*)?$/]
 ]
 
 export const TOKEN_REFUSED = 'Not allowed with a token.'

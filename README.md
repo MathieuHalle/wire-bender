@@ -8,7 +8,7 @@ Parts can be placed by hand with the Place tool (A): pick one in the Edit tab (s
 
 Any board can have no-go zones, cutouts (a slot, a window, a hole for a pot shaft) and mounting holes (M2, M2.5, M3), drawn with the Block tool (B): two corner clicks for a zone or a cutout, one click for a mounting hole, a click on one to remove it. Holes under an opening are gone, holes round a mounting hole are blocked, the 2D and 3D views show them through the board, the check warns of a part over one, and the bench sheet lists what to drill and cut out first.
 
-- **Design the board with your AI tool.** Connect Claude Code, or any AI tool that speaks MCP, to WireBender's MCP server (see MCP server below); any script can use the HTTP API with a token. The AI places parts and routes wires; you draw, fix and review alongside it.
+- **Design the board with your AI tool.** Connect Claude, Claude Code, or any AI tool that speaks MCP, to WireBender's MCP server: on a hosted server by its address, with nothing to install (see Connect an assistant below); any script can use the HTTP API with a token. The AI places parts and routes wires; you draw, fix and review alongside it.
 - **The board page is the live preview.** Every change, from the AI, from you, or from a tablet beside you, shows up at once in every open copy: both sides, a 3D view, and the check's findings as you go. Every change is a revision you can undo or restore.
 - **Then build it from the bench sheet.** One printable guide (true 1:1, or a single offline HTML file for a phone or iPad) takes you through the build: what to cut, strip, bend, place and solder, in order, with the meter test list to go through before you power it.
 
@@ -313,6 +313,9 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `GET /api/tokens` | your tokens (`id`, `name`, `prefix`, `createdAt`, `lastUsedAt`), never the token itself |
 | `POST /api/tokens` | `{ "name" }` makes a token; answers `201 { id, name, prefix, token }`, the only time `token` is shown (up to 20 tokens) |
 | `DELETE /api/tokens/:id` | revokes one of your tokens, `204` |
+| `GET /api/connections` | the assistants you connected (`id`, `name`, `client`, `createdAt`, `lastUsedAt`), never a token (browser session only) |
+| `DELETE /api/connections/:id` | disconnects one, `204`; it stops working at once (browser session only) |
+| `POST /mcp` | the MCP server over HTTP (see Connect an assistant); not under `/api` |
 | `GET /api/health` | `{ ok: true, mode }` without signing in, or `503 { ok: false }` when the database does not respond; `HEAD` works too |
 
 Sign-in starts at `/auth/github` or `/auth/google`, and `/_ws/board/:id` is the live board's WebSocket (y-websocket protocol; a message over 4,000,000 bytes, a presence update over 8 KB, or a change that makes the board larger than 2,000,000 bytes is refused; only the owner's changes may rename the board). In public mode nuxt-auth-utils also answers `GET` and `DELETE /api/_auth/session` (sign out); any other `/api` path is `404`.
@@ -340,6 +343,7 @@ A token lets a script or an AI client use the API as you. Make one in Settings �
 A token cannot (`403`, `Not allowed with a token.`):
 
 - manage tokens, or delete, restore or sign out of your account (`/api/me`);
+- approve, list or disconnect assistants (`/api/connections`, `/api/oauth/*`, `/oauth/*`);
 - delete a board for good, read or change its sharing, or make a new share link;
 - use `/api/admin`, `POST /api/setup`, `/auth/*` or `/api/_auth/*`;
 - pair or manage devices (`/api/pair`, `/api/devices`);
@@ -360,9 +364,23 @@ pnpm wirebender pull <board> --bundle [-o board.wirebender.zip] [--force]
 
 `--url` defaults to `$WIREBENDER_SERVER`, then `http://localhost:3000`; `--token` to `$WIREBENDER_TOKEN`. `import` checks the file, creates a board and prints its address. `pull` saves a board (an id or share link id) to a file; it will not replace an existing file without `--force`. A file ending `.zip` is a board bundle: `import` checks it locally (a bad one exits `2` without calling the server) and prints `imported <name> (<n> revisions) → <url>/b/<id>`. `pull --bundle` saves the board with its full history; `-o` defaults to `<board>.wirebender.zip`, and `--force` works as before. Exit codes: `0` done, `1` the server refused (its message is printed), `2` bad usage, a bad board file, or an existing output file.
 
-## MCP server for Claude Code
+## Connect an assistant (MCP by URL)
 
-`pnpm wirebender mcp` is an MCP server on stdio. Its tools are `list_boards`, `get_board`, `replace_board`, `check_board`, `list_revisions`, `get_revision`, `undo`, `redo`, `restore_revision` and `create_board`; they follow the editing rules under API (`get_board`, then `replace_board` with `baseRevision`). `create_board` takes what `POST /api/boards` takes: a whole board file (`data`), a `name` and a `preset`, or a `name` with `cols`, `rows`, `type` and an optional `shape` and `copper`.
+A server in public mode is also an MCP server, at `<its address>/mcp`. In Claude: **Settings › Connectors › Add custom connector**, paste the address, choose **Connect**, sign in to WireBender and choose **Connect** on the page that names the assistant. Other assistants that take a remote MCP server (ChatGPT's connectors, Claude Code) use the same address. Settings › Connections shows the address and these steps, and lists the assistants you connected, each with **Disconnect**.
+
+- The assistant acts as you with a token's limits (the list under Tokens), on all your boards. Its changes are in each board's history under its name (`Claude · <your name>`), and you can undo them.
+- The tools are those of the stdio server below, from the same definition (`shared/mcpServer.ts`); each has a title and says whether it only reads or changes a board. Each tool call is an ordinary API call.
+- Sign-in is OAuth 2.1 with PKCE, found from the `401` that `/mcp` answers without a token: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, then `POST /oauth/register` (dynamic client registration) or a Client ID Metadata Document, the consent page `/oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`. Access tokens last an hour; the refresh token lasts 60 days from its last use and is replaced at each use. Only hashes are stored.
+- A personal token works on `/mcp` too: `claude mcp add --transport http wirebender <address>/mcp --header "Authorization: Bearer wb_..."` (without `--header`, Claude Code signs in in the browser).
+- `/mcp` answers one request with one JSON answer: no session, no stream (`GET` is `405`). A program running in a web page on another site cannot call it.
+- In local mode there is no sign-in and no OAuth: `/mcp` works from this computer and paired devices as the API does, and an assistant on the web cannot reach it.
+- Behind a reverse proxy nothing more is needed than what the app already needs; `WIREBENDER_URL` must be the address people (and assistants) use, with no path.
+
+Check results are advisory only. Check the board with a meter before powering it.
+
+## MCP server for Claude Code (stdio)
+
+`pnpm wirebender mcp` is the same MCP server on stdio. Its tools are `list_boards`, `get_board`, `replace_board`, `check_board`, `list_revisions`, `get_revision`, `undo`, `redo`, `restore_revision` and `create_board`; they follow the editing rules under API (`get_board`, then `replace_board` with `baseRevision`). `create_board` takes what `POST /api/boards` takes: a whole board file (`data`), a `name` and a `preset`, or a `name` with `cols`, `rows`, `type` and an optional `shape` and `copper`.
 
 Register it with Claude Code. Replace `wb_...` with your token, and `/path/to/wire-bender` with this folder (`--silent` is required, or pnpm's own output breaks the protocol):
 
