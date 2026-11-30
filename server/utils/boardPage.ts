@@ -9,8 +9,13 @@ import type { BoardRequest } from './api'
 import { access } from './boardAccess'
 import { getBoard, getBoardRow } from './boards'
 
-/** False: view links carry `noindex` too (service spec §13 as first written: never searchable). */
-export const INDEX_VIEW_LINKS = true
+/**
+ * False (owner, 2026-11-30): view links carry `noindex` too, as service spec §13 says ("never
+ * listed or searchable"), so no board shared before this page existed becomes findable. Link
+ * previews are not affected. True lets a search engine index a view link someone posted; the
+ * plan is an opt-in "listed" setting per board instead (public board pages spec).
+ */
+export const INDEX_VIEW_LINKS: boolean = false
 /** Parts listed in the page's HTML; the rest are counted. */
 export const MAX_PAGE_PARTS = 200
 

@@ -117,7 +117,7 @@ The Sharing tab also lists the signed-in people who opened the link: what the li
 
 A share link pasted into a forum or a chat shows the board's name, a one-line description (board type, size, the kinds of parts) and a picture of its top side (`/api/boards/<link id>/preview.png`, 1200 × 630). The page itself carries the same text, the parts list and a link to the bench sheet without JavaScript. A link with a password shows a padlock and `Password-protected board`, nothing of the board; a private board's link is a `404`.
 
-Nothing lists boards: there is no gallery and no sitemap, and `/robots.txt` keeps crawlers out of the API and the app's own pages. A search engine can only reach a board whose link someone posted publicly. A **view** link may then be indexed; an **edit** link, a password link and a board's own address (its id) are marked `noindex`.
+Nothing lists boards: there is no gallery and no sitemap, and `/robots.txt` keeps crawlers out of the API and the app's own pages. Every board page is marked `noindex`, so search engines do not list boards even when a link was posted publicly; the link's title, description and picture still show where it is pasted.
 
 Boards opened by someone else's link are listed under **Shared with me**. A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
 
