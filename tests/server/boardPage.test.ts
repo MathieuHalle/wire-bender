@@ -1,0 +1,320 @@
+// What a board's page and its preview picture may give away (spec 2026-11-29 public board
+// pages): only a link anyone may view without a password shows the board. A private board, a
+// trashed one, a locked link and a board id asked for by a stranger show nothing of it.
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { BoardFile } from '../../core/schema'
+import { boardHead } from '../../shared/boardPage'
+import { openDb, type Db } from '../../server/db'
+import { boards, users } from '../../server/db/schema'
+import { gate, publicGate } from '../../server/utils/access'
+import { signIn } from '../../server/utils/accounts'
+import * as api from '../../server/utils/api'
+import { unlockEntry } from '../../server/utils/boardAccess'
+import { boardPageInfo, boardPageKey, MAX_PAGE_PARTS } from '../../server/utils/boardPage'
+import { getBoardRow } from '../../server/utils/boards'
+import { trashBoard } from '../../server/utils/lifecycle'
+import { LOCKED_SVG, MAX_PREVIEW_HOLES, PLAIN_SVG, previewBoard, previewSvg, renderPng, resetPreviews } from '../../server/utils/preview'
+import { robotsTxt } from '../../server/utils/robots'
+import type { Who } from '../../server/utils/who'
+
+const fixture = JSON.parse(readFileSync(path.resolve(__dirname, '../fixtures/channel-board-2.json'), 'utf8')) as BoardFile
+/** A name and a part value found nowhere else: any trace of them is a leak. */
+const NAME = 'Zanzibar-preamp'
+const VALUE = 'quixotic-47k'
+const secret: BoardFile = { ...fixture, name: NAME, parts: fixture.parts.map((p, i) => i === 0 ? { ...p, value: VALUE } : p) }
+const BASE = 'https://wb.example'
+const ANON: Who = { kind: 'anonymous' }
+
+let dir: string
+let db: Db
+beforeEach(() => {
+  dir = mkdtempSync(path.join(os.tmpdir(), 'wirebender-page-'))
+  db = openDb(dir)
+  resetPreviews()
+})
+afterEach(() => {
+  db.$client.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+function user(name: string): Who & { kind: 'user' } {
+  const r = signIn(db, 'github', { id: `gh-${name}`, name })
+  if (!r.ok) throw new Error('sign-in failed')
+  return { kind: 'user', userId: r.userId, author: name, isAdmin: false, isPremium: false }
+}
+
+/** Ada's board, with its sharing set as given. */
+function adaBoard(set: Partial<typeof boards.$inferInsert> = {}, name = 'Ada') {
+  const board = secret
+  const owner = user(name)
+  const id = (api.createOrImport(db, JSON.stringify({ board }), 'Ada', owner.userId).body as { id: string }).id
+  if (Object.keys(set).length > 0) db.update(boards).set(set).where(eq(boards.id, id)).run()
+  return { id, linkId: getBoardRow(db, id)!.linkId, owner }
+}
+
+/** Everything the page would put in its HTML for `req`: the info and the head made from it. */
+const pageText = (req: api.BoardRequest, base: string | null = BASE): string => {
+  const info = boardPageInfo(db, req, base)
+  return JSON.stringify([info, boardHead(info)])
+}
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+/** A PNG's width and height, from its IHDR. */
+const sizeOf = (png: Buffer) => ({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) })
+const png = (r: api.ApiResult): Buffer => {
+  expect(r.status).toBe(200)
+  expect(r.headers).toMatchObject({ 'content-type': 'image/png', 'x-content-type-options': 'nosniff' })
+  const body = r.body as Buffer
+  expect(body.subarray(0, 8).equals(PNG_MAGIC)).toBe(true)
+  expect(sizeOf(body)).toEqual({ width: 1200, height: 630 })
+  return body
+}
+
+describe('boardPageInfo', () => {
+  it('a view link: the board in words, its link and picture by link id, indexable', () => {
+    const b = adaBoard()
+    const info = boardPageInfo(db, { key: b.linkId, who: ANON }, BASE)
+    expect(info).toMatchObject({
+      kind: 'shared', name: NAME, index: true,
+      url: `${BASE}/b/${b.linkId}`,
+      image: `${BASE}/api/boards/${b.linkId}/preview.png?v=1`,
+      bench: `/api/boards/${b.linkId}/bench`,
+      boardLine: 'One-sided perfboard, 18 × 24 holes (46 × 61 mm)',
+      moreParts: 0
+    })
+    if (info.kind !== 'shared') throw new Error('not shared')
+    expect(info.description).toContain('with 30 parts')
+    expect(info.parts).toHaveLength(30)
+    expect(info.parts.join('\n')).toContain(VALUE)
+    // The board id is in none of it, whoever asks through the link.
+    expect(pageText({ key: b.linkId, who: ANON })).not.toContain(b.id)
+    expect(pageText({ key: b.linkId, who: b.owner })).not.toContain(b.id)
+  })
+
+  it('an edit link keeps its preview but is noindex', () => {
+    const b = adaBoard({ visibility: 'edit' })
+    expect(boardPageInfo(db, { key: b.linkId, who: ANON }, BASE)).toMatchObject({ kind: 'shared', index: false })
+    expect(boardPageInfo(db, { key: b.linkId, who: user('Bob') }, BASE)).toMatchObject({ kind: 'shared', index: false })
+  })
+
+  it('a private board, a trashed board, a deleted or suspended owner and an unknown key are the same nothing', () => {
+    const cases: (() => api.BoardRequest)[] = [
+      () => ({ key: adaBoard({ visibility: 'private' }).linkId, who: ANON }),
+      () => ({ key: adaBoard({ visibility: 'private' }).linkId, who: user('Bob') }),
+      () => {
+        const b = adaBoard()
+        trashBoard(db, { key: b.id, who: b.owner })
+        return { key: b.linkId, who: ANON }
+      },
+      () => {
+        const b = adaBoard({}, 'Sue')
+        db.update(users).set({ suspendedAt: 1 }).where(eq(users.id, b.owner.userId)).run()
+        return { key: b.linkId, who: ANON }
+      },
+      () => {
+        const b = adaBoard({}, 'Del')
+        db.update(users).set({ deletedAt: 1 }).where(eq(users.id, b.owner.userId)).run()
+        return { key: b.linkId, who: ANON }
+      },
+      // The board id is the owner's alone: a stranger who has it learns nothing.
+      () => ({ key: adaBoard().id, who: ANON }),
+      () => ({ key: adaBoard({ visibility: 'edit' }).id, who: user('Bob') }),
+      () => ({ key: 'no-such-board', who: ANON })
+    ]
+    for (const [i, make] of cases.entries()) {
+      const req = make()
+      expect(boardPageInfo(db, req, BASE), `case ${i}`).toEqual({ kind: 'missing' })
+      const text = pageText(req)
+      expect(text, `case ${i}`).not.toContain(NAME)
+      expect(text, `case ${i}`).not.toContain(VALUE)
+      expect(text, `case ${i}`).not.toContain('perfboard')
+      expect(boardHead(boardPageInfo(db, req, BASE)).meta, `case ${i}`).toEqual([{ name: 'robots', content: 'noindex' }])
+    }
+  })
+
+  it('a locked link says it needs a password and nothing of the board', () => {
+    const b = adaBoard({ passwordHash: 'h:pw' })
+    for (const who of [ANON, user('Bob')]) {
+      const req = { key: b.linkId, who }
+      expect(boardPageInfo(db, req, BASE)).toEqual({ kind: 'locked', url: `${BASE}/b/${b.linkId}`, image: `${BASE}/api/boards/${b.linkId}/preview.png` })
+      const text = pageText(req)
+      for (const leak of [NAME, VALUE, 'perfboard', 'parts', b.id]) expect(text).not.toContain(leak)
+      expect(text).toContain('"robots","content":"noindex"')
+    }
+    // A wrong or stale unlock (another password's tag) is still locked.
+    expect(boardPageInfo(db, { key: b.linkId, who: ANON, unlocked: [unlockEntry(b.linkId, 'h:old')] }, BASE)).toMatchObject({ kind: 'locked' })
+  })
+
+  it('an unlocked password link, the owner by board id and local mode get the name only, noindex', () => {
+    const b = adaBoard({ passwordHash: 'h:pw' })
+    const named = { kind: 'named', name: NAME }
+    const unlocked = { key: b.linkId, who: ANON, unlocked: [unlockEntry(b.linkId, 'h:pw')] }
+    expect(boardPageInfo(db, unlocked, BASE)).toEqual(named)
+    expect(boardPageInfo(db, { key: b.id, who: b.owner }, BASE)).toEqual(named)
+    const open = adaBoard()
+    expect(boardPageInfo(db, { key: open.id, who: open.owner }, BASE)).toEqual(named)
+    // Local mode has no public address: no link metadata, even through a link id.
+    expect(boardPageInfo(db, { key: open.linkId, who: ANON }, null)).toEqual(named)
+    for (const req of [unlocked, { key: b.id, who: b.owner }]) {
+      const text = pageText(req)
+      expect(text).not.toContain(VALUE)
+      expect(text).not.toContain('og:')
+      expect(text).toContain('"robots","content":"noindex"')
+    }
+  })
+
+  it('a board made private stops being described at once', () => {
+    const b = adaBoard()
+    const req = { key: b.linkId, who: ANON }
+    expect(boardPageInfo(db, req, BASE).kind).toBe('shared')
+    db.update(boards).set({ visibility: 'private' }).where(eq(boards.id, b.id)).run()
+    expect(boardPageInfo(db, req, BASE)).toEqual({ kind: 'missing' })
+  })
+
+  it('lists at most MAX_PAGE_PARTS parts and counts the rest', () => {
+    const many: BoardFile = { ...fixture, parts: Array.from({ length: MAX_PAGE_PARTS + 5 }, (_, i) => ({ ...fixture.parts[0]!, ref: `R${i + 1}` })) }
+    const owner = user('Ada')
+    // Stored directly: the parts overlap, which the API's import would refuse.
+    const id = (api.createOrImport(db, JSON.stringify({ board: fixture }), 'Ada', owner.userId).body as { id: string }).id
+    db.update(boards).set({ current: JSON.stringify(many) }).where(eq(boards.id, id)).run()
+    const info = boardPageInfo(db, { key: getBoardRow(db, id)!.linkId, who: ANON }, BASE)
+    expect(info).toMatchObject({ kind: 'shared', moreParts: 5 })
+    expect(info.kind === 'shared' && info.parts).toHaveLength(MAX_PAGE_PARTS)
+  })
+})
+
+describe('boardPageKey', () => {
+  it('reads the key of a board page request only', () => {
+    expect(boardPageKey('GET', '/b/abc-123')).toBe('abc-123')
+    expect(boardPageKey('HEAD', '/b/abc-123/?x=1')).toBe('abc-123')
+    expect(boardPageKey('GET', '/b/a%20b')).toBe('a b')
+    for (const [method, p] of [['POST', '/b/abc'], ['GET', '/b/'], ['GET', '/b/abc/more'], ['GET', '/boards'], ['GET', '/api/boards/abc'], ['GET', '/b/%E0%A4%A']]) {
+      expect(boardPageKey(method!, p!), `${method} ${p}`).toBeNull()
+    }
+  })
+})
+
+describe('previewBoard', () => {
+  it('draws no text: the picture needs no font', () => {
+    const svg = previewSvg(secret)
+    expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630"')).toBe(true)
+    expect(svg).not.toContain('<text')
+    expect(svg).toContain('<circle')
+    for (const s of [LOCKED_SVG, PLAIN_SVG]) expect(s).not.toContain('<text')
+  })
+
+  it('a view link: a 1200 × 630 PNG anyone may cache, the same for every asker', async () => {
+    const b = adaBoard()
+    const anon = await previewBoard(db, { key: b.linkId, who: ANON })
+    const body = png(anon)
+    expect(anon.headers).toMatchObject({ 'cache-control': 'public, max-age=300' })
+    expect(anon.headers!.etag).toMatch(/^"[0-9a-f]{32}"$/)
+    // The board is not the plain picture or the padlock.
+    expect(body.equals(await renderPng(PLAIN_SVG))).toBe(false)
+    expect(body.equals(await renderPng(LOCKED_SVG))).toBe(false)
+    const bob = await previewBoard(db, { key: b.linkId, who: user('Bob') })
+    expect(png(bob).equals(body)).toBe(true)
+    expect(bob.headers!.etag).toBe(anon.headers!.etag)
+    // The owner by board id: the same picture, kept by their browser only, under another ETag.
+    const own = await previewBoard(db, { key: b.id, who: b.owner })
+    expect(png(own).equals(body)).toBe(true)
+    expect(own.headers).toMatchObject({ 'cache-control': 'private, no-cache' })
+    expect(own.headers!.etag).not.toBe(anon.headers!.etag)
+  })
+
+  it('renders a board once, and answers 304 to a picture the asker has', async () => {
+    const b = adaBoard()
+    const req = { key: b.linkId, who: ANON }
+    const [first, second] = await Promise.all([previewBoard(db, req), previewBoard(db, req)])
+    await previewBoard(db, req)
+    expect(resetPreviews()).toBe(1)
+    expect((first.body as Buffer).equals(second.body as Buffer)).toBe(true)
+
+    const etag = first.headers!.etag!
+    for (const header of [etag, `W/${etag}`, `"other", ${etag}`, '*']) {
+      expect(await previewBoard(db, req, header), header).toEqual({ status: 304, body: '', headers: { 'cache-control': 'public, max-age=300', etag, 'x-content-type-options': 'nosniff' } })
+    }
+    expect(resetPreviews()).toBe(0)
+    expect((await previewBoard(db, req, '"other"')).status).toBe(200)
+
+    // A changed board is a new picture and a new ETag; the old one no longer matches.
+    expect(api.putBoard(db, { key: b.id, who: b.owner }, JSON.stringify({ board: { ...secret, parts: secret.parts.slice(1) } })).status).toBe(200)
+    const changed = await previewBoard(db, req, etag)
+    expect(changed.status).toBe(200)
+    expect(changed.headers!.etag).not.toBe(etag)
+    expect((changed.body as Buffer).equals(first.body as Buffer)).toBe(false)
+  })
+
+  it('no view: the same 404 as an unknown board, with no picture, even with a matching ETag', async () => {
+    const b = adaBoard()
+    const etag = (await previewBoard(db, { key: b.linkId, who: ANON })).headers!.etag
+    const gone = { status: 404, body: { error: 'not found' } }
+    expect(await previewBoard(db, { key: b.id, who: ANON })).toEqual(gone)
+    expect(await previewBoard(db, { key: b.id, who: user('Bob') })).toEqual(gone)
+    expect(await previewBoard(db, { key: 'no-such-board', who: ANON })).toEqual(gone)
+    db.update(boards).set({ visibility: 'private' }).where(eq(boards.id, b.id)).run()
+    expect(await previewBoard(db, { key: b.linkId, who: ANON })).toEqual(gone)
+    expect(await previewBoard(db, { key: b.linkId, who: ANON }, etag)).toEqual(gone)
+    expect(await previewBoard(db, { key: b.linkId, who: user('Carol') })).toEqual(gone)
+    db.update(boards).set({ visibility: 'view' }).where(eq(boards.id, b.id)).run()
+    trashBoard(db, { key: b.id, who: b.owner })
+    expect(await previewBoard(db, { key: b.linkId, who: ANON }, etag)).toEqual(gone)
+    png(await previewBoard(db, { key: b.id, who: b.owner }))
+  })
+
+  it('a locked link is the padlock, never the board; unlocked, the board for that session only', async () => {
+    const b = adaBoard({ passwordHash: 'h:pw' })
+    const board = png(await previewBoard(db, { key: b.id, who: b.owner }))
+    const padlock = await renderPng(LOCKED_SVG)
+    expect(board.equals(padlock)).toBe(false)
+    for (const req of [{ key: b.linkId, who: ANON }, { key: b.linkId, who: user('Bob') }, { key: b.linkId, who: ANON, unlocked: [unlockEntry(b.linkId, 'h:old')] }]) {
+      const r = await previewBoard(db, req)
+      expect(png(r).equals(padlock)).toBe(true)
+      expect(r.headers).toMatchObject({ 'cache-control': 'private, no-cache' })
+    }
+    const locked = await previewBoard(db, { key: b.linkId, who: ANON })
+    const unlocked = await previewBoard(db, { key: b.linkId, who: ANON, unlocked: [unlockEntry(b.linkId, 'h:pw')] })
+    expect(png(unlocked).equals(board)).toBe(true)
+    expect(unlocked.headers).toMatchObject({ 'cache-control': 'private, no-cache' })
+    // The padlock's ETag never validates the board, nor the board's the padlock.
+    expect(unlocked.headers!.etag).not.toBe(locked.headers!.etag)
+    expect((await previewBoard(db, { key: b.linkId, who: ANON }, unlocked.headers!.etag)).status).toBe(200)
+    expect(png(await previewBoard(db, { key: b.linkId, who: ANON }, unlocked.headers!.etag)).equals(padlock)).toBe(true)
+  })
+
+  it('a board too large to draw gets the plain picture', async () => {
+    const huge: BoardFile = { ...fixture, board: { ...fixture.board, cols: MAX_PREVIEW_HOLES + 1, rows: 1 } }
+    const b = adaBoard()
+    db.update(boards).set({ current: JSON.stringify(huge) }).where(eq(boards.id, b.id)).run()
+    expect(png(await previewBoard(db, { key: b.linkId, who: ANON })).equals(await renderPng(PLAIN_SVG))).toBe(true)
+  })
+})
+
+describe('robots.txt', () => {
+  it('public mode: pages and preview pictures allowed; the API, sign-in and the app\'s own pages are not', () => {
+    const lines = robotsTxt('public').split('\n')
+    expect(lines[0]).toBe('User-agent: *')
+    for (const p of ['/api/', '/auth/', '/_ws/', '/settings', '/account', '/boards', '/login', '/logout', '/pair', '/setup']) expect(lines).toContain(`Disallow: ${p}`)
+    // The picture's Allow comes before the API's Disallow, for readers that take the first match.
+    expect(lines.indexOf('Allow: /api/boards/*/preview.png')).toBe(1)
+    // No rule's prefix covers a board page or the front page, and nothing lists boards.
+    const rules = lines.filter(l => l.startsWith('Disallow: ')).map(l => l.slice('Disallow: '.length))
+    for (const page of ['/', '/b/3f0c8a52-0000-4000-8000-000000000000']) expect(rules.some(r => page.startsWith(r))).toBe(false)
+    expect(robotsTxt('public')).not.toMatch(/sitemap/i)
+    expect(robotsTxt('public').endsWith('\n')).toBe(true)
+  })
+
+  it('local mode: nothing is for crawlers', () => {
+    expect(robotsTxt('local')).toBe('User-agent: *\nDisallow: /\n')
+  })
+
+  it('is served to anyone: signed out, a session waiting for its restore, an unpaired device', () => {
+    expect(publicGate('GET', '/robots.txt', false)).toBe('pass')
+    expect(publicGate('GET', '/robots.txt', false, true)).toBe('pass')
+    expect(gate('GET', '/robots.txt', false)).toBe('pass')
+  })
+})

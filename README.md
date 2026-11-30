@@ -110,6 +110,12 @@ Changing the settings disconnects everyone who joined by link; they reconnect an
 
 The Sharing tab also lists the signed-in people who opened the link: what the link gives them now, and when they last opened it, or **here now**. People who only had a link replaced by **New link** show greyed out as **old link**. Visitors who aren't signed in leave no trace. A signed-in visitor sees a line on the board saying the owner can see that they opened it.
 
+### Link previews and search engines
+
+A share link pasted into a forum or a chat shows the board's name, a one-line description (board type, size, the kinds of parts) and a picture of its top side (`/api/boards/<link id>/preview.png`, 1200 × 630). The page itself carries the same text, the parts list and a link to the bench sheet without JavaScript. A link with a password shows a padlock and `Password-protected board`, nothing of the board; a private board's link is a `404`.
+
+Nothing lists boards: there is no gallery and no sitemap, and `/robots.txt` keeps crawlers out of the API and the app's own pages. A search engine can only reach a board whose link someone posted publicly. A **view** link may then be indexed; an **edit** link, a password link and a board's own address (its id) are marked `noindex`.
+
 Boards opened by someone else's link are listed under **Shared with me**. A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
 
 ## Trash, deletion and limits
@@ -252,6 +258,7 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `GET /api/boards/:id/download` | the board as a `.wirebender.json` file |
 | `GET /api/boards/:id/bundle` | the board with its whole history as `<name>.wirebender.zip` (view; one at a time and 6 a minute with the other exports, per account or per address, then `429`) |
 | `GET /api/boards/:id/thumbnail` | an SVG of the top side, for the board lists |
+| `GET /api/boards/:id/preview.png` | the top side as a 1200 × 630 PNG, for link previews (a padlock for a link whose password is not entered) |
 | `GET /api/boards/:id/revisions` | history |
 | `GET /api/boards/:id/revisions/:n` | the board as it was at revision `n` |
 | `POST /api/boards/:id/revisions/:n/restore` | makes revision `n` the board again, as a new revision |

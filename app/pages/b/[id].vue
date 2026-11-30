@@ -24,6 +24,7 @@ import { moveSides, type Moving } from '~/utils/moveCopy'
 import { placeHint } from '~/utils/place'
 import { moveBar as moveBarFor } from '~/utils/moveBar'
 import type { Flip, Mirror } from '~core/sideView'
+import { boardHead, PREVIEW_HEIGHT, PREVIEW_WIDTH, type BoardPageInfo } from '#shared/boardPage'
 
 // `id` is the key the board was opened by: its board id (the owner) or its share link id
 // (everyone else, who never sees the board id).
@@ -31,6 +32,14 @@ const route = useRoute()
 const id = computed(() => String(route.params.id))
 const live = useLiveBoard(id)
 const { status, readOnly, missing, revision, canUndo, canRedo, peers, undo, redo, role, meta, canEdit, needsPassword, noAccess } = live
+
+// What the server may say about this board before it is live (server/middleware/boardPage.ts):
+// the head a link preview and a search engine read, and the summary shown until the board has
+// loaded, which is all a reader without JavaScript gets. Null on a page reached inside the app.
+const pageInfo = useState<BoardPageInfo | null>(`board-page:${id.value}`, () =>
+  import.meta.server ? ((useRequestEvent()?.context.boardPage as BoardPageInfo | undefined) ?? null) : null)
+const shared = computed(() => (pageInfo.value?.kind === 'shared' ? pageInfo.value : null))
+useHead(() => boardHead(pageInfo.value, live.board.value?.name))
 const { me } = useMe()
 const isPublic = computed(() => me.value?.mode === 'public')
 const signedIn = computed(() => !!me.value?.user)
@@ -725,12 +734,54 @@ const sideTitle = (s: Side) => (s === 'top'
       class="flex min-h-0 flex-1 flex-col lg:flex-row"
     >
       <main class="flex min-h-0 min-w-0 flex-1 flex-col border-b border-default lg:border-r lg:border-b-0">
-        <p
+        <div
           v-if="!board || !loaded"
-          class="p-4 text-muted"
+          class="min-h-0 overflow-y-auto p-4"
         >
-          {{ missing || noAccess ? 'Nothing to show.' : 'Loading board…' }}
-        </p>
+          <p class="text-muted">
+            {{ missing || noAccess ? 'Nothing to show.' : 'Loading board…' }}
+          </p>
+          <!-- The board in words and one picture, from the server: what is read without JavaScript. -->
+          <article
+            v-if="shared && !missing && !noAccess"
+            class="mt-4 max-w-2xl space-y-3"
+          >
+            <h1 class="text-xl font-semibold">
+              {{ shared.name }}
+            </h1>
+            <p>{{ shared.description }}</p>
+            <img
+              :src="shared.image"
+              :alt="`${shared.name}: the top side of the board`"
+              :width="PREVIEW_WIDTH"
+              :height="PREVIEW_HEIGHT"
+              class="h-auto w-full rounded-md border border-default"
+            >
+            <p>
+              <a
+                :href="shared.bench"
+                rel="nofollow"
+                class="underline"
+              >Bench sheet: every wire, cut and bend, to print</a>
+            </p>
+            <template v-if="shared.parts.length">
+              <h2 class="font-semibold">
+                Parts
+              </h2>
+              <ul class="list-disc pl-5 text-sm">
+                <li
+                  v-for="line in shared.parts"
+                  :key="line"
+                >
+                  {{ line }}
+                </li>
+                <li v-if="shared.moreParts">
+                  and {{ shared.moreParts }} more
+                </li>
+              </ul>
+            </template>
+          </article>
+        </div>
         <ClientOnly v-else-if="view === '3d'">
           <!-- A failed 3D load (or a throw while it starts) shows the fallback, not nothing. -->
           <NuxtErrorBoundary>
