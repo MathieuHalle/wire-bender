@@ -88,6 +88,7 @@ function markOrientation(board: BoardFile, pp: PlacedPart, pitch: number): strin
     case 'flat': return `flat side ${facing(board, pp, pitch)}`
     case 'flat-b': return `cathode (flat side) at ${at(pin('b')!.hole)}`
     case 'minus-b': return `minus (stripe) at ${at(pin('b')!.hole)}`
+    case 'can-tab': return `tab beside ${pp.pins[0]!.name} at ${at(pp.pins[0]!.hole)}`
     default: return 'either way'
   }
 }

@@ -39,7 +39,16 @@ const KINDS: Record<FootprintShape, [string, string]> = {
   'relay-g5v2': ['relay', 'relays'],
   'relay-srd': ['relay', 'relays'],
   'module-nano': ['Arduino Nano', 'Arduino Nanos'],
-  'module-pico': ['Raspberry Pi Pico', 'Raspberry Pi Picos']
+  'module-pico': ['Raspberry Pi Pico', 'Raspberry Pi Picos'],
+  'module-esp01': ['Wi-Fi module', 'Wi-Fi modules'],
+  'crystal-hc49': ['crystal', 'crystals'],
+  'ldr': ['light-dependent resistor', 'light-dependent resistors'],
+  'to18': ['TO-18 transistor', 'TO-18 transistors']
+}
+/** Footprints whose pin names say more than their shape does. */
+const KINDS_BY_ID: Record<string, [string, string]> = {
+  'to220-igo': ['voltage regulator', 'voltage regulators'],
+  'to220-aoi': ['voltage regulator', 'voltage regulators']
 }
 const DIODE: [string, string] = ['diode', 'diodes']
 const OTHER: [string, string] = ['part', 'parts']
@@ -50,7 +59,7 @@ export const SUMMARY_KINDS = 6
 function kindOf(part: Part): [string, string] {
   const shape = FOOTPRINTS[part.footprint]?.shape
   if (!shape) return OTHER
-  return shape === 'axial' && isDiodePart(part) ? DIODE : KINDS[shape]
+  return KINDS_BY_ID[part.footprint] ?? (shape === 'axial' && isDiodePart(part) ? DIODE : KINDS[shape])
 }
 
 const count = (n: number, [one, many]: [string, string]): string => `${n} ${n === 1 ? one : many}`

@@ -1,9 +1,9 @@
-import { bodyHeightMm, isDiodePart, MODULE_PCB_MM, MODULE_SOCKET_LIFT_MM, MODULE_SPACER_MM, CAP_ELEC_BASE_MM, TO92_LIFT_MM, DIP_SOCKET_LIFT_MM, DIP_SOCKET_RIM_MM, FOOTPRINT_PITCH_MM, TAB_PLATE_MM, tabPlateMm, type PlacedPart, type Rect } from '../footprints'
+import { bodyHeightMm, canTabDir, isDiodePart, MODULE_PCB_MM, MODULE_SOCKET_LIFT_MM, MODULE_SPACER_MM, CAP_ELEC_BASE_MM, TO92_LIFT_MM, TO18_LIFT_MM, TO18_PIN_CIRCLE_MM, LDR_HEAD_MM, DIP_SOCKET_LIFT_MM, DIP_SOCKET_RIM_MM, FOOTPRINT_PITCH_MM, TAB_PLATE_MM, ESP01_PCB_MM, tabPlateMm, type PlacedPart, type Rect } from '../footprints'
 import { holeMm } from '../holes'
 import {
   BOARD_BOTTOM_Y, COLORS, LEG_DIAMETER_MM, LEG_END_Y, LEG_FOLD_Y, SOLDER_BASE_DIAMETER_MM, SOLDER_HEIGHT_MM
 } from './dims'
-import { dOutline, roundedRect } from './shapes'
+import { dOutline, roundedRect, stadiumOutline } from './shapes'
 import { BAND_COLORS, resistorBands } from './resistorBands'
 import type { Prim, Tag, V3 } from './types'
 
@@ -654,6 +654,109 @@ export function partPrims(
       // Pin 1: a square pad (the others are round), its corners showing round the solder.
       out.push(rectBox(local(-0.85, 0.85, -0.85, 0.85), pcb1, pcb1 + MARK_MM, COLORS.markLight, body))
       allStraight(0)
+      break
+    }
+    case 'module-esp01': {
+      // The 8-pin Wi-Fi module: a 2 x 4 header (and the female header it plugs into) under one
+      // end of the PCB, two chips, and the printed antenna zig-zagging at the other end.
+      const p1 = pinXZ(pins[0]!)
+      const right = leadAxis(p1, pinXZ(pins[3]!)).u
+      const down = leadAxis(p1, pinXZ(pins[4]!)).u
+      /** A rect in the module's frame: s mm along the pin rows from pin 1, t mm toward the PCB's edge (the antenna is at -t). */
+      const local = (s0: number, s1: number, t0: number, t1: number): Rect => {
+        const pts = [[s0, t0], [s1, t1]].map(([sv, tv]) => ({ x: p1.x + right.x * sv! + down.x * tv!, z: p1.z + right.z * sv! + down.z * tv! }))
+        return { x: Math.min(pts[0]!.x, pts[1]!.x), y: Math.min(pts[0]!.z, pts[1]!.z), w: Math.abs(pts[1]!.x - pts[0]!.x), h: Math.abs(pts[1]!.z - pts[0]!.z) }
+      }
+      const P = FOOTPRINT_PITCH_MM
+      const lift = fp.module?.socket ? MODULE_SOCKET_LIFT_MM : 0
+      const pcb0 = lift + MODULE_SPACER_MM
+      const pcb1 = pcb0 + MODULE_PCB_MM
+      if (lift) out.push(rectBox(local(-P / 2, 3.5 * P, -P / 2, 1.5 * P), 0, lift, COLORS.socket, body))
+      out.push(rectBox(local(-P / 2, 3.5 * P, -1.25, P + 1.25), lift, pcb0, COLORS.black, body))
+      out.push(rectBox(r, pcb0, pcb1, COLORS.pcbEsp01, body))
+      for (const pin of pins) {
+        const q = pinXZ(pin)
+        out.push({ kind: 'box', center: [q.x, (lift + pcb1 + 0.6) / 2, q.z], size: [HEADER_POST_MM, pcb1 + 0.6 - lift, HEADER_POST_MM], color: COLORS.headerPin, metal: true, tag: body })
+        out.push({ kind: 'cylinder', a: [q.x, pcb1, q.z], b: [q.x, pcb1 + 0.15, q.z], radius: 0.85, color: COLORS.solder, metal: true, tag: body })
+      }
+      // The flash chip (the tallest thing on it) and the Wi-Fi chip, side by side past the header.
+      const mid = 1.5 * P
+      out.push(rectBox(local(mid - 6.2, mid - 1.0, -9.2, -3.6), pcb1, h, COLORS.black, body))
+      out.push(rectBox(local(mid + 0.6, mid + 5.6, -8.9, -3.9), pcb1, pcb1 + 0.85, COLORS.black, body))
+      out.push({ ...rectBox(local(mid - 1.6, mid + 1.6, -12.6, -10.4), pcb1, pcb1 + 0.7, COLORS.can, body), metal: true })
+      // The antenna: a trace running back and forth across the far end.
+      const far = P + ESP01_PCB_MM.edge - ESP01_PCB_MM.l
+      const [s0, s1] = [mid - ESP01_PCB_MM.w / 2 + 1, mid + ESP01_PCB_MM.w / 2 - 1]
+      const runs = [0.8, 2.3, 3.8, 5.3].map(d => far + d)
+      runs.forEach((t, i) => {
+        out.push({ ...rectBox(local(s0, s1, t - 0.25, t + 0.25), pcb1, pcb1 + MARK_MM, COLORS.antenna, body), metal: true })
+        const end = i % 2 ? s0 : s1 - 0.5
+        if (i < runs.length - 1) out.push({ ...rectBox(local(end, end + 0.5, t, runs[i + 1]!), pcb1, pcb1 + MARK_MM, COLORS.antenna, body), metal: true })
+      })
+      // Pin 1 (GND): a square pad, its corners showing round the solder.
+      out.push(rectBox(local(-0.85, 0.85, -0.85, 0.85), pcb1, pcb1 + MARK_MM, COLORS.markLight, body))
+      allStraight(0)
+      break
+    }
+    case 'crystal-hc49': {
+      // A metal can with rounded ends on its wider base, lying along the lead axis; the top
+      // edge is rounded off and the frequency is stamped on top. Its leads are 4.88 apart,
+      // 0.1 mm from each hole: drawn straight.
+      const { u, mid } = axis!
+      const L = fp.body.rect.w
+      const W = fp.body.rect.h
+      const base = 0.5
+      const can = (grow: number, y0: number, y1: number): Prim =>
+        ({ kind: 'extrude', outline: stadiumOutline(mid, u, L + grow, W + grow), y0, y1, color: COLORS.can, metal: true, tag: body })
+      out.push(can(0, 0, base), can(-0.9, base, h - 0.3), can(-1.5, h - 0.3, h))
+      out.push(axisBox(mid, u, L * 0.45, 0.9, h, h + MARK_MM, COLORS.markDark, body))
+      allStraight(0)
+      break
+    }
+    case 'ldr': {
+      // A round ceramic head on 3 mm of leg, the light-sensitive track zig-zagging across its
+      // face. The leads leave it 3.4 apart and are bent in to holes 2.54 apart.
+      const { u, mid } = axis!
+      const R = fp.body.rect.w / 2
+      const y0 = h - LDR_HEAD_MM
+      out.push({ kind: 'lathe', axis: mid, color: COLORS.ldr, tag: body, profile: [{ r: 0, y: y0 }, { r: R - 0.3, y: y0 }, { r: R, y: y0 + 0.3 }, { r: R, y: h - 0.3 }, { r: R - 0.2, y: h }, { r: 0, y: h }] })
+      const nrm: XZ = { x: -u.z, z: u.x }
+      for (let k = -2; k <= 2; k++) {
+        const d = k * 0.75
+        const len = 2 * Math.sqrt((R - 0.7) ** 2 - d * d)
+        out.push(axisBox({ x: mid.x + u.x * d, z: mid.z + u.z * d }, nrm, len, 0.3, h, h + MARK_MM, COLORS.ldrTrack, body))
+      }
+      for (const pin of pins) {
+        const q = pinXZ(pin)
+        const sgn = Math.sign((q.x - mid.x) * u.x + (q.z - mid.z) * u.z) || 1
+        const e = { x: mid.x + u.x * sgn * 1.7, z: mid.z + u.z * sgn * 1.7 }
+        out.push({ kind: 'tube', radius: LEG_R, color: COLORS.leg, metal: true, tag: legTag(pin), points: [[e.x, y0, e.z], [e.x, y0 - 0.8, e.z], [q.x, 1.0, q.z], [q.x, legEnd(pin), q.z]] })
+      }
+      break
+    }
+    case 'to18': {
+      // A metal can on its wider flange, on 3 mm of leg, the locating tab sticking out of the
+      // flange beside the first pin (the emitter) on the side away from the second (the base).
+      // The legs leave the can on its 2.54 mm pin circle and splay out to the holes.
+      const toward = (q: XZ): XZ => leadAxis(c, q).u
+      const flat = (q: XZ) => ({ x: q.x, y: q.z })
+      const td = canTabDir(flat(c), flat(pinXZ(pins[0]!)), flat(pinXZ(pins[1]!)))
+      const t: XZ = { x: td.x, z: td.y }
+      const R = r.w / 2
+      const Rc = R - 0.35
+      const y0 = TO18_LIFT_MM
+      const rim = y0 + 0.4
+      out.push({
+        kind: 'lathe', axis: c, color: COLORS.can, metal: true, tag: body,
+        profile: [{ r: 0, y: y0 }, { r: R, y: y0 }, { r: R, y: rim }, { r: Rc, y: rim }, { r: Rc, y: h - 0.4 }, { r: Rc - 0.4, y: h }, { r: 0, y: h }]
+      })
+      out.push({ ...axisBox({ x: c.x + t.x * (R + 0.3), z: c.z + t.z * (R + 0.3) }, t, 1.0, 0.9, y0, rim, COLORS.can, body), metal: true })
+      for (const pin of pins) {
+        const q = pinXZ(pin)
+        const d = toward(q)
+        const top: V3 = [c.x + d.x * TO18_PIN_CIRCLE_MM / 2, y0, c.z + d.z * TO18_PIN_CIRCLE_MM / 2]
+        out.push({ kind: 'tube', radius: LEG_R, color: COLORS.leg, metal: true, tag: legTag(pin), points: [top, [top[0], y0 - 0.6, top[2]], [q.x, 1.2, q.z], [q.x, legEnd(pin), q.z]] })
+      }
       break
     }
     case 'button': {

@@ -53,6 +53,14 @@ export const COLORS = {
   socket: '#2b2d30',
   /** A USB socket's tin shell. */
   usbShell: '#c3c7cb',
+  /** A metal can: a crystal, a TO-18 transistor. */
+  can: '#c6cacd',
+  /** A light-dependent resistor's ceramic head and the track on its face. */
+  ldr: '#e6dfcc',
+  ldrTrack: '#c2452d',
+  /** The 8-pin Wi-Fi module's PCB and its printed antenna. */
+  pcbEsp01: '#1f3a5f',
+  antenna: '#c9a646',
   /** A JST connector's nylon housing. */
   jstHousing: '#ece4cf',
   rubber: '#2a2a2a',

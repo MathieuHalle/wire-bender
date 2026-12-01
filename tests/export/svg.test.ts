@@ -254,7 +254,8 @@ describe('boardOverviewSvg bottom flip', () => {
     // the fixture's drawings, byte for byte as they were before the flip choice existed
     const fx = board2()
     const h = (x: string) => createHash('sha256').update(x).digest('hex')
-    expect(h(boardOverviewSvg(fx, 'top'))).toBe('c4041a0fff92e17a49f3691ba2e9429270fffb14e825e7e7c2b96bb19364f3c6')
+    // (the top: but for its two TO-220s' tab lines, on the tab side since 2026-12-01)
+    expect(h(boardOverviewSvg(fx, 'top'))).toBe('b05d8245cc668e7339b64620528e365a620c15a3217ec876cf264eac7afdf906')
     expect(h(boardOverviewSvg(fx, 'bottom'))).toBe('ca3bc9c3f08ac70d85382429d7628438e1d89f0e127a04e479ca9d546360add4')
     expect(h(boardOverviewSvg(fx, 'bottom', { title: false, labelSize: 1.2 }))).toBe('ac682f2ce898cf2a5f5629dde4eeaf68eeae1698dbdaf2081dc9b482c61069ef')
   })

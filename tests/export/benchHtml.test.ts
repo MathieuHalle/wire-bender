@@ -451,7 +451,8 @@ describe('benchHtml bottom flip', () => {
     const out = benchHtml(b, { hash: 'abc', date: '2026-11-07' })
     expect(out).toBe(benchHtml(b, { hash: 'abc', date: '2026-11-07', flip: 'lr' }))
     // byte for byte the sheet from before the flip choice, its caption '(mirrored)' now saying which flip
-    expect(createHash('sha256').update(out).digest('hex')).toBe('77610ee00c24699cf9065673512891c7d0a827d7bd6879a549200dde37d37663')
+    // (and, since 2026-12-01, its two TO-220s' tab lines drawn on the tab side)
+    expect(createHash('sha256').update(out).digest('hex')).toBe('17ddbcbabc2f572ac35460439521b59ae73570fb16c89243715cf6956dfc6978')
     for (const id of ['overview', 'enlarged']) {
       expect(text(sectionOf(out, id)), id).toContain(LR)
       expect(text(sectionOf(out, id)), id).not.toContain('top↔bottom')
