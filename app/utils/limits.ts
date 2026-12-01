@@ -4,7 +4,7 @@
 export interface MeLimits {
   /** `count` leaves out the trash; `limit` is null when there is none (local mode). */
   boards: { count: number, limit: number | null }
-  /** Null when the server sets no storage ceiling. */
+  /** `limitBytes` is the ceiling for this account's kind (non-premium or premium). Null when the server sets no storage ceiling. */
   storage: { usedBytes: number, limitBytes: number } | null
 }
 
