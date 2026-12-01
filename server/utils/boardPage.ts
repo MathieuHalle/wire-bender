@@ -9,13 +9,6 @@ import type { BoardRequest } from './api'
 import { access } from './boardAccess'
 import { getBoard, getBoardRow } from './boards'
 
-/**
- * False (owner, 2026-11-30): view links carry `noindex` too, as service spec §13 says ("never
- * listed or searchable"), so no board shared before this page existed becomes findable. Link
- * previews are not affected. True lets a search engine index a view link someone posted; the
- * plan is an opt-in "listed" setting per board instead (public board pages spec).
- */
-export const INDEX_VIEW_LINKS: boolean = false
 /** Parts listed in the page's HTML; the rest are counted. */
 export const MAX_PAGE_PARTS = 200
 
@@ -45,7 +38,10 @@ export function boardPageInfo(db: Db, req: BoardRequest, base: string | null): B
     description: s.description,
     url: pageUrl(base, req.key),
     image: imageUrl(base, req.key, stored.head),
-    index: INDEX_VIEW_LINKS && row.visibility === 'view',
+    // Owner, 2026-12-01: every public board is indexed. A view link without a password (a
+    // password was ruled out above) is indexable; an edit link never is, since a search result
+    // would hand out a link that edits. server/utils/sitemap.ts lists the same boards.
+    index: row.visibility === 'view',
     boardLine: s.boardLine,
     parts: s.parts.slice(0, MAX_PAGE_PARTS),
     moreParts: Math.max(0, s.parts.length - MAX_PAGE_PARTS),
