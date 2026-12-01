@@ -1,1 +1,3 @@
 WireBender. Copyright 2026 the WireBender authors. Includes ideas and rule logic ported from perfwire (https://github.com/KeckuJp/perfwire), Apache-2.0.
+
+The preview picture's font, server/assets/fonts/IBMPlexSansCondensed-SemiBold.ttf, is IBM Plex Sans Condensed SemiBold, Copyright © 2017 IBM Corp. with Reserved Font Name "Plex", under the SIL Open Font License 1.1 (server/assets/fonts/IBMPlexSansCondensed-OFL.txt). Unmodified, from the npm package @expo-google-fonts/ibm-plex-sans-condensed 0.4.1.

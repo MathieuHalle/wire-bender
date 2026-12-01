@@ -69,7 +69,7 @@ const RESISTOR_CAP_MM = 1.6
 const RESISTOR_WAIST = 0.86
 const BAND_MM = 0.45
 /** A glass diode (1N4148, 1N914): the glass, read from the value. */
-const GLASS_DIODE = /4148|914|glass/i
+export const GLASS_DIODE = /4148|914|glass/i
 /** A disc capacitor's legs leave its body at most this far either side of the middle. */
 const DISC_LEG_GAP_MM = 1.27
 /** A polyfuse's kinked leads: the kink's depth and where it sits under the body. */
@@ -96,7 +96,7 @@ const LED_COLORS: [RegExp, string][] = [
   [/white/i, COLORS.ledWhite], [/orange/i, COLORS.ledOrange], [/red/i, COLORS.ledRed]
 ]
 /** An LED's colour from its value or label ("green", "LED blue 3mm"); red when neither says. */
-function ledColor(part: PlacedPart['part']): string {
+export function ledColor(part: PlacedPart['part']): string {
   const text = `${part.value ?? ''} ${part.label ?? ''}`
   return LED_COLORS.find(([re]) => re.test(text))?.[1] ?? COLORS.ledRed
 }

@@ -1,48 +1,73 @@
-// `GET /api/boards/:key/preview.png`: the picture a link preview shows (spec 2026-11-29 public
-// board pages). The board's top side, drawn by the bench sheet's SVG export and turned into a
-// 1200 × 630 PNG by resvg. It holds no text: the server may have no font (the Docker image has
-// none), and the picture then looks the same on every machine.
+// `GET /api/boards/:key/preview.png`: the picture a link preview shows (specs 2026-11-29 public
+// board pages, 2026-12-01 preview picture). The board as a layout drawing (`export/previewSvg`),
+// turned into a 1200 × 630 PNG by resvg. Its text is drawn with the one font in
+// `server/assets/fonts/`, never a system font (the Docker image has none), so the picture is the
+// same on every machine.
 //
 // Rendered PNGs are kept in memory by a hash of the board; a restart drops them.
 import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { renderAsync } from '@resvg/resvg-js'
 import type { BoardFile } from '~core/schema'
 import { PREVIEW_HEIGHT, PREVIEW_WIDTH } from '#shared/boardPage'
-import { boardOverviewSvg } from '../../export/svg'
+import { boardPreviewSvg, FONT_FAMILY, PREVIEW_BACKGROUND } from '../../export/previewSvg'
 import type { Db } from '../db'
 import { notFound, type ApiResult, type BoardRequest } from './api'
 import { access } from './boardAccess'
 import { getBoard, getBoardRow } from './boards'
 
 /** Part of every cache key and ETag: change it when the drawing changes. */
-const LOOK = 'v2'
-const BACKGROUND = '#dfe7e2'
-/** Free space around the board, px. */
-const MARGIN = 36
-/** The largest scale, px per mm, so a 2 × 2 board is not drawn as four giant holes. */
-const MAX_PX_PER_MM = 24
+const LOOK = 'v3'
+const BACKGROUND = PREVIEW_BACKGROUND
 /** A board with more holes gets the plain picture: the route is open to anyone with the link. */
 export const MAX_PREVIEW_HOLES = 20_000
 /** Rendered pictures kept in memory, newest first out last. */
 export const PREVIEW_CACHE = 64
 
+/** The font file, under `server/assets/` (Nitro bundles that folder into the built server). */
+export const PREVIEW_FONT = 'fonts/IBMPlexSansCondensed-SemiBold.ttf'
+
+/** Outside Nitro (tests, scripts run from the repository): the file itself. */
+let loadFont: () => Promise<Uint8Array> | Uint8Array = () => readFileSync(path.resolve('server/assets', PREVIEW_FONT))
+let fontFile: Promise<string> | null = null
+
+/** Where the font's bytes come from; the server's plugin reads them from its bundled assets. */
+export function usePreviewFont(load: () => Promise<Uint8Array> | Uint8Array): void {
+  loadFont = load
+  fontFile = null
+}
+
+/**
+ * The font as a file resvg can open: its bytes written once to the system's temporary folder
+ * (a built server holds the font inside its bundle, not as a file).
+ */
+function previewFontFile(): Promise<string> {
+  if (!fontFile) {
+    const job = (async () => {
+      const bytes = await loadFont()
+      if (!bytes || bytes.byteLength === 0) throw new Error('the preview font is missing')
+      const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'wirebender-font-')), path.basename(PREVIEW_FONT))
+      writeFileSync(file, bytes)
+      return file
+    })()
+    fontFile = job
+    // A failure is tried again at the next picture, not kept.
+    job.catch(() => {
+      if (fontFile === job) fontFile = null
+    })
+  }
+  return fontFile
+}
+
 const frame = (inner: string): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${PREVIEW_WIDTH}" height="${PREVIEW_HEIGHT}" viewBox="0 0 ${PREVIEW_WIDTH} ${PREVIEW_HEIGHT}">`
   + `<rect width="${PREVIEW_WIDTH}" height="${PREVIEW_HEIGHT}" fill="${BACKGROUND}"/>${inner}</svg>`
 
-/** The board's top side, without any text, centred on the preview's background. */
+/** The board as a layout drawing: copper, parts by kind, labels, its name. */
 export function previewSvg(board: BoardFile): string {
-  // Text content is escaped by the export, so a `<text>` element never holds a `<`.
-  const drawing = boardOverviewSvg(board, 'top', { title: false, labelSize: 0 }).replace(/<text\b[^>]*>[^<]*<\/text>/g, '')
-  const m = /^<svg width="[^"]*" height="[^"]*" viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(drawing)
-  if (!m) return PLAIN_SVG
-  const w = Number(m[1])
-  const h = Number(m[2])
-  const scale = Math.min((PREVIEW_WIDTH - 2 * MARGIN) / w, (PREVIEW_HEIGHT - 2 * MARGIN) / h, MAX_PX_PER_MM)
-  const pw = w * scale
-  const ph = h * scale
-  const at = `x="${((PREVIEW_WIDTH - pw) / 2).toFixed(1)}" y="${((PREVIEW_HEIGHT - ph) / 2).toFixed(1)}" width="${pw.toFixed(1)}" height="${ph.toFixed(1)}"`
-  return frame(drawing.replace(m[0], `<svg ${at} viewBox="0 0 ${m[1]} ${m[2]}"`))
+  return boardPreviewSvg(board, { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT })
 }
 
 const CX = PREVIEW_WIDTH / 2
@@ -61,9 +86,12 @@ export const PLAIN_SVG = frame(
   + Array.from({ length: 5 * 8 }, (_, i) => `<circle cx="${CX - 245 + (i % 8) * 70}" cy="${CY - 140 + Math.floor(i / 8) * 70}" r="9" fill="#ffffff" stroke="#8a968f" stroke-width="3"/>`).join('')
 )
 
-/** An SVG as PNG bytes. No font is loaded: the drawings hold no text. */
+/** An SVG as PNG bytes, its text in the bundled font; no system font is read. */
 export async function renderPng(svg: string): Promise<Buffer> {
-  const image = await renderAsync(svg, { font: { loadSystemFonts: false }, fitTo: { mode: 'width', value: PREVIEW_WIDTH } })
+  const image = await renderAsync(svg, {
+    font: { loadSystemFonts: false, fontFiles: [await previewFontFile()], defaultFontFamily: FONT_FAMILY, sansSerifFamily: FONT_FAMILY },
+    fitTo: { mode: 'width', value: PREVIEW_WIDTH }
+  })
   return image.asPng()
 }
 

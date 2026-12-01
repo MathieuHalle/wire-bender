@@ -84,7 +84,7 @@ folder. Outside Nitro (tests, scripts) the file is read from the repository.
 
 - **The bottom side is drawn through the board, unmirrored.** Layout pictures on the forums
   are parts-side views with the copper showing through, and a mirrored second picture is where
-  beginners go wrong. Strips are a light copper band; bottom trails are copper at 60 % under
+  beginners go wrong. Strips are a light copper band; bottom trails are copper at 70 % over the pads and under
   the holes and parts; bottom wires are dashed in their own colour. Top-side copper is full
   strength with a dark edge. What it costs: copper under a large body is hidden, so modules on
   headers are drawn half see-through.
@@ -105,8 +105,13 @@ folder. Outside Nitro (tests, scripts) the file is read from the repository.
   as many as fit, then "+ n more". A layout picture on a forum always comes with its parts.
 - **The caption says what the board is**, never that it works. No address, no owner's name.
 - **Left out**: hole names, the no-go hatching (blocked holes keep their cross), net colours,
-  trail and wire ids, the pin names of modules. A name in a script the font lacks (Greek and
-  Cyrillic are in it; Chinese, Japanese, Arabic are not) loses those characters in the caption.
+  trail and wire ids, the pin names of modules, the `+` and `−` printed beside a breadboard's
+  rails (the red and blue lines are there).
+- **The font file holds Latin only** (Western and Central European, Vietnamese; 596
+  characters, with Ω and µ as signs). A name or a value in Cyrillic, Greek, Chinese, Japanese
+  or Arabic loses those characters in the picture; the page's title beside it keeps them. A
+  wider font is one file and one command (`tools/fontMetrics.ts`) away, at 3 to 5 times the
+  size.
 - **A breadboard's clips are drawn** as faint bands (the editor leaves them out): that is what
   makes the picture read as a breadboard plan to someone who knows how one is wired inside.
 - **The breadboard's channel and rail lines are worked out again here** (15 lines) rather than

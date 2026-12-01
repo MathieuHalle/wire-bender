@@ -17,7 +17,7 @@ import { unlockEntry } from '../../server/utils/boardAccess'
 import { boardPageInfo, boardPageKey, MAX_PAGE_PARTS } from '../../server/utils/boardPage'
 import { getBoardRow } from '../../server/utils/boards'
 import { trashBoard } from '../../server/utils/lifecycle'
-import { LOCKED_SVG, MAX_PREVIEW_HOLES, PLAIN_SVG, previewBoard, previewSvg, renderPng, resetPreviews } from '../../server/utils/preview'
+import { LOCKED_SVG, MAX_PREVIEW_HOLES, PLAIN_SVG, PREVIEW_FONT, previewBoard, previewSvg, renderPng, resetPreviews, usePreviewFont } from '../../server/utils/preview'
 import { robotsTxt } from '../../server/utils/robots'
 import type { Who } from '../../server/utils/who'
 
@@ -221,12 +221,30 @@ describe('boardPageKey', () => {
 })
 
 describe('previewBoard', () => {
-  it('draws no text: the picture needs no font', () => {
+  it('the board\'s picture carries its name; the padlock and the plain picture hold no text and no board', () => {
     const svg = previewSvg(secret)
     expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630"')).toBe(true)
-    expect(svg).not.toContain('<text')
+    expect(svg).toContain(`>${NAME}</text>`)
     expect(svg).toContain('<circle')
-    for (const s of [LOCKED_SVG, PLAIN_SVG]) expect(s).not.toContain('<text')
+    for (const s of [LOCKED_SVG, PLAIN_SVG]) {
+      expect(s).not.toContain('<text')
+      expect(s).not.toContain(NAME)
+      expect(s).not.toContain(VALUE)
+    }
+  })
+
+  it('its text is drawn with the bundled font, and with no other', async () => {
+    const svg = previewSvg(secret)
+    const drawn = await renderPng(svg)
+    // The text makes pixels: the font was found (no system font is ever read).
+    expect(drawn.equals(await renderPng(svg.replace(/<text\b.*?<\/text>/g, '')))).toBe(false)
+    // Text asking for another family is drawn in the same font: there is no other.
+    expect((await renderPng(svg.replace('font-family="IBM Plex Sans Condensed"', 'font-family="Arial, sans-serif"'))).equals(drawn)).toBe(true)
+    // Without the font there is no picture, rather than one whose labels are missing.
+    usePreviewFont(() => new Uint8Array())
+    await expect(renderPng(svg)).rejects.toThrow('the preview font is missing')
+    usePreviewFont(() => readFileSync(path.resolve(__dirname, '../../server/assets', PREVIEW_FONT)))
+    expect((await renderPng(svg)).equals(drawn)).toBe(true)
   })
 
   it('a view link: a 1200 × 630 PNG anyone may cache, the same for every asker', async () => {
