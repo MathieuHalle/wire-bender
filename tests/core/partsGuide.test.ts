@@ -98,6 +98,15 @@ describe('parts guide', () => {
     expect(ids({ search: '7805' })).toEqual(['to220-igo', 'to220-aoi'])
     expect(ids({ search: 'screw terminal 2' })).toEqual(['terminal-2p-508'])
     expect(ids({ search: 'header-1x2' })).toEqual(['header-1x2'])
+    // A number is a pin count (or a size in an id), not a row count in a label.
+    expect(partsAnswer({ search: '2 pin connector' })).toMatchObject({ families: [
+      { family: 'Pin header, 1 row', matched: ['header-1x2'] }, { family: 'Pin header, 2 rows', matched: ['header-2x1'] },
+      { family: 'Female header, 1 row', matched: ['socket-1x2'] }, { family: 'Female header, 2 rows', matched: ['socket-2x1'] },
+      { family: 'Screw terminal, 5.08', matched: ['terminal-2p-508'] }, { family: 'JST XH connector (2.50)', matched: ['jst-xh-2p'] }
+    ] })
+    expect(ids({ search: 'led 5' })).toEqual(['led-5mm'])
+    expect(ids({ search: 'dip 8' })).toEqual(['dip8', 'dip8-socket'])
+    expect(ids({ search: 'trimmer 3362' })).toEqual(['trimmer-3362p'])
     expect(ids({ search: 'dip' })).toEqual(['DIP chip', 'DIP chip, 0.6" wide', 'DIP chip in a socket', 'DIP chip, 0.6" wide, in a socket'])
     expect(ids({ category: 'leds' })).toEqual(['LED'])
     expect(ids({}).length).toBe(CATALOGUE.length)
@@ -113,7 +122,10 @@ describe('parts guide', () => {
 
   it('two-lead parts say their span, their polarity and that rotation is ignored', () => {
     const led = footprintGuide('led-5mm')!
-    expect(led.twoLead).toEqual({ span: { min: 1, max: 1 }, bodyMm: { along: 5.8, across: 5.8, round: true }, room: { beside: 0, pastLeads: 0 } })
+    // A round body also covers the holes beside its leads: a wire end there is under it.
+    expect(led.twoLead).toEqual({ span: { min: 1, max: 1 }, bodyMm: { along: 5.8, across: 5.8, round: true }, room: { beside: 0, pastLeads: 0 }, under: '0,-1 1,-1 0,1 1,1' })
+    expect(footprintGuide('axial')!.twoLead!.under).toBe('1,0 2,0')
+    expect(footprintGuide('led-3mm')!.twoLead!.under).toBe('')
     expect(led.notes.join(' ')).toMatch(/flat side of the rim is at lead b \(the cathode\)/)
     expect(led.example).toEqual({ part: { ref: 'D1', footprint: 'led-5mm', at: 'C3', to: 'C4', rotation: 0, pins: { a: null, b: null } }, holes: 'a:C3 b:C4' })
     const axial = footprintGuide('axial')!
@@ -121,7 +133,7 @@ describe('parts guide', () => {
     expect(axial.twoLead!.span).toEqual({ min: 3, max: 6 })
     expect(axial.notes.join(' ')).toMatch(/A diode shares the `axial` footprint/)
     // A 10 mm can is wider than its row: it needs a row free on each side.
-    expect(footprintGuide('cap-elec-10x16')!.twoLead!.room).toEqual({ beside: 1, pastLeads: 0 })
+    expect(footprintGuide('cap-elec-10x16')!.twoLead).toMatchObject({ room: { beside: 1, pastLeads: 0 } })
   })
 
   it('an unknown footprint is refused with the nearest ids; an unknown category with the list', () => {

@@ -94,7 +94,7 @@ export function createMcpServer(call: Call): McpServer {
     description: 'Step 1 of drafting a board. The parts that can be placed: footprint ids, exact pin names in order, and the geometry needed to place one without trial and error. '
       + 'With no arguments: every family (resistor, LED, DIP chip, header, ...) with its footprint ids. '
       + 'With `footprint` (one id, such as dip8, axial, led-5mm, header-1x2): that footprint in full. With `search` (words: "8 pin dip", "resistor", "7805", "screw terminal") or `category`: up to four matches in full, more as families. '
-      + 'In full means: `pinNames`; for each rotation the pin offsets `name:dx,dy` in holes from the part\'s `at` hole (dx toward higher columns, dy toward later rows, seen from the top), the holes `under` the body, and the `room` (columns and rows) it needs around `at`; for a two-lead part its `span`; polarity and other `notes`; and an `example` part as it is written in a board, with the holes its pins land in. '
+      + 'In full means: `pinNames`; for each rotation the pin offsets `name:dx,dy` in holes from the part\'s `at` hole (dx toward higher columns, dy toward later rows, seen from the top), the holes `under` the body, and the `room` (columns and rows) it needs around `at`; for a two-lead part its `span` and the holes `under` its body; polarity and other `notes`; and an `example` part as it is written in a board, with the holes its pins land in. '
       + 'Rotation is 0, 90, 180 or 270 degrees clockwise seen from the top, about the `at` hole (pin 1); `flip` mirrors left-right first. A two-lead part (resistor, capacitor, LED, diode) is placed by `at` (lead a) and `to` (lead b) and ignores rotation.',
     inputSchema: {
       search: z.string().max(100).optional().describe('Words to find parts by: what it is, a part number, or a footprint id'),
@@ -174,7 +174,7 @@ export function createMcpServer(call: Call): McpServer {
     inputSchema: { board: boardArg, harmless: z.boolean().optional().describe('Also list the harmless adjacency cautions') }
   }, ({ board: key, harmless }) => api('GET', `${board(key)}/check`, undefined, (j) => {
     const r = (j ?? {}) as { findings?: { rule?: string, level?: string }[] } & Record<string, unknown>
-    if (!Array.isArray(r.findings)) return text(`${JSON.stringify(j, null, 2)}\n${ADVISORY}`)
+    if (!Array.isArray(r.findings)) return text(`${compactJson(j)}\n${ADVISORY}`)
     const shown = harmless ? r.findings : r.findings.filter(f => !(f.rule === 'adjacent' && f.level === 'harmless'))
     const left = r.findings.length - shown.length
     const { findings: _all, advisory: _advisory, ...summary } = r
@@ -183,7 +183,7 @@ export function createMcpServer(call: Call): McpServer {
       ...(left ? { notListed: `${left} harmless adjacency caution${left === 1 ? '' : 's'} (different nets in neighbouring holes, no rule about them); pass harmless: true to list them` } : {}),
       findings: shown
     }
-    return text(`${JSON.stringify(out, null, 2)}\n${ADVISORY}`)
+    return text(`${compactJson(out, 160)}\n${ADVISORY}`)
   }))
 
   server.registerTool('get_board_picture', {

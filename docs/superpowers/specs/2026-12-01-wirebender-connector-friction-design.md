@@ -53,7 +53,7 @@ refused write it could not correct from the error alone.**
 | `list_parts` | List parts | read-only | `GET /api/parts?search=&category=&footprint=` |
 | `get_format` | Read the board format | read-only | `GET /api/format` (`?schema=1` adds the JSON Schema) |
 | `get_board_picture` | Look at a board | read-only | `GET /api/boards/:id/preview.png` (as MCP image content) |
-| `get_bench_sheet` | Read the bench sheet | read-only | `GET /api/boards/:id/bench?format=text` |
+| `get_bench_sheet` | Read the bench sheet | read-only | `GET /api/boards/:id/bench?format=json` (its `text`) |
 | `rename_board` | Rename a board | writes, destructive | `PATCH /api/boards/:id` |
 | `trash_board` | Trash a board | writes, destructive | `POST /api/boards/:id/trash` |
 
@@ -64,7 +64,10 @@ refused write it could not correct from the error alone.**
   hole offsets from `at`, and for each rotation the pin offsets, the holes under the body, and
   how many columns and rows the part needs on each side of `at` to stay on the board. More
   matches come back as families, with the ids that matched. `footprint=<id>` is one footprint
-  in full; an unknown id is 404 with the nearest ids.
+  in full; an unknown id is 404 with the nearest ids. A two-lead part has its span, and the
+  holes its body covers besides its own two (a round LED covers the holes beside it). In a
+  search a number is a pin count or part of an id (`2 pin connector`, `led 5`), never the
+  row count of a `2 x N` header.
 - **Rotation**, stated in the tool, the output and the format page: clockwise seen from the
   top, about the hole `at` (pin 1); `flip` mirrors left-right first. A two-lead part ignores
   both: it is placed by `at` (lead `a`) and `to` (lead `b`).
@@ -75,11 +78,13 @@ refused write it could not correct from the error alone.**
   `docs/format/wirebender-1.md` must appear in it, and the example must be accepted by the
   strict write rules and check with no error or warning.
 - **The picture** is the existing preview PNG. `Call` (the one way a tool reaches the API)
-  now also hands back the bytes of an answer that is not JSON; the stdio client and the
+  now also hands back the bytes of an answer that is a picture; the stdio client and the
   in-process call both do.
 - **The bench text** (`core/bench/text.ts`, from the same `benchModel` as the HTML): cuts,
   placement (ref, part, value, pin:hole, orientation), wires with cut lengths, leg folds,
-  the two meter lists, the check's errors, the advisory line. `?format=json` gives the model.
+  the two meter lists, the check's errors, the advisory line. `?format=text` is that text for
+  a person with `curl`; `?format=json` is the model with the same text as `text`, which is
+  what the tool reads.
 
 ### Refusing wrong input (`core/writeRules.ts`)
 
@@ -135,7 +140,7 @@ reading, the live editor, undo, restore, forks and bundle imports are as lenient
 
 `axial` is shared by resistors and diodes and carried the diode's mark. `partMark(part, fp)`
 in `core/footprints.ts` now decides: the stripe only for a diode (`isDiodePart`: its value
-or label), else none, and the sheet says `either way`. Checked the others: an LED says
+or label; or a ref `D` and a number), else none, and the sheet says `either way`. Checked the others: an LED says
 `cathode (flat side)`, an electrolytic `minus (stripe)`, a disc capacitor, polyfuse, crystal
 and LDR `either way`: all correct. A screw terminal said `either way`; it now says which way
 its wire openings face. The 2D drawings (`export/svg.ts`, the app's `Parts.vue`) still draw
@@ -204,6 +209,54 @@ should switch to `partMark` together.
   server serve the same one without reading files at run time.
 - **`label` is not changed** (item 10).
 
+## The trial: a fresh assistant
+
+A script with the MCP SDK's client against a built server in local mode (`/mcp`), driven one
+call at a time from what the tools answered and nothing else. Asked for: an 8-pin DIP, a
+resistor, an LED and a 2-pin connector on a small stripboard with one cut, wired, checked,
+looked at, and its bench sheet read.
+
+15 calls: `list_parts` x 5 (`8 pin dip`, `resistor`, `led`, `2 pin connector`, then
+`footprint: header-1x2`), `get_format`, `create_board`, `get_board`, `replace_board` x 3,
+`check_board` x 2, `get_board_picture`, `get_bench_sheet`.
+
+- The first `replace_board` was sent on purpose with function names on the chip
+  (`VCC`, `GND`, `PB0`). The answer, verbatim:
+
+  ```
+  parts[1].pins: "VCC" is not a pin of U1 (dip8). Its pins are 1, 2, 3, 4, 5, 6, 7, 8.
+  parts[1].pins: "GND" is not a pin of U1 (dip8). Its pins are 1, 2, 3, 4, 5, 6, 7, 8.
+  parts[1].pins: "PB0" is not a pin of U1 (dip8). Its pins are 1, 2, 3, 4, 5, 6, 7, 8.
+  parts[1].pins: U1 (dip8) leaves out pins 1, 2, 3, 4, 5, 6, 7, 8. Name every pin; use null for a pin that connects to nothing.
+  ```
+
+- The second was accepted; the check gave two errors: a wire down the column beside the
+  5 mm LED was `Under a body`. **The tools had not said that a round LED covers the holes
+  beside it** (`room` was 0, and a two-lead part had no `under`). One more write fixed it.
+  Since fixed: a two-lead part now lists `under`.
+- **`2 pin connector` gave 42 footprints as families** (every `2 x N` header matched the
+  `2`), without the screw terminal, so the header took a fifth `list_parts`. Since fixed.
+- Every placement landed where it was computed from the offsets: nothing was moved because
+  of a rotation or a pin position. The rotated header (90) was right the first time.
+- Still not enough, and not fixed here: the picture shows no strips and no cut and draws a
+  band on the resistor (the other branch); every `list_parts` answer repeats the five
+  placement rules (about 1 kB); the unused chip pins that share a strip (2 with 7, 3 with 6)
+  are joined by the strip and nothing says so.
+- With the two fixes the same task should take 11 calls when nothing is sent wrong on
+  purpose. The trial was not run again after them: the tests cover both fixes.
+
 ## Tested, and not
 
-Filled in at the end of the build (see the commit that closes the branch).
+- Tested (vitest): the parts answer against `placePart` for every footprint and rotation,
+  and that a part placed with exactly its `room` raises no edge, span or off-board finding;
+  the short reference against the schema and the format page; the write rules, and each
+  path of an old board (opened, edited live, replaced, undone, restored, imported with and
+  without `lenient`); the new findings; the bench text; the tools over the SDK's client in
+  memory, and through the real middleware and routes in the remote MCP test (picture,
+  bench text, parts, format, a refused write).
+- Tested by hand: the trial above, against `pnpm build` output in local mode on its own
+  port and data folder.
+- **Not tested**: the tools from claude.ai or ChatGPT (image content in their clients);
+  public mode by hand (the new routes are covered there by the remote MCP test only); the
+  app's Import button with `lenient` in a browser; a board with a pitch other than 2.54
+  against `overEdge`.

@@ -12,7 +12,7 @@ import type { Part } from './schema'
 export const PLACEMENT_RULES = [
   'Holes are named row letter + column number (B7). Offsets are "dx,dy" in holes from the part\'s `at` hole, seen from the top: dx toward higher column numbers, dy toward later row letters.',
   'A part with more than two pins is placed by `at` (the hole of its first pin) and `rotation` (0, 90, 180 or 270): degrees clockwise seen from the top, turning about the `at` hole. `flip: true` mirrors it left-right (dx becomes -dx) before it is turned.',
-  'A two-lead part is placed by `at` (lead a) and `to` (lead b), on one row or one column, `span` holes apart. Its `rotation` must still be written (use 0) and is ignored, as is `flip`. Lying down, its body covers the holes between its leads.',
+  'A two-lead part is placed by `at` (lead a) and `to` (lead b), on one row or one column, `span` holes apart. Its `rotation` must still be written (use 0) and is ignored, as is `flip`. Its `under` lists the holes its body covers besides its own two, as dx,dy from `at` for a part lying along a row toward higher columns at its shortest span (along a column, swap dx and dy): a round LED or capacitor also covers the holes beside it.',
   '`pins` in a board file must name every pin of the footprint, each with its net name or null for a pin that connects to nothing.',
   '`room` is how many columns (left, right) and rows (up, down) the board must have beyond `at` for the pins and the body to stay on it. `under` are the holes the body covers: no other part\'s lead and no wire end may be there.'
 ]
@@ -132,6 +132,8 @@ export interface FootprintGuide {
     bodyMm: { along: number, across: number, round: boolean }
     /** Rows (or columns) the body needs free on each side of the leads' line, and past each lead at the shortest span. */
     room: { beside: number, pastLeads: number }
+    /** The holes under the body besides its own two: `dx,dy` from `at`, lying along a row at the shortest span. */
+    under: string
   }
   /** Not for a two-lead part. `pins` is `name:dx,dy` for each pin; `under` the hole offsets under the body. */
   rotations?: Record<'0' | '90' | '180' | '270', { pins: string, under: { dx: [number, number], dy: [number, number] } | null, room: Room }>
@@ -179,12 +181,14 @@ export function footprintGuide(id: string): FootprintGuide | null {
     const { minSpan, maxSpan } = fp.twoLead
     const r = fp.body.rect
     const part: Part = { ref, footprint: id, at: 'C3', to: holeName({ col: 3 + minSpan, row: 3 }), rotation: 0, pins }
+    const far = placePart({ ...part, at: holeName(ORIGIN), to: holeName({ col: ORIGIN.col + minSpan, row: ORIGIN.row }) })
     return {
       ...base,
       twoLead: {
         span: { min: minSpan, max: maxSpan },
         bodyMm: { along: r.w, across: r.h, round: !!fp.body.round },
-        room: { beside: holesFor(r.h / 2), pastLeads: holesFor(r.w / 2 - (minSpan * P) / 2) }
+        room: { beside: holesFor(r.h / 2), pastLeads: holesFor(r.w / 2 - (minSpan * P) / 2) },
+        under: far.bodyHoles.map(h => `${h.col - ORIGIN.col},${h.row - ORIGIN.row}`).join(' ')
       },
       notes, example: { part, holes: holesOf(part) }
     }
@@ -237,8 +241,17 @@ export function familiesWithoutGuide(): string[] {
 
 const tokens = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean)
 
-/** A search word matches a token it equals, or (a word of 3 letters or more) one it starts. */
-const hit = (word: string, toks: Set<string>): boolean => {
+/**
+ * A search word matches a token it equals, or (a word of 3 letters or more) one it starts. A
+ * number matches a token it equals or that is it with letters after (`2` finds `2p`, `5` finds
+ * `5mm`), among `counts` only: the pin count, the footprint id's parts and the family's keywords, so
+ * that `2 pin` does not find every `2 x N` header.
+ */
+const hit = (word: string, toks: Set<string>, counts: Set<string>): boolean => {
+  if (/^\d/.test(word) && /^[\d.]+$/.test(word)) {
+    for (const t of counts) if (t === word || (t.startsWith(word) && /^[a-z]+$/.test(t.slice(word.length)))) return true
+    return false
+  }
   if (toks.has(word)) return true
   if (word.length < 3 || !/^[a-z]/.test(word)) return false
   for (const t of toks) if (t.startsWith(word)) return true
@@ -284,8 +297,9 @@ export function partsAnswer(q: PartsQuery): PartsAnswer {
   for (const e of entries) {
     const shared = tokens([e.name, e.category, e.prefix, e.value ?? '', e.keywords ?? ''].join(' '))
     for (const s of e.sizes) {
-      const toks = new Set([...shared, ...tokens(`${s.label} ${s.footprint} ${FOOTPRINTS[s.footprint]?.name ?? ''}`)])
-      if (!words.every(w => hit(w, toks))) continue
+      const counts = new Set([...tokens(`${e.value ?? ''} ${e.keywords ?? ''} ${s.footprint}`), String(FOOTPRINTS[s.footprint]?.pins.length ?? '')])
+      const toks = new Set([...shared, ...counts, 'pin', 'pins', 'lead', 'leads', ...tokens(`${s.label} ${FOOTPRINTS[s.footprint]?.name ?? ''}`)])
+      if (!words.every(w => hit(w, toks, counts))) continue
       byEntry.set(e, [...(byEntry.get(e) ?? []), s.footprint])
       if (!matchedIds.includes(s.footprint)) matchedIds.push(s.footprint)
     }
