@@ -13,10 +13,12 @@ export interface CatalogueEntry {
   id: string
   name: string
   category: Category
-  /** The ref letters a new part gets (KiCad's): R, C, D, Q, U, J, SW, RV, K, F, A. */
+  /** The ref letters a new part gets (KiCad's): R, C, D, Q, U, J, SW, RV, K, F, A, Y. */
   prefix: string
   /** The value a new part starts with, when the footprint alone doesn't say what it is. */
   value?: string
+  /** More words the search finds it by: what people call it, and the parts it is for. */
+  keywords?: string
   sizes: CatalogueSize[]
   /** The size picked first. */
   defaultFootprint: string
@@ -50,11 +52,31 @@ export const CATALOGUE: CatalogueEntry[] = [
     id: 'trimmer', name: 'Trimmer', category: 'Passives', prefix: 'RV',
     sizes: [size('trimmer-3362p', '3362P, single turn'), size('trimmer-3296w', '3296W, multi-turn')]
   }),
+  entry({
+    id: 'crystal', name: 'Crystal (quartz), HC-49', category: 'Passives', prefix: 'Y', keywords: 'xtal resonator oscillator',
+    sizes: [size('crystal-hc49s', 'HC-49/S, low profile (3.5 mm)'), size('crystal-hc49u', 'HC-49/U, tall (13.5 mm)')]
+  }),
+  entry({
+    id: 'ldr', name: 'Light-dependent resistor (LDR)', category: 'Passives', prefix: 'R', keywords: 'photoresistor photocell light sensor',
+    sizes: [size('ldr-5mm', '5 mm head (bend to fit)')]
+  }),
   entry({ id: 'led', name: 'LED', category: 'LEDs', prefix: 'D', sizes: [size('led-3mm', '3 mm'), size('led-5mm', '5 mm')], defaultFootprint: 'led-5mm' }),
   // isDiodePart reads the value: a diode on the axial footprint needs one (owner: 1N4148).
   entry({ id: 'diode', name: 'Diode', category: 'Semiconductors', prefix: 'D', value: '1N4148', sizes: [size('axial', 'Axial')] }),
   entry({ id: 'to92', name: 'TO-92 transistor', category: 'Semiconductors', prefix: 'Q', sizes: [size('to92', 'TO-92')] }),
-  entry({ id: 'to220', name: 'TO-220', category: 'Semiconductors', prefix: 'Q', sizes: [size('to220-gds', 'G D S (MOSFET)')] }),
+  entry({
+    id: 'to220', name: 'TO-220 transistor', category: 'Semiconductors', prefix: 'Q', keywords: 'IRF540 IRF520 TIP31 TIP41 TIP120 darlington',
+    sizes: [size('to220-gds', 'G D S (power MOSFET)'), size('to220-bce', 'B C E (bipolar power transistor)')]
+  }),
+  // Its own entry: a regulator is a U, and nobody looks for a 7805 under "transistor".
+  entry({
+    id: 'regulator-to220', name: 'Voltage regulator, TO-220', category: 'Semiconductors', prefix: 'U', keywords: '7805 7809 7812 LM7805 78xx LM317 LM338 linear',
+    sizes: [size('to220-igo', 'IN GND OUT (78xx, fixed positive)'), size('to220-aoi', 'ADJ OUT IN (LM317, adjustable)')]
+  }),
+  entry({
+    id: 'to18', name: 'TO-18 metal can transistor', category: 'Semiconductors', prefix: 'Q', keywords: 'BC107 BC108 BC109 2N2222',
+    sizes: [size('to18-ebc', 'E B C, tab at the emitter (bend to fit)')]
+  }),
   entry({ id: 'dip', name: 'DIP chip', category: 'ICs', prefix: 'U', sizes: dipSizes(false, false), defaultFootprint: 'dip8' }),
   entry({ id: 'dip-wide', name: 'DIP chip, 0.6" wide', category: 'ICs', prefix: 'U', sizes: dipSizes(true, false), defaultFootprint: 'dip40-wide' }),
   entry({ id: 'dip-socket', name: 'DIP chip in a socket', category: 'ICs', prefix: 'U', sizes: dipSizes(false, true), defaultFootprint: 'dip8-socket' }),
@@ -84,6 +106,10 @@ export const CATALOGUE: CatalogueEntry[] = [
     sizes: [size('module-pico', 'On its pins'), size('module-pico-socket', 'In female headers')]
   }),
   entry({
+    id: 'wifi-esp01', name: 'Wi-Fi module, 2 x 4 pins (ESP-01)', category: 'Modules', prefix: 'A', keywords: 'wifi ESP8266',
+    sizes: [size('module-esp01', 'On its pins'), size('module-esp01-socket', 'In a female header')]
+  }),
+  entry({
     id: 'relay', name: 'Relay', category: 'Relays', prefix: 'K',
     sizes: [size('relay-g5v2', 'Omron G5V-2 (DPDT)'), size('relay-srd', 'Songle SRD (SPDT, bend to fit)')]
   })
@@ -93,13 +119,13 @@ export const CATALOGUE_BY_ID: Record<string, CatalogueEntry> = Object.fromEntrie
 
 /**
  * The entries matching `query`: every word of it found in the entry's name, category, prefix,
- * or one of its sizes' labels or footprint ids (case ignored). An empty query matches all.
+ * keywords, or one of its sizes' labels or footprint ids (case ignored). An empty query matches all.
  */
 export function searchCatalogue(query: string): CatalogueEntry[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return CATALOGUE
   return CATALOGUE.filter((e) => {
-    const text = [e.name, e.category, e.prefix, e.value ?? '', ...e.sizes.flatMap(s => [s.label, s.footprint])].join(' ').toLowerCase()
+    const text = [e.name, e.category, e.prefix, e.value ?? '', e.keywords ?? '', ...e.sizes.flatMap(s => [s.label, s.footprint])].join(' ').toLowerCase()
     return words.every(w => text.includes(w))
   })
 }

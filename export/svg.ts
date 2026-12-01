@@ -4,7 +4,7 @@
 // y -> height - y when the bottom is flipped top-bottom) and place upright labels at the
 // mirrored positions.
 import { holeMm, holeName, parseHole, pathHoles, type Hole } from '../core/holes'
-import { placePart, type PlacedPart } from '../core/footprints'
+import { canTabDir, placePart, type PlacedPart } from '../core/footprints'
 import { wireCards, type WireCard } from '../core/bench/cards'
 import type { LegFoldRow } from '../core/bench/sheet'
 import type { BoardFile, Side } from '../core/schema'
@@ -227,6 +227,11 @@ function partMarks(s: Scene, pp: PlacedPart, g: ReturnType<typeof sideGeo>) {
       const c = { x: centre.x + u.x * pp.fp.body.rect.w * 0.3, y: centre.y + u.y * pp.fp.body.rect.w * 0.3 }
       s.line(v({ x: c.x + nrm.x * half, y: c.y + nrm.y * half }), v({ x: c.x - nrm.x * half, y: c.y - nrm.y * half }), `stroke="#3b3f42" stroke-width="0.7"`)
     }
+  } else if (pp.fp.mark === 'can-tab' && pins.length > 1) {
+    // A metal can's tab: a tick out of the body's corner beside the first pin, away from the second.
+    const t = canTabDir(centre, pins[0]!, pins[1]!)
+    const k = (r.w / 2) * Math.SQRT2
+    s.line(v({ x: centre.x + t.x * (k - 0.5), y: centre.y + t.y * (k - 0.5) }), v({ x: centre.x + t.x * (k + 0.6), y: centre.y + t.y * (k + 0.6) }), `stroke="${INK}" stroke-width="0.9" stroke-linecap="round"`)
   }
 }
 

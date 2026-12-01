@@ -52,3 +52,18 @@ export function dOutline(c: XZ, radius: number, flatDir: XZ, flatAt: number, ste
 export function circleOutline(c: XZ, radius: number, steps = 24): XZ[] {
   return arc(c, radius, 0, 2 * Math.PI * (1 - 1 / steps), steps - 1)
 }
+
+/**
+ * A stadium (a rect of `len` x `width` with fully rounded ends) centred at c, its length along
+ * the unit vector u: a crystal's can, whichever way its leads run.
+ */
+export function stadiumOutline(c: XZ, u: XZ, len: number, width: number, steps = 8): XZ[] {
+  const k = width / 2
+  const d = Math.max(0, len / 2 - k)
+  const a0 = Math.atan2(u.z, u.x)
+  const h = Math.PI / 2
+  return [
+    ...arc({ x: c.x + u.x * d, z: c.z + u.z * d }, k, a0 - h, a0 + h, steps),
+    ...arc({ x: c.x - u.x * d, z: c.z - u.z * d }, k, a0 + h, a0 + 3 * h, steps)
+  ]
+}

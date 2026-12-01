@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // Part bodies at real size (solid on top, dashed ghost on the bottom), leads on both
-// sides, and orientation marks (pin 1, TO-220 tab, diode stripe). A part lit as a whole
+// sides, and orientation marks (pin 1, TO-220 tab, diode stripe, a metal can's tab). A part lit as a whole
 // (`part:<ref>`, hovered in the Layers tab) is ringed. The Move tool dims the held part
 // (`dimKey`) and draws its copy in a single colour when it cannot go there (`tint`). The part
 // selected in Inspect (`selectedRef`) gets a blue outline, on both sides.
 import { holeMm } from '~core/holes'
 import type { BoardFile, Side } from '~core/schema'
-import type { PlacedPart } from '~core/footprints'
+import { canTabDir, type PlacedPart } from '~core/footprints'
 import { netColor, type Geo, type Lit } from '~/utils/boardView'
 
 const props = defineProps<{
@@ -107,6 +107,12 @@ const parts = computed(() => props.placed.map((p) => {
     const half = Math.sqrt(Math.max(0, R * R - d * d)) - 0.15
     const s = { x: centre.x + u.x * d, y: centre.y + u.y * d }
     line({ x: s.x + n.x * half, y: s.y + n.y * half }, { x: s.x - n.x * half, y: s.y - n.y * half }, flat ? 0.35 : R * 0.45, flat ? '#16201b' : '#d7dde3')
+  } else if (p.fp.mark === 'can-tab' && pinPts.length > 1) {
+    // A metal can's tab: a short thick tick out of the body's circle, beside the first pin on
+    // the side away from the second.
+    const t = canTabDir(centre, pinPts[0]!, pinPts[1]!)
+    const R = r.w / 2
+    line({ x: centre.x + t.x * R, y: centre.y + t.y * R }, { x: centre.x + t.x * (R + 0.7), y: centre.y + t.y * (R + 0.7) }, 0.9, '#16201b')
   }
 
   const body = g.rect(r)

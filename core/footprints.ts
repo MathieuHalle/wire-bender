@@ -27,9 +27,10 @@ export interface Footprint {
   shape: FootprintShape
   /**
    * `flat-b`: an LED's flat rim on lead b (the cathode). `minus-b`: an electrolytic's minus
-   * stripe on lead b.
+   * stripe on lead b. `can-tab`: a metal can's locating tab, beside the first pin on the side
+   * away from the second (TO-18: beside the emitter, away from the base).
    */
-  mark?: 'pin1' | 'stripe-b' | 'flat' | 'tab' | 'flat-b' | 'minus-b'
+  mark?: 'pin1' | 'stripe-b' | 'flat' | 'tab' | 'flat-b' | 'minus-b' | 'can-tab'
   /** DIP family: rows 3 holes apart (0.3") or 6 (0.6"), and whether it sits in a socket. */
   dip?: { rows: 3 | 6, socket: boolean }
   /** Header and socket families: one row or two. */
@@ -39,7 +40,7 @@ export interface Footprint {
    * space (x right, y down). placePart flips and rotates it with the pins.
    */
   tab?: Dir
-  /** The pin the metal tab is connected to (TO-220: the drain). */
+  /** The pin the metal tab is connected to (TO-220: its middle lead, the MOSFET's drain). */
   tabPin?: string
   /**
    * Off-grid parts: the real pin positions, mm from pin 1 at rotation 0 (x right, y down);
@@ -53,7 +54,7 @@ export interface Footprint {
 export type FootprintShape
   = | 'relay-g5v2' | 'to220' | 'dip' | 'terminal' | 'header' | 'socket' | 'polyfuse' | 'axial' | 'cap-disc'
     | 'led' | 'cap-elec' | 'to92' | 'button' | 'trimmer-3296w' | 'trimmer-3362p' | 'relay-srd' | 'jst-xh'
-    | 'module-nano' | 'module-pico'
+    | 'module-nano' | 'module-pico' | 'module-esp01' | 'crystal-hc49' | 'ldr' | 'to18'
 
 /** An axis-aligned unit vector, x right, y down. */
 export interface Dir { dx: number, dy: number }
@@ -143,19 +144,34 @@ function terminalFp(n: number): Footprint {
   }
 }
 
+/**
+ * TO-220 pin-outs: the three leads as their datasheets number them, 1 to 3 left to right seen
+ * from the front (the printed plastic face, the tab at the back) with the legs down. The tab is
+ * joined to the middle lead in each. One footprint per pin-out, the same holes, body and tab:
+ * `gds` power MOSFETs (IRF540), `igo` fixed positive regulators (78xx), `aoi` adjustable ones
+ * (LM317), `bce` bipolar power transistors (TIP31, TIP120). Not the negative 79xx (GND, IN, OUT).
+ */
+export const TO220_PINOUTS: [string, string, string][] = [
+  ['G', 'D', 'S'], ['IN', 'GND', 'OUT'], ['ADJ', 'OUT', 'IN'], ['B', 'C', 'E']
+]
+/** `to220-gds`, `to220-igo`, …: the leads' first letters. At rotation 0 lead 1 is pin 1, the tab toward +x. */
+function to220Fp(names: [string, string, string]): Footprint {
+  return {
+    id: `to220-${names.map(n => n[0]!.toLowerCase()).join('')}`, name: `TO-220 (${names.join(' ')})`,
+    pins: names.map((n, i) => p(n, 0, i)),
+    // Straight-mounted: 4.5 thick over the pin line, the pins 2.5 from the tab (back) face.
+    body: { rect: { x: 2.5 - 4.5, y: PITCH - 5, w: 4.5, h: 10.0 }, heightMm: 15.5, side: 'top' },
+    shape: 'to220', mark: 'tab', tab: { dx: 1, dy: 0 }, tabPin: names[1]
+  }
+}
+
 const SINGLES: Footprint[] = [
   {
     id: 'relay-g5v2', name: 'Relay G5V-2',
     pins: [p('1', 0, 0), p('16', 3, 0), p('4', 0, 3), p('13', 3, 3), p('6', 0, 5), p('11', 3, 5), p('8', 0, 7), p('9', 3, 7)],
     body: { rect: centred(3, 7, 10.1, 20.5), heightMm: 11.5, side: 'top' }, shape: 'relay-g5v2', mark: 'pin1'
   },
-  {
-    id: 'to220-gds', name: 'TO-220 (G D S)',
-    pins: [p('G', 0, 0), p('D', 0, 1), p('S', 0, 2)],
-    // Straight-mounted: 4.5 thick over the pin line, the pins 2.5 from the tab (back) face.
-    body: { rect: { x: 2.5 - 4.5, y: PITCH - 5, w: 4.5, h: 10.0 }, heightMm: 15.5, side: 'top' },
-    shape: 'to220', mark: 'tab', tab: { dx: 1, dy: 0 }, tabPin: 'D'
-  },
+  ...TO220_PINOUTS.map(to220Fp),
   {
     id: 'polyfuse-radial', name: 'Polyfuse (radial)',
     pins: [p('a', 0, 0), p('b', 2, 0)], twoLead: { minSpan: 2, maxSpan: 2 },
@@ -197,13 +213,64 @@ function capElecFp({ d, h, span }: { d: number, h: number, span: number }): Foot
   }
 }
 
-/** TO-92: a D-shaped body 4.8 wide and 3.8 deep (flat face toward +y at rotation 0), on 3 mm of leg. */
+/**
+ * TO-92: a D-shaped body 4.8 wide and 3.8 deep (flat face toward +y at rotation 0), on 3 mm of leg.
+ * Seen from the flat face with the legs down, pin 1 is on the left (the usual numbering); what
+ * each pin is differs by part, so the pins keep their numbers.
+ */
 export const TO92_LIFT_MM = 3
 const TO92: Footprint = {
   id: 'to92', name: 'TO-92',
   pins: [p('1', 0, 0), p('2', 1, 0), p('3', 2, 0)],
   body: { rect: { x: PITCH - 2.4, y: -2.3, w: 4.8, h: 3.8 }, heightMm: TO92_LIFT_MM + 4.5, side: 'top' },
   shape: 'to92', mark: 'flat', tab: { dx: 0, dy: 1 }
+}
+
+/**
+ * TO-18: a small metal can, its three leads a quarter turn apart on a 2.54 mm circle (JEDEC
+ * TO-206AA). Seen from below, clockwise from the tab: emitter, base, collector; so from above
+ * (as here) counter-clockwise: the tab, `E`, `B`, `C`. No two holes are that close, so the legs
+ * are splayed to the same triangle twice the size: `E` and `C` two holes apart, `B` one row over
+ * between them, each leg 1.27 mm out from where it leaves the can, the can centred between `E`
+ * and `C`. The body is the can's 5.4 mm flange; it stands on 3 mm of leg.
+ */
+export const TO18_LIFT_MM = 3
+export const TO18_PIN_CIRCLE_MM = 2.54
+const TO18: Footprint = {
+  id: 'to18-ebc', name: 'TO-18 metal can (E B C)',
+  pins: [p('E', 0, 0), p('B', 1, 1), p('C', 2, 0)],
+  body: { rect: { x: PITCH - 2.7, y: -2.7, w: 5.4, h: 5.4 }, heightMm: TO18_LIFT_MM + 5.3, round: true, side: 'top' },
+  shape: 'to18', mark: 'can-tab',
+  padsMm: { E: { x: 0, y: 0 }, B: { x: TO18_PIN_CIRCLE_MM / 2, y: TO18_PIN_CIRCLE_MM / 2 }, C: { x: TO18_PIN_CIRCLE_MM, y: 0 } }
+}
+
+/** A quartz crystal's leads in an HC-49 can, mm apart: 0.1 mm a lead off holes two apart. */
+export const HC49_LEAD_SPACING_MM = 4.88
+/**
+ * A quartz crystal in an HC-49 can, 11.05 x 4.65 at its base, on the board: the tall HC-49/U
+ * (13.5 mm) or the low-profile HC-49/S (3.5 mm). Two leads, either way round.
+ */
+function crystalFp(kind: 'u' | 's', heightMm: number): Footprint {
+  return {
+    id: `crystal-hc49${kind}`, name: `Crystal HC-49/${kind.toUpperCase()} (${kind === 'u' ? 'tall' : 'low profile'})`,
+    pins: [p('a', 0, 0), p('b', 2, 0)], twoLead: { minSpan: 2, maxSpan: 2 },
+    body: { rect: centredOrigin(11.05, 4.65), heightMm, side: 'top' }, shape: 'crystal-hc49',
+    padsMm: { a: { x: 0, y: 0 }, b: { x: HC49_LEAD_SPACING_MM, y: 0 } }
+  }
+}
+
+/** A light-dependent resistor's head stands this high on its legs, and is this thick, mm. */
+export const LDR_LIFT_MM = 3
+export const LDR_HEAD_MM = 2
+/**
+ * A 5 mm light-dependent resistor (GL55 series): a round head 5.1 across, its two leads 3.4 mm
+ * apart, put one hole apart (0.43 mm a lead, so they are bent to fit). Either way round.
+ */
+const LDR: Footprint = {
+  id: 'ldr-5mm', name: 'Light-dependent resistor 5 mm',
+  pins: [p('a', 0, 0), p('b', 1, 0)], twoLead: { minSpan: 1, maxSpan: 1 },
+  body: { rect: centredOrigin(5.1, 5.1), heightMm: LDR_LIFT_MM + LDR_HEAD_MM, round: true, side: 'top' }, shape: 'ldr',
+  padsMm: { a: { x: 0, y: 0 }, b: { x: 3.4, y: 0 } }
 }
 
 /** 6 x 6 mm tact switch heights, mm. */
@@ -282,7 +349,7 @@ export const MODULE_SPACER_MM = 2.5
 export const MODULE_PCB_MM = 1.6
 export const MODULE_SOCKET_LIFT_MM = HEADER_HEIGHT_MM
 /** The tallest thing on top of each module's PCB (its USB socket), mm. */
-const MODULE_TOP_MM = { nano: 4.0, pico: 2.7 }
+const MODULE_TOP_MM = { nano: 4.0, pico: 2.7, esp01: 1.0 }
 
 /** Power and ground pins of a module, by name. */
 const MODULE_PWR = /^(GND\d*|AGND|VIN|5V|3V3|VSYS|VBUS)$/
@@ -330,9 +397,36 @@ const PICO_RIGHT = ['GP16', 'GP17', 'GND23', 'GP18', 'GP19', 'GP20', 'GP21', 'GN
 const PICO = (socket: boolean) => moduleFp('module-pico', 'Raspberry Pi Pico', 'module-pico', PICO_LEFT, PICO_RIGHT,
   7, { w: 21, l: 51, before: (51 - 19 * PITCH) / 2 }, MODULE_TOP_MM.pico, socket)
 
+/** The 8-pin Wi-Fi module's PCB, mm: across its header, along to the antenna, and past its outer pin row. */
+export const ESP01_PCB_MM = { w: 14.5, l: 24.75, edge: 1.5 }
+/**
+ * The common 8-pin Wi-Fi module (ESP-01): a 2 x 4 header at one end of a 14.5 x 24.75 PCB, the
+ * antenna at the other. Seen from the top with the antenna toward the top (rotation 0): `GND`,
+ * `GPIO2`, `GPIO0`, `RX` left to right on the row toward the antenna (the module's pins 1 to 4),
+ * and under them, at the PCB's edge, `TX`, `CH_PD`, `RST`, `VCC` (5 to 8): `GND` is across from
+ * `TX`. `CH_PD` is the enable pin (`EN` on newer boards). On its own pins, or in a 2 x 4 female
+ * header.
+ */
+const ESP01 = (socket: boolean): Footprint => ({
+  id: `module-esp01${socket ? '-socket' : ''}`, name: `Wi-Fi module 2 x 4 (ESP-01)${socket ? ', in a female header' : ''}`,
+  pins: [
+    ...['GND', 'GPIO2', 'GPIO0', 'RX'].map((n, i) => p(n, i, 0)),
+    ...['TX', 'CH_PD', 'RST', 'VCC'].map((n, i) => p(n, i, 1))
+  ].map(pin => (pin.name === 'GND' || pin.name === 'VCC' ? { ...pin, role: 'pwr' as const } : pin)),
+  body: {
+    rect: { x: (3 * PITCH) / 2 - ESP01_PCB_MM.w / 2, y: PITCH + ESP01_PCB_MM.edge - ESP01_PCB_MM.l, w: ESP01_PCB_MM.w, h: ESP01_PCB_MM.l },
+    heightMm: (socket ? MODULE_SOCKET_LIFT_MM : 0) + MODULE_SPACER_MM + MODULE_PCB_MM + MODULE_TOP_MM.esp01, side: 'top'
+  },
+  shape: 'module-esp01', mark: 'pin1', module: { socket }
+})
+
 const FAMILIES: Footprint[] = [
   RELAY_SRD,
   TO92,
+  TO18,
+  crystalFp('u', 13.5),
+  crystalFp('s', 3.5),
+  LDR,
   ...BUTTON_HEIGHTS.map(buttonFp),
   ...TRIMMERS,
   ledFp(3, 3.8, 6.5),
@@ -343,7 +437,7 @@ const FAMILIES: Footprint[] = [
   ...range(DIP_PINS.wideMin, DIP_PINS.max, 2).flatMap(n => [dipFp(n, true, false), dipFp(n, true, true)]),
   ...range(TERMINAL_POLES.min, TERMINAL_POLES.max).map(terminalFp),
   ...range(JST_XH_PINS.min, JST_XH_PINS.max).map(jstXhFp),
-  ...[false, true].flatMap(socket => [NANO(socket), PICO(socket)])
+  ...[false, true].flatMap(socket => [NANO(socket), PICO(socket), ESP01(socket)])
 ]
 
 export const FOOTPRINTS: Record<string, Footprint> = Object.fromEntries([...SINGLES, ...FAMILIES].map(fp => [fp.id, fp]))
@@ -485,6 +579,21 @@ export function placePart(part: Part): PlacedPart {
     }
 
   return { part, fp, pins, bodyHoles, bodyRectMm, ...(tab ? { tab } : {}) }
+}
+
+/**
+ * Which way a metal can's locating tab points from the can's centre (mark `can-tab`): between
+ * the first pin and the empty place opposite the second, 45 degrees from each. A unit vector in
+ * the space the three points are given in.
+ */
+export function canTabDir(centre: { x: number, y: number }, first: { x: number, y: number }, second: { x: number, y: number }): { x: number, y: number } {
+  const unit = (x: number, y: number) => {
+    const len = Math.hypot(x, y) || 1
+    return { x: x / len, y: y / len }
+  }
+  const a = unit(first.x - centre.x, first.y - centre.y)
+  const b = unit(second.x - centre.x, second.y - centre.y)
+  return unit(a.x - b.x, a.y - b.y)
 }
 
 /**

@@ -15,8 +15,11 @@ name or pin order here becomes a wrong build at the bench, so each order below n
 ## What I found: how pin names work
 
 - A part has no pin names of its own. `part.footprint` is a footprint id, and the **footprint**
-  owns the pin names; `part.pins` maps those names to nets (`{ "G": "gate", … }`). A pin name the
-  footprint does not have is refused by the reader.
+  owns the pin names; `part.pins` maps those names to nets (`{ "G": "gate", … }`). The reader
+  does not compare the two: a name the footprint does not have is ignored without a word, and
+  the footprint's own pin then reads as unassigned. (So a regulator written as `to220-gds` with
+  `IN`, `GND`, `OUT` loads, and is three unconnected legs. Not changed here; a finding for it
+  would be a small follow-up.)
 - So `to220-gds` is one footprint with fixed names. Nothing lets two parts share a footprint with
   different names. What several footprints can share is the **shape** (`shape: 'to220'`): the same
   holes, body, height, tab and 3D model. The library already does this (`dipN` and `dipN-socket`).
