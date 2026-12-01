@@ -135,7 +135,7 @@ const frame = (inner: string): string =>
  * anyone with the link, so its cost has a ceiling whatever the board holds (the limits are in
  * `export/previewSvg.ts`; the drawing itself reads at most `TEXT_MAX` of any text).
  */
-const drawable = (board: BoardFile): boolean =>
+export const drawable = (board: BoardFile): boolean =>
   board.board.cols * board.board.rows <= MAX_PREVIEW_HOLES && previewDrawable(board)
 
 /** The board as a layout drawing: copper, parts by kind, labels, its name; the plain picture when it is too large. */

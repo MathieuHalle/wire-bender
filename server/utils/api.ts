@@ -4,6 +4,13 @@ import { parseBoard, type BoardFile } from '~core/schema'
 import { holeExists } from '~core/boardShape'
 import { blankBoard, PRESET_IDS, presetBoard, rowStrips, type BoardSides } from '~core/boardPresets'
 import { parseFlip } from '~core/sideView'
+import { judgeWrite } from '~core/writeRules'
+import { benchModel } from '~core/bench/sheet'
+import { benchText } from '~core/bench/text'
+import { partsAnswer } from '~core/partsGuide'
+import { formatAnswer } from '~core/formatGuide'
+import { z } from 'zod'
+import { boardFileSchema } from '~core/schema'
 import { statsLine, ADVISORY } from '../../cli/format'
 import { tickKey } from '../../export/benchHtml'
 import type { Db } from '../db'
@@ -85,6 +92,11 @@ const PRESET_ERROR = `preset: must be one of ${PRESET_IDS.join(', ')}`
  * `POST /api/boards`, owned by `ownerId`: `{ board }` imports; `{ name, cols, rows, type }` creates an
  * empty board; `{ name, preset }` one from a preset (`custom` is the size fields again).
  * `fits` is asked with the new board's stored size before it is made (403 when it would not fit).
+ *
+ * An imported board must also pass the write rules (core/writeRules.ts: every pin named, by a
+ * name its footprint has, on the board; classes that exist), unless the body says
+ * `"lenient": true`: the app's Import button and `wirebender import` do, so a file a person
+ * kept from before the rules imports as it did. Answers `{ id, head }`.
  */
 export function createOrImport(
   db: Db, text: string, author = AUTHOR, ownerId = 'local', tokenId: string | null = null, fits: (bytes: number) => ApiResult | null = () => null
@@ -106,12 +118,17 @@ export function createOrImport(
   }
   const parsed = parseBoard(source)
   if (!parsed.ok) return invalid(...parsed.errors)
+  if (importing && json.lenient !== true) {
+    const { refused } = judgeWrite(parsed.board)
+    if (refused.length) return invalid(...refused)
+  }
   const big = boardTooLarge(parsed.board)
   if (big) return big
   // Stored twice: the board and its first revision (the account's storage ceiling, utils/limits.ts).
   const full = fits(2 * boardBytes(parsed.board))
   if (full) return full
-  return ok({ id: createBoard(db, parsed.board, importing ? 'import' : 'create', author, ownerId, ownerId, undefined, tokenId).id })
+  const made = createBoard(db, parsed.board, importing ? 'import' : 'create', author, ownerId, ownerId, undefined, tokenId)
+  return ok({ id: made.id, head: made.head })
 }
 
 /** `GET /api/boards?list=`: `userId`'s own boards (`mine`, the default), those in their `trash`, or the boards `shared` with them. */
@@ -228,7 +245,13 @@ function withRoom(db: Db, id: string, fn: (room: Room) => ApiResult): ApiResult 
   return room ? fn(room) : notFound()
 }
 
-/** `PUT /api/boards/:key`: `{ board, baseRevision? }`. A non-owner's board keeps its current name. */
+/**
+ * `PUT /api/boards/:key`: `{ board, baseRevision? }`. A non-owner's board keeps its current name.
+ *
+ * The board must pass the write rules (core/writeRules.ts), except for a problem the stored
+ * board already has: that one is let through and named in the answer's `warnings`, so a board
+ * made before the rules can still be changed, and no write adds a new mistake to it.
+ */
 export function putBoard(db: Db, req: BoardRequest, text: string): ApiResult {
   return withAccess(db, req, 'edit', (a) => {
     const p = parseBody(text)
@@ -247,8 +270,15 @@ export function putBoard(db: Db, req: BoardRequest, text: string): ApiResult {
         return { status: 409, body: { current: head } }
       }
       // Only the owner renames (spec §5): anyone else's board keeps the name it has now.
-      const next = a.role === 'owner' ? parsed.board : { ...parsed.board, name: getBoard(db, a.boardId)!.board.name }
-      return ok({ revision: written(room, req.who, room.serverWrite(next, { author: authorOf(req.who), how: HOW, authorId: authorIdOf(req.who), tokenId: tokenIdOf(req.who) })) })
+      const current = getBoard(db, a.boardId)!.board
+      const { refused, kept } = judgeWrite(parsed.board, current)
+      if (refused.length) {
+        room.dropIfEmpty()
+        return invalid(...refused)
+      }
+      const next = a.role === 'owner' ? parsed.board : { ...parsed.board, name: current.name }
+      const revision = written(room, req.who, room.serverWrite(next, { author: authorOf(req.who), how: HOW, authorId: authorIdOf(req.who), tokenId: tokenIdOf(req.who) }))
+      return ok(kept.length ? { revision, warnings: kept } : { revision })
     })
   })
 }
@@ -267,25 +297,42 @@ export function renameBoard(db: Db, req: BoardRequest, text: string): ApiResult 
   })
 }
 
+/** What the findings cannot say: a check that is switched off because the board gives it nothing to go on. */
+function checkNotes(board: BoardFile, nets: number): string[] {
+  if (nets < 2 || board.rules.adjacency.length) return []
+  return ['No adjacency rule: different nets in neighbouring holes are all reported as harmless, and the bench sheet has no "must not beep" test. Give the supply and ground nets a class in `nets` and `netClasses`, and add { "classes": [<supply class>, <ground class>], "level": "supply" } to `rules.adjacency`.']
+}
+
 export function checkBoard(db: Db, req: BoardRequest): ApiResult {
   return withAccess(db, req, 'view', (a) => {
     const stored = getBoard(db, a.boardId)
     if (!stored) return notFound()
     const result = runCheck(stored.board)
-    return ok({ ...result, statsLine: statsLine(result.stats), advisory: ADVISORY })
+    // The summary first: a reader that stops early has the line that matters.
+    const notes = checkNotes(stored.board, result.stats.nets)
+    return ok({ statsLine: statsLine(result.stats), stats: result.stats, ...(notes.length ? { notes } : {}), findings: result.findings, advisory: ADVISORY })
   })
 }
 
 /**
- * `GET /api/boards/:key/bench?flip=lr|tb`: the bench sheet, its bottom overviews turned over
- * left-right (the default) or top-bottom; any other `flip` is 422.
+ * `GET /api/boards/:key/bench?flip=lr|tb&format=html|text|json`: the bench sheet, its bottom
+ * overviews turned over left-right (the default) or top-bottom; any other `flip` is 422.
+ * `format=text` is the same sheet as plain text without its drawings, `format=json` its model
+ * (with that text as `text`);
+ * any other `format` is 422.
  */
-export function benchBoard(db: Db, req: BoardRequest, date?: string, flipParam: unknown = 'lr'): ApiResult {
+export function benchBoard(db: Db, req: BoardRequest, date?: string, flipParam: unknown = 'lr', format: unknown = 'html'): ApiResult {
   return withAccess(db, req, 'view', (a) => {
     const stored = getBoard(db, a.boardId)
     if (!stored) return notFound()
     const flip = parseFlip(flipParam)
     if (!flip) return invalid('flip: must be lr or tb')
+    if (format !== 'html' && format !== 'text' && format !== 'json') return invalid('format: must be html, text or json')
+    const sheetText = () => benchText(benchModel(stored.board), stored.board.board.type === 'breadboard')
+    // The model, and the same text inside it for a caller that only reads JSON (the MCP tool).
+    if (format === 'json') return ok({ ...benchModel(stored.board), text: sheetText(), advisory: ADVISORY })
+    if (format === 'text')
+      return ok(sheetText(), { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
     // Keyed by the key asked with: a link's ticks never tie it to the board id or to another link.
     const hash = tickKey(createHash('sha256').update(`${req.key}:${stored.head}`).digest('hex'))
     const r = benchResponse(stored.board, hash, date, flip)
@@ -360,4 +407,26 @@ export function restoreRevision(db: Db, req: BoardRequest, segment: string): Api
     if (n === null || !rev) return notFound()
     return withRoom(db, a.boardId, room => ok({ revision: written(room, req.who, room.serverWrite(rev.board as BoardFile, { author: authorOf(req.who), how: 'restore', target: n, authorId: authorIdOf(req.who), tokenId: tokenIdOf(req.who) })) }))
   })
+}
+
+/**
+ * `GET /api/parts?search=&category=&footprint=`: the parts library (core/partsGuide.ts). Up to
+ * four matching footprints in full, more as families; an unknown `footprint` is 404 with the
+ * nearest ids, an unknown `category` 422.
+ */
+export function partsResponse(query: Record<string, unknown>): ApiResult {
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
+  const r = partsAnswer({ search: str(query.search), category: str(query.category), footprint: str(query.footprint) })
+  if (!r.ok) return r.status === 404 ? { status: 404, body: { error: r.error } } : invalid(r.error)
+  const { ok: _ok, ...body } = r
+  return ok(body)
+}
+
+let jsonSchema: unknown
+
+/** `GET /api/format`: the board format's short reference and an example; `?schema=1` adds the JSON Schema. */
+export function formatResponse(withSchema: boolean): ApiResult {
+  if (!withSchema) return ok(formatAnswer())
+  jsonSchema ??= { title: 'WireBender board, wirebender/1', ...z.toJSONSchema(boardFileSchema, { io: 'input' }) }
+  return ok({ ...formatAnswer(), schema: jsonSchema })
 }

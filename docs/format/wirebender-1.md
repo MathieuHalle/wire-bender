@@ -81,12 +81,12 @@ Each part is an object:
 | `footprint` | string, not empty | The footprint id. It must be one of the built-in ones (below). |
 | `at` | hole | The hole of pin 1 (for a two-lead part, lead `a`). |
 | `to` | hole, optional | Two-lead parts only: the hole of lead `b`. If left out, the part's minimum span is used, along the row. |
-| `rotation` | `0`, `90`, `180` or `270` | Degrees. Required, but only used by footprints with more than two leads; a two-lead part is placed by `at` and `to`. |
-| `flip` | boolean, optional | Mirror the part. Like `rotation`, ignored for two-lead parts. |
+| `rotation` | `0`, `90`, `180` or `270` | Degrees clockwise seen from the top, about the `at` hole (pin 1 stays where it is). Required, but only used by footprints with more than two leads; a two-lead part is placed by `at` and `to`. See "Rotation" below. |
+| `flip` | boolean, optional | Mirror the part left-right (columns), before it is turned. Like `rotation`, ignored for two-lead parts. |
 | `standing` | boolean, optional | Two-lead parts only: stands upright instead of lying down. |
 | `value` | string, optional | The value, such as `10k`. |
-| `label` | string, optional | A free note. |
-| `pins` | object | Maps a pin name to a net name, or to `null` for no net. |
+| `label` | string, optional | A short name of your own. The bench sheet prints it as the part's name in place of the footprint's ("Power LED"), so it is not the place for a remark. |
+| `pins` | object | Maps a pin name to a net name, or to `null` for no net. Name every pin of the footprint, by its exact name; see "What the API refuses on a write" below. |
 | `roles` | object, optional | Maps a pin name to `"in"`, `"out"`, `"pwr"`, `"oc"` or `"passive"`. It overrides the footprint's default role. A pin with no role is `passive`. |
 
 Built-in footprint ids, with their pin names. `N` stands for a number in the range given; any other number is not an id.
@@ -111,7 +111,22 @@ Built-in footprint ids, with their pin names. `N` stands for a number in the ran
 - Two-lead parts, pins `a` and `b`: `polyfuse-radial`, `axial`, `cap-disc`, `led-3mm` and `led-5mm` (`a` anode, `b` cathode), the electrolytic capacitors `cap-elec-5x11`, `cap-elec-6.3x11`, `cap-elec-8x12`, `cap-elec-10x16` and `cap-elec-10x20` (diameter x height in mm; `a` plus, `b` minus), the quartz crystals `crystal-hc49u` (the tall HC-49/U can) and `crystal-hc49s` (the low-profile HC-49/S; leads 4.88 mm apart, put 2 holes apart), and `ldr-5mm` (a light-dependent resistor with a 5 mm head; leads 3.4 mm apart, bent to holes 1 apart). A crystal and a light-dependent resistor go either way round.
 <!-- footprint-list:end -->
 
-Two-lead footprints have an intended span between `at` and `to`: 2 holes for `polyfuse-radial`, 3 to 6 for `axial`, 1 to 2 for `cap-disc`, 1 for the LEDs, the light-dependent resistor and the 5 and 6.3 mm electrolytics, and 2 for the 8 and 10 mm ones and the crystals. Readers need not enforce it. On a two-lead part with a polarity, `b` is the cathode or minus. The reader refuses a footprint id it does not know.
+Two-lead footprints have an intended span between `at` and `to`: 2 holes for `polyfuse-radial`, 3 to 6 for `axial`, 1 to 2 for `cap-disc`, 1 for the LEDs, the light-dependent resistor and the 5 and 6.3 mm electrolytics, and 2 for the 8 and 10 mm ones and the crystals. Readers need not enforce it; the check reports a lying part outside its span as a caution (`Span`). An `axial` part is a resistor unless its `value` or `label` says it is a diode (`1N4148`, `diode`) or its `ref` starts with `D` and a number: only then does the bench sheet mark a cathode. On a two-lead part with a polarity, `b` is the cathode or minus. The reader refuses a footprint id it does not know.
+
+#### Rotation
+
+A footprint's pins are laid out from pin 1 at rotation 0 (the list above says how: a DIP's pins `1` to `N/2` run down one column, toward later rows). `rotation` turns the part clockwise as seen from the top, about the `at` hole. With columns to the right and rows down, a pin `dx` columns and `dy` rows from `at` at rotation 0 is at `(-dy, dx)` at 90, `(-dx, -dy)` at 180 and `(dy, -dx)` at 270. `flip` changes `dx` to `-dx` first.
+
+A worked example, `dip8` with `at` `E5`:
+
+| `rotation` | Pins 1 to 4 | Pins 5 to 8 |
+| --- | --- | --- |
+| `0` | `E5`, `F5`, `G5`, `H5` (down the column) | `H8`, `G8`, `F8`, `E8` (back up, 3 columns to the right) |
+| `90` | `E5`, `E4`, `E3`, `E2` (toward column 1) | `H2`, `H3`, `H4`, `H5` (3 rows down) |
+| `180` | `E5`, `D5`, `C5`, `B5` (up the column) | `B2`, `C2`, `D2`, `E2` (3 columns to the left) |
+| `270` | `E5`, `E6`, `E7`, `E8` (toward the last column) | `B8`, `B7`, `B6`, `B5` (3 rows up) |
+
+`GET /api/parts?footprint=dip8` (the MCP tool `list_parts`) gives these offsets for every footprint and rotation, with the holes under the body and the room the part needs.
 
 ### `trails`
 
@@ -178,7 +193,18 @@ The JSON Schema covers the shape: keys, types, enums, and number ranges. A reade
 - **Integer ranges.** The schema shows the safe-integer bounds (plus and minus 9007199254740991) for integers. Stay well inside them.
 - **Defaults.** `revision` and `bench` (and each `bench` key) may be left out and get their defaults. The schema shows this: they are not in its `required` lists.
 
-Any other value is rejected with a list of messages, each naming the path (such as `wires[2].points[1]`). Advisory only: a board that passes these rules can still be wired wrong. Check the board with a meter before powering it.
+Any other value is rejected with a list of messages, each naming the path (such as `wires[2].points[1]`).
+
+### What the API refuses on a write
+
+A reader (the app opening a board, a bundle import, the CLI's `check`) accepts the following and drops or ignores the detail. A write through the API (`PUT /api/boards/:id`, `POST /api/boards` with a `board`, and the MCP tools on them) refuses it, with a message that names the part, the bad value and what is allowed:
+
+- **A pin name the footprint does not have**, in `pins` or `roles`: `parts[0].pins: "VCC" is not a pin of U1 (dip8). Its pins are 1, 2, 3, 4, 5, 6, 7, 8.`
+- **A pin left out of `pins`**: every pin is named, with `null` for one that connects to nothing.
+- **A pin that lands outside the grid**: the part's `at` is inside, but its rotation or size puts another pin past column `cols` or row `rows`, or before column 1 or row A.
+- **A class that is not in `netClasses`**, named by a net's `class` or by a rule.
+
+A board stored before these rules still opens and edits as it did. A `PUT` lets through a problem the stored board already has and lists it in the answer's `warnings`; only a new problem is refused. Each pin left out counts on its own, so a write that names some of them is accepted. An import with `"lenient": true` beside the `board` skips these rules (the app's Import button and `wirebender import` send it, for files kept from before). The check reports a pin name the footprint lacks as `Unknown pin`. Advisory only: a board that passes these rules can still be wired wrong. Check the board with a meter before powering it.
 
 ## The `revision` field
 

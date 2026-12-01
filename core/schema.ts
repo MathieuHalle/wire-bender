@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { holeKey as holeKeyOf, holeName as holeNameOf, parseHole } from './holes'
-import { FOOTPRINTS } from './footprints'
+import { FOOTPRINTS, nearestFootprints } from './footprints'
 import { existingHoles, holeExists, outlineIsSimple } from './boardShape'
 import { stripHoles, stripIndex } from './strips'
 import { cutoutShape, signedDistance, type FeatureShape } from './features'
@@ -120,7 +120,7 @@ const partSchema = z.strictObject({
   footprint: z.string().min(1),
   at: hole,
   to: hole.optional(),
-  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)], { error: 'must be 0, 90, 180 or 270 (a number; required, also on a two-lead part)' }),
   flip: z.boolean().optional(),
   standing: z.boolean().optional(),
   value: z.string().optional(),
@@ -424,7 +424,9 @@ function checkStraight(b: BoardFile): string[] {
 function checkFootprints(b: BoardFile): string[] {
   const errors: string[] = []
   b.parts.forEach((p, i) => {
-    if (!Object.hasOwn(FOOTPRINTS, p.footprint)) errors.push(`parts[${i}].footprint: unknown "${p.footprint}"`)
+    if (Object.hasOwn(FOOTPRINTS, p.footprint)) return
+    const near = nearestFootprints(p.footprint)
+    errors.push(`parts[${i}].footprint: unknown "${p.footprint}"${near.length ? ` (nearest ids: ${near.join(', ')})` : ''}`)
   })
   return errors
 }

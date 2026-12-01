@@ -35,6 +35,19 @@ describe('benchModel placement', () => {
     expect(rows.find(r => r.ref === 'C1')).toMatchObject({ orientation: 'either way', value: '100n' })
   })
 
+  it('a resistor goes either way: only a diode (by its value, label or ref) has the stripe', () => {
+    const r = (ref: string, at: string, to: string, more: object = {}) => ({ ...axial(ref, at, to, 'a', 'b'), ...more })
+    const b = mk({ parts: [r('R1', 'B2', 'B5'), r('R2', 'C2', 'C5', { value: '1N4148' }), r('R3', 'D2', 'D5', { label: 'Schottky diode' }), r('D2', 'E2', 'E5', { value: 'BAT85' })] })
+    const o = Object.fromEntries(benchModel(b).placement.map(p => [p.ref, p.orientation]))
+    expect(o).toEqual({ R1: 'either way', R2: 'stripe (cathode) at C5', R3: 'stripe (cathode) at D5', D2: 'stripe (cathode) at E5' })
+  })
+
+  it('a screw terminal says which way its wire openings face', () => {
+    const t = (rotation: 0 | 90 | 180 | 270) => benchModel(mk({ parts: [part({ ref: 'J1', footprint: 'terminal-2p-508', at: 'D5', rotation })] })).placement[0]!.orientation
+    // At rotation 0 the pins are nearer the body's upper long side.
+    expect([t(0), t(90), t(180), t(270)]).toEqual(['wire openings toward row C', 'wire openings toward column 6', 'wire openings toward row E', 'wire openings toward column 4'])
+  })
+
   it('tab text for a to220 at rotation 0 and 90', () => {
     const q = (rotation: 0 | 90 | 180 | 270) =>
       mk({ parts: [part({ ref: 'Q1', footprint: 'to220-gds', at: 'C3', rotation })] })

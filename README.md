@@ -276,18 +276,18 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | Route | Does |
 | --- | --- |
 | `GET /api/boards?list=mine\|shared\|trash` | list your boards (`id`, `name`, `head`, `visibility`, `hasPassword`, ...; `mine` by default), those in the trash, or those shared with you (`key`, `name`, `owner`, `role`, `lastOpened`) |
-| `POST /api/boards` | `{ "board": <board json> }` imports; `{ "name", "cols", "rows", "type", "shape"?, "copper"? }` creates an empty board (`shape`: round or cut corners, as in the board file; `copper: "strips"`: a stripboard, a strip along every row), or `{ "name", "preset" }` one from a preset (`proto-4x6`, `proto-5x7`, `proto-7x9`, `chogori-22004515`, the breadboards `bb-830` (split rails), `bb-830-full`, `bb-400`, `bb-170`, and the stripboards `vero-95x127`, `vero-64x95`); answers `{ id }` |
+| `POST /api/boards` | `{ "board": <board json> }` imports; `{ "name", "cols", "rows", "type", "shape"?, "copper"? }` creates an empty board (`shape`: round or cut corners, as in the board file; `copper: "strips"`: a stripboard, a strip along every row), or `{ "name", "preset" }` one from a preset (`proto-4x6`, `proto-5x7`, `proto-7x9`, `chogori-22004515`, the breadboards `bb-830` (split rails), `bb-830-full`, `bb-400`, `bb-170`, and the stripboards `vero-95x127`, `vero-64x95`); answers `{ id, head }`. An imported board is held to the write rules below; `"lenient": true` beside `board` skips them (the app's Import button and `wirebender import` send it) |
 | `POST /api/boards/import-bundle` | a bundle zip as the raw body (`Content-Type: application/zip`, up to 50 MB) becomes a new board with its history, `201 { id, name, head, revisions }` (signed in; counts toward the board limits and the create rate) |
 | `GET /api/boards/:id` | `{ id, name, head, board, role, signInToEdit, owner: { name }, forkedFrom }`. `id` is the key you asked with; `role` is `owner`, `edit` or `view`; `signInToEdit` is true for a signed-out visitor on an edit link; `forkedFrom` is `{ key, name }` of the board this one was forked from, for its owner while they can still open that board by the link they forked it through, else `null` |
-| `PUT /api/boards/:id` | `{ "board": <board json>, "baseRevision"?: n }`; `409` with `{ current }` if `baseRevision` is not the head. Only the owner's PUT can change the name; anyone else's keeps it |
+| `PUT /api/boards/:id` | `{ "board": <board json>, "baseRevision"?: n }`, answers `{ revision }`; `409` with `{ current }` if `baseRevision` is not the head; `422 { errors }` for a board the format or the write rules below refuse (and `{ revision, warnings }` when the stored board already had such a problem). Only the owner's PUT can change the name; anyone else's keeps it |
 | `PATCH /api/boards/:id` | `{ "name" }` renames (owner) |
 | `DELETE /api/boards/:id` | `{ "confirm": <the board's exact name> }` deletes a board in the trash for good, with its history (owner) |
-| `GET /api/boards/:id/check` | findings and counts, as in the findings panel |
-| `GET /api/boards/:id/bench` | bench sheet (HTML); `?flip=lr` (default) or `tb` turns the bottom overviews over left-right or top-bottom, anything else is 422 |
+| `GET /api/boards/:id/check` | `{ statsLine, stats, notes?, findings, advisory }`: the summary, then the findings as in the findings panel; `notes` says when a check has nothing to go on (no adjacency rule) |
+| `GET /api/boards/:id/bench` | bench sheet (HTML); `?flip=lr` (default) or `tb` turns the bottom overviews over left-right or top-bottom, anything else is 422. `?format=text` is the sheet as plain text without its drawings (cuts, placement with every pin's hole, wires with cut lengths, meter tests), `?format=json` its data with that text as `text` |
 | `GET /api/boards/:id/download` | the board as a `.wirebender.json` file |
 | `GET /api/boards/:id/bundle` | the board with its whole history as `<name>.wirebender.zip` (view; one at a time and 6 a minute with the other exports, per account or per address, then `429`) |
 | `GET /api/boards/:id/thumbnail` | an SVG of the top side, for the board lists |
-| `GET /api/boards/:id/preview.png` | the board as a layout drawing, a 1200 × 630 PNG, for link previews (a padlock for a link whose password is not entered) |
+| `GET /api/boards/:id/preview.png` | the board as a layout drawing, a 1200 × 630 PNG, for link previews (a padlock for a link whose password is not entered); the `x-wirebender-preview` header says which picture it is: `board`, `locked`, or `plain` (a board too large to draw) |
 | `GET /api/boards/:id/revisions` | history |
 | `GET /api/boards/:id/revisions/:n` | the board as it was at revision `n` |
 | `POST /api/boards/:id/revisions/:n/restore` | makes revision `n` the board again, as a new revision |
@@ -301,6 +301,8 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `PATCH /api/boards/:id/sharing` | `{ "visibility"?: "view"\|"edit"\|"private", "password"?: string\|null }`; answers like the GET (owner, public mode) |
 | `POST /api/boards/:id/sharing/regenerate` | a new share link, `{ link }`; the old one stops working (owner, public mode) |
 | `POST /api/links/:linkId/unlock` | `{ "password" }` opens a password link for this session (public mode; 5 wrong tries per address per 10 minutes, then `429`) |
+| `GET /api/parts` | the parts that can be placed. No query: every family (name, category, ref prefix, footprint ids, pins). `?search=` (words: `8 pin dip`, `resistor`, `7805`) and `?category=` narrow it: up to four matching footprints come back in full, more as families. `?footprint=<id>` is one footprint in full: pin names in order, and for each rotation the pin offsets from `at`, the holes under the body and the room it needs; `404` with the nearest ids for an unknown one |
+| `GET /api/format` | the board format in short (`reference`, Markdown), every field with its values and whether it is required (`fields`, made from the schema), and one small complete board (`example`, `exampleNotes`); `?schema=1` adds the JSON Schema |
 | `GET /api/me` | `{ mode, user, limits, providers }`: who is signed in (`id`, `name`, `avatar`, `isAdmin`, `isPremium`, `providers`, `deletedAt`, `isOnlyAdmin`), or `user: null`; `limits` is `{ boards: { count, limit }, storage: { usedBytes, limitBytes } }` (`limit` is `null` in local mode, `storage` is `null` when the server sets no ceiling), or `null` signed out |
 | `PATCH /api/me` | `{ "name" }` sets your display name (1 to 60 characters) |
 | `DELETE /api/me` | deletes your account, restorable for 30 days, and signs you out (public mode; `409` for the only admin) |
@@ -330,6 +332,8 @@ Sign-in starts at `/auth/github` or `/auth/google`, and `/_ws/board/:id` is the 
 Send a token as `Authorization: Bearer <token>`. Every API write is its own revision (`how: api`) and shows live in open tabs. Writes from this computer (loopback, e.g. `curl` or Claude) are recorded as `Local · This computer`; a paired device's as `Local · <device name>`; a token's as `<token name> · <user name>` (`<token name> · Local` in local mode).
 
 To change a board safely while others may be editing it, `GET` it first and `PUT` with `"baseRevision"` set to the `head` from that `GET`. A `409` means someone changed it in between (live edits still being grouped count). `PUT` answers `{ current }`, the head now; undo, redo and restore answer `{ reason }`. Read the board again, redo the change on it, and send that with the new head; never retry the old body.
+
+**Write rules.** A board written through the API (`PUT`, and `POST /api/boards` with a `board`) must name every pin of every part, by a name its footprint has (`GET /api/parts`), with a net or `null`; no pin may land outside the hole grid; and a class named by a net or a rule must be in `netClasses`. Otherwise the answer is `422 { "errors": [...] }`, each line with the path, the bad value and what is allowed, for example `parts[0].pins: "VCC" is not a pin of U1 (dip8). Its pins are 1, 2, 3, 4, 5, 6, 7, 8.` An unknown footprint id names the nearest ids. A board stored before these rules still opens and edits; a `PUT` lets through a problem the stored board already has (listed as `warnings`) and refuses only a new one, pin by pin: naming some of the pins such a board left out is accepted. Rotation is clockwise seen from the top, about the part's `at` hole.
 
 Settings › Connections (`/settings/connections`) lists these routes and the errors.
 
@@ -375,6 +379,7 @@ A server in public mode is also an MCP server, at `<its address>/mcp`. In Claude
 
 - The assistant acts as you with a token's limits (the list under Tokens), on all your boards. Its changes are in each board's history under its name (`Claude · <your name>`), and you can undo them.
 - The tools are those of the stdio server below, from the same definition (`shared/mcpServer.ts`); each has a title and says whether it only reads or changes a board. Each tool call is an ordinary API call.
+- An assistant needs nothing but the tools: the server's instructions and each tool's description give the order (`list_parts`, `get_format`, `get_board` or `create_board`, `replace_board`, `check_board`, `get_board_picture`, `get_bench_sheet`), and a refused write says what is allowed.
 - Sign-in is OAuth 2.1 with PKCE, found from the `401` that `/mcp` answers without a token: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, then `POST /oauth/register` (dynamic client registration) or a Client ID Metadata Document, the consent page `/oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`. Access tokens last an hour; the refresh token lasts 60 days from its last use and is replaced at each use. Only hashes are stored.
 - A personal token works on `/mcp` too: `claude mcp add --transport http wirebender <address>/mcp --header "Authorization: Bearer wb_..."` (without `--header`, Claude Code signs in in the browser).
 - `/mcp` answers one request with one JSON answer: no session, no stream (`GET` is `405`). A program running in a web page on another site cannot call it.
@@ -385,7 +390,20 @@ Check results are advisory only. Check the board with a meter before powering it
 
 ## MCP server for Claude Code (stdio)
 
-`pnpm wirebender mcp` is the same MCP server on stdio. Its tools are `list_boards`, `get_board`, `replace_board`, `check_board`, `list_revisions`, `get_revision`, `undo`, `redo`, `restore_revision` and `create_board`; they follow the editing rules under API (`get_board`, then `replace_board` with `baseRevision`). `create_board` takes what `POST /api/boards` takes: a whole board file (`data`), a `name` and a `preset`, or a `name` with `cols`, `rows`, `type` and an optional `shape` and `copper`.
+`pnpm wirebender mcp` is the same MCP server on stdio. Its tools follow the editing rules under API (`get_board`, then `replace_board` with `baseRevision`):
+
+| Tool | Does | API call |
+| --- | --- | --- |
+| `list_parts` | the parts library: footprint ids, pin names, pin offsets for each rotation, the room a part needs (read-only) | `GET /api/parts` |
+| `get_format` | the board format in short, with an example board; `schema: true` adds the JSON Schema (read-only) | `GET /api/format` |
+| `list_boards`, `get_board`, `list_revisions`, `get_revision` | read boards and their history (read-only) | the `GET` routes |
+| `check_board` | the check: the summary, then the findings; harmless adjacency cautions are counted, and listed with `harmless: true` (read-only) | `GET .../check` |
+| `get_board_picture` | the board's top side as a PNG image; a sentence, not a picture, for a link whose password is not entered or a board too large to draw (read-only) | `GET .../preview.png` |
+| `get_bench_sheet` | the bench sheet as text (read-only) | `GET .../bench?format=json` |
+| `create_board` | a new board, `{ id, head }`: a whole board file (`data`), a `name` and a `preset`, or a `name` with `cols`, `rows`, `type` and an optional `shape` and `copper` | `POST /api/boards` |
+| `replace_board` | the whole board as one revision, with `baseRevision` | `PUT /api/boards/:id` |
+| `undo`, `redo`, `restore_revision` | as the routes | the `POST` routes |
+| `rename_board`, `trash_board` | rename a board; move it to the trash (the person brings it back in the app; there is no tool to delete for good) | `PATCH /api/boards/:id`, `POST .../trash` |
 
 Register it with Claude Code. Replace `wb_...` with your token, and `/path/to/wire-bender` with this folder (`--silent` is required, or pnpm's own output breaks the protocol):
 

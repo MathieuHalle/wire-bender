@@ -1,7 +1,9 @@
 // Rule logic ported from perfwire solver.py erc_audit/topology_audit, Apache-2.0
 //
-// Placement rules: twoInOneHole, bodyCollision, underBody, touchesTab, blockedHole.
-import { FOOTPRINT_PITCH_MM, LEG_DIAMETER_MM, TAB_CLEARANCE_MM, tabPlateMm, type Rect } from '../footprints'
+// Placement rules: twoInOneHole, bodyCollision, underBody, overOpening, overEdge, leadSpan,
+// unknownPin, touchesTab, blockedHole.
+import { FOOTPRINT_PITCH_MM, LEG_DIAMETER_MM, TAB_CLEARANCE_MM, isStanding, tabPlateMm, type PlacedPart, type Rect } from '../footprints'
+import { boardOutline, boardRectMm, outlinePoints } from '../boardShape'
 import { holeKey, holeMm, parseHole, type Hole } from '../holes'
 import type { BoardFile, Cutout, HoleName, MountingHole } from '../schema'
 import { blockedReasons, cutoutShape, mountingShapes, signedDistance, type FeatureShape } from '../features'
@@ -9,6 +11,85 @@ import { joinAnd, names, type CheckContext, type Finding, type Run } from './con
 
 /** Bodies may touch: only an overlap beyond this in both axes is a collision. */
 export const OVERLAP_TOLERANCE_MM = 0.2
+
+/**
+ * How far a body may reach past the board's edge before `overEdge` says so, mm. The model's edge
+ * is half a pitch past the outer holes and real boards have a little more. Chosen from the whole
+ * catalogue with each part's pins in the edge row (tests/core/overEdge.test.ts walks it): every
+ * ordinary edge placement is under it (the most: an 8 mm electrolytic 2.7, a 3362P trimmer 2.3,
+ * a JST XH's front 2.1, a 5 mm LED 1.6, a screw terminal's wire side 1.3), and what sticks well
+ * out is over it (a 10 mm electrolytic 3.7, a screw terminal turned its back to the edge 3.8, a
+ * Nano's USB end 3.8, the Wi-Fi module's antenna 19).
+ */
+export const EDGE_OVERHANG_TOLERANCE_MM = 3
+
+type Pt = { x: number, y: number }
+
+/** The distance from `p` to the segment a-b. */
+function toSegment(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = dx * dx + dy * dy
+  const t = len === 0 ? 0 : Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len))
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
+
+/** How far `p` is outside the polygon: 0 inside or on it. */
+function outsidePolygon(p: Pt, poly: Pt[]): number {
+  let inside = false
+  let nearest = Infinity
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]!
+    const b = poly[j]!
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside
+    nearest = Math.min(nearest, toSegment(p, a, b))
+  }
+  return inside ? 0 : nearest
+}
+
+/**
+ * How far a placed part's body reaches past the board's outline, mm (0 when it is on the board),
+ * and past what. The body is a circle when the footprint's is round or the part stands on end,
+ * else its rectangle. `k` scales the footprint grid to the board's pitch.
+ */
+export function overhang(b: BoardFile['board'], pp: PlacedPart, k: number): { by: number, where: string } {
+  const r = pp.bodyRectMm
+  const box = { x0: r.x * k, y0: r.y * k, x1: (r.x + r.w) * k, y1: (r.y + r.h) * k }
+  const centre = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 }
+  const round = pp.fp.body.round || isStanding(pp.part, pp.fp) ? (box.x1 - box.x0) / 2 : null
+  const corners: Pt[] = [{ x: box.x0, y: box.y0 }, { x: box.x1, y: box.y0 }, { x: box.x1, y: box.y1 }, { x: box.x0, y: box.y1 }]
+  if (b.shape?.kind === 'round') {
+    const o = boardOutline(b)
+    if (o.kind === 'circle') {
+      const far = round !== null
+        ? Math.hypot(centre.x - o.cx, centre.y - o.cy) + round
+        : Math.max(...corners.map(c => Math.hypot(c.x - o.cx, c.y - o.cy)))
+      return { by: Math.max(0, far - o.r), where: 'the edge' }
+    }
+  }
+  if (b.shape?.kind === 'corners') {
+    // Points along the body's own edge, at most half a millimetre apart, against the cut outline.
+    const edge: Pt[] = []
+    if (round !== null)
+      for (let i = 0; i < 48; i++) edge.push({ x: centre.x + round * Math.cos((Math.PI * i) / 24), y: centre.y + round * Math.sin((Math.PI * i) / 24) })
+    else
+      corners.forEach((c, i) => {
+        const d = corners[(i + 1) % 4]!
+        const n = Math.max(1, Math.ceil(Math.hypot(d.x - c.x, d.y - c.y) / 0.5))
+        for (let j = 0; j < n; j++) edge.push({ x: c.x + ((d.x - c.x) * j) / n, y: c.y + ((d.y - c.y) * j) / n })
+      })
+    const poly = outlinePoints(b)
+    return { by: Math.max(...edge.map(q => outsidePolygon(q, poly))), where: 'the edge' }
+  }
+  // A rectangle: a circle reaches past a side exactly as far as its box does.
+  const rect = boardRectMm(b)
+  const sides: [number, string][] = [
+    [rect.x0 - box.x0, 'the left edge'], [box.x1 - rect.x1, 'the right edge'],
+    [rect.y0 - box.y0, 'the top edge'], [box.y1 - rect.y1, 'the bottom edge']
+  ]
+  const worst = sides.reduce((x, c) => (c[0] > x[0] ? c : x))
+  return { by: Math.max(0, worst[0]), where: worst[1] }
+}
 
 /** What occupies each hole, as readable labels, from the given sources. */
 class Occupancy {
@@ -137,6 +218,56 @@ export function placementRules(ctx: CheckContext): Finding[] {
         })
       }
     }
+
+  // ---- overEdge -------------------------------------------------------------------
+  // A body past the board's edge: its real shape (a round body is a circle) against the real
+  // outline (a rectangle, a circle, or the polygon of a board with cut corners). Overhangs up to
+  // EDGE_OVERHANG_TOLERANCE_MM pass. Not on a breadboard: nothing is soldered there, its plastic
+  // reaches past the outer holes, and a module standing over its end is the usual way.
+  if (board.board.type !== 'breadboard')
+    for (const pp of ctx.placed) {
+      const past = overhang(board.board, pp, k)
+      if (past.by <= EDGE_OVERHANG_TOLERANCE_MM) continue
+      out.push({
+        rule: 'overEdge', severity: 'warning', holes: names(ctx, pp.pins.map(p => p.hole)),
+        message: `Over the edge: the body of ${pp.part.ref} reaches ${past.by.toFixed(1)} mm past ${past.where} of the board`
+      })
+    }
+
+  // ---- leadSpan -------------------------------------------------------------------
+  // A lying two-lead part whose leads are not on one row or column, or closer or further apart
+  // than its body allows. A standing part is on end over lead a: any span.
+  for (const pp of ctx.placed) {
+    const two = pp.fp.twoLead
+    if (!two || isStanding(pp.part, pp.fp)) continue
+    const [a, b] = pp.pins.map(p => p.hole) as [Hole, Hole]
+    const range = two.minSpan === two.maxSpan ? `${two.minSpan}` : `${two.minSpan} to ${two.maxSpan}`
+    const holes = names(ctx, [a, b])
+    if (a.col !== b.col && a.row !== b.row)
+      out.push({ rule: 'leadSpan', severity: 'caution', holes, message: `Span: the leads of ${pp.part.ref} (${ctx.label(a)}, ${ctx.label(b)}) are not on one row or one column` })
+    else {
+      const span = Math.abs(a.col - b.col) + Math.abs(a.row - b.row)
+      if (span >= two.minSpan && span <= two.maxSpan) continue
+      const stand = pp.fp.body.round ? '' : ' (or set "standing")'
+      out.push({
+        rule: 'leadSpan', severity: 'caution', holes,
+        message: `Span: the leads of ${pp.part.ref} are ${span} ${span === 1 ? 'hole' : 'holes'} apart; ${pp.fp.name} needs ${range}${stand}`
+      })
+    }
+  }
+
+  // ---- unknownPin -----------------------------------------------------------------
+  // A pin name the footprint does not have: its net reaches nothing. The API refuses to write
+  // one (core/writeRules.ts); a board stored before that, or edited live, may still hold it.
+  for (const pp of ctx.placed) {
+    const have = new Set(pp.fp.pins.map(p => p.name))
+    const unknown = Object.keys(pp.part.pins).filter(n => !have.has(n))
+    if (!unknown.length) continue
+    out.push({
+      rule: 'unknownPin', severity: 'warning', holes: names(ctx, pp.pins.map(p => p.hole)),
+      message: `Unknown pin: ${pp.part.ref} names ${unknown.length === 1 ? 'pin' : 'pins'} ${joinAnd(unknown.map(n => `"${n}"`))}, which ${pp.fp.name} does not have (its pins are ${pp.fp.pins.map(p => p.name).join(', ')}); ${unknown.length === 1 ? 'it connects' : 'they connect'} to nothing`
+    })
+  }
 
   // ---- touchesTab -----------------------------------------------------------------
   // A metal tab stands above the board and carries its pin's net (TO-220: the drain). Bare
