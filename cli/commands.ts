@@ -56,7 +56,8 @@ export async function importCmd(args: string[], env: Record<string, string | und
     return 2
   }
   const cfg = configFrom(args, env)
-  const r = await apiCall(cfg, 'POST', '/api/boards', { board: json })
+  // A file a person kept imports as it was read before the API's write rules (core/writeRules.ts).
+  const r = await apiCall(cfg, 'POST', '/api/boards', { board: json, lenient: true })
   const id = (r.json as { id?: unknown } | null)?.id
   if (r.status !== 200 || typeof id !== 'string') return fail(errorLines(r.status, r.json))
   console.log(`imported ${parsed.board.name} → ${cfg.url}/b/${id}`)

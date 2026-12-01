@@ -44,6 +44,8 @@ vi.mock('../../server/utils/selfCall', () => ({
     const headers: Record<string, string> = {}
     for (const name of ['host', 'authorization', 'cookie']) if (typeof from.headers[name] === 'string') headers[name] = from.headers[name]
     const r = await hub.dispatch!(method, url, { headers, body, address: from.socket?.remoteAddress })
+    // As the real call: a picture is handed over as bytes.
+    if (Buffer.isBuffer(r.body)) return { status: r.status, json: null, bytes: new Uint8Array(r.body), contentType: 'image/png' }
     return { status: r.status, json: r.body ?? null }
   }
 }))
@@ -110,6 +112,10 @@ beforeAll(async () => {
     ['GET', '/api/boards/:id', import('../../server/api/boards/[id].get')],
     ['PUT', '/api/boards/:id', import('../../server/api/boards/[id].put')],
     ['GET', '/api/boards/:id/check', import('../../server/api/boards/[id]/check.get')],
+    ['GET', '/api/boards/:id/bench', import('../../server/api/boards/[id]/bench.get')],
+    ['*', '/api/boards/:id/preview.png', import('../../server/api/boards/[id]/preview.png')],
+    ['GET', '/api/parts', import('../../server/api/parts.get')],
+    ['GET', '/api/format', import('../../server/api/format.get')],
     ['GET', '/api/boards/:id/revisions', import('../../server/api/boards/[id]/revisions/index.get')],
     ['POST', '/api/boards/:id/undo', import('../../server/api/boards/[id]/undo.post')]
   ]
@@ -273,7 +279,7 @@ describe('an assistant connects by URL', () => {
     const client = new Client({ name: 'claude-test', version: '0' })
     await client.connect(transportFor(assistant))
     const { tools } = await client.listTools()
-    expect(tools).toHaveLength(10)
+    expect(tools).toHaveLength(16)
     for (const t of tools) {
       expect(t.title, t.name).toBeTruthy()
       expect(t.annotations?.readOnlyHint === true || typeof t.annotations?.destructiveHint === 'boolean', t.name).toBe(true)
@@ -291,6 +297,19 @@ describe('an assistant connects by URL', () => {
     const check = textOf(await client.callTool({ name: 'check_board', arguments: { board: id } }))
     expect(check).toContain('"findings"')
     expect(check.endsWith(ADVISORY)).toBe(true)
+    // The tools that answer with a picture and with plain text go through the same in-process call.
+    const parts = JSON.parse(textOf(await client.callTool({ name: 'list_parts', arguments: { footprint: 'dip8' } }))) as { parts: { id: string }[] }
+    expect(parts.parts.map(p => p.id)).toEqual(['dip8'])
+    expect(textOf(await client.callTool({ name: 'get_format', arguments: {} }))).toContain('## Example board')
+    const picture = await client.callTool({ name: 'get_board_picture', arguments: { board: id } }) as { content: { type: string, data?: string, mimeType?: string }[] }
+    expect(picture.content[0]).toMatchObject({ type: 'image', mimeType: 'image/png' })
+    expect(Buffer.from(picture.content[0]!.data!, 'base64').subarray(1, 4).toString()).toBe('PNG')
+    const sheet = textOf(await client.callTool({ name: 'get_bench_sheet', arguments: { board: id } }))
+    expect(sheet).toMatch(/^Bench sheet: Channel board 2 \(revision 2\)\n/)
+    expect(sheet.trimEnd().endsWith(ADVISORY)).toBe(true)
+    const wrong = await client.callTool({ name: 'replace_board', arguments: { board: id, baseRevision: 2, data: { ...got.board, parts: [{ ref: 'U9', footprint: 'dip8', at: 'A1', rotation: 0, pins: { VCC: 'V12' } }, ...got.board.parts] } } })
+    expect(wrong.isError).toBe(true)
+    expect(textOf(wrong).split('\n')[0]).toBe('parts[0].pins: "VCC" is not a pin of U9 (dip8). Its pins are 1, 2, 3, 4, 5, 6, 7, 8.')
     const listed = JSON.parse(textOf(await client.callTool({ name: 'list_boards', arguments: {} }))) as { id: string }[]
     expect(listed.map(b => b.id)).toEqual([id])
     await client.close()
@@ -329,7 +348,7 @@ describe('an assistant connects by URL', () => {
     useDb().$client.prepare('update oauth_tokens set expires_at = 1 where kind = \'access\'').run()
     const again = new Client({ name: 'claude-test', version: '0' })
     await again.connect(transportFor(assistant))
-    expect((await again.listTools()).tools).toHaveLength(10)
+    expect((await again.listTools()).tools).toHaveLength(16)
     expect(assistant.kept!.access_token).not.toBe(old)
     await again.close()
   })

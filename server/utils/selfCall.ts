@@ -69,8 +69,12 @@ export class CapturedResponse extends Writable {
     done()
   }
 
+  bytes(): Buffer {
+    return Buffer.concat(this.chunks)
+  }
+
   text(): string {
-    return Buffer.concat(this.chunks).toString('utf8')
+    return this.bytes().toString('utf8')
   }
 }
 
@@ -99,6 +103,10 @@ export function selfCall(event: H3Event): Call {
   return async (method, path, body) => {
     const res = new CapturedResponse()
     await listener(selfRequest(event.node.req, method, path, body === undefined ? undefined : JSON.stringify(body)), res as unknown as ServerResponse)
+    const contentType = String(res.getHeader('content-type') ?? '')
+    // A picture (the preview) is handed over as bytes.
+    if (res.statusCode >= 200 && res.statusCode < 300 && contentType.startsWith('image/'))
+      return { status: res.statusCode, json: null, bytes: new Uint8Array(res.bytes()), contentType }
     const text = res.text()
     let json: unknown = null
     if (text !== '') {

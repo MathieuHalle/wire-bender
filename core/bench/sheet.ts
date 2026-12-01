@@ -3,7 +3,7 @@
 import { holeName, parseHole, tryParseHole, type Hole } from '../holes'
 import { stripHoles } from '../strips'
 import { printedName } from '../holeLabel'
-import { BEND_TO_FIT_MM, bodyHeightMm, FOOTPRINT_PITCH_MM, isStanding, pinFitMm, placePart, type PlacedPart } from '../footprints'
+import { BEND_TO_FIT_MM, bodyHeightMm, FOOTPRINT_PITCH_MM, isStanding, partMark, pinFitMm, placePart, type PlacedPart } from '../footprints'
 import { buildConnectivity } from '../connectivity'
 import { runCheck, type CheckResult, type Finding } from '../check'
 import type { BoardFile, HoleName } from '../schema'
@@ -52,20 +52,21 @@ const rowName = (board: BoardFile, row: number) => board.board.rowLabels?.[row -
  * centroid toward the body centre. `pitch` is the one the body rect was placed at (pin
  * holes in mm are (col - 1) * pitch).
  */
-function facing(board: BoardFile, pp: PlacedPart, pitch: number): string {
+function facing(board: BoardFile, pp: PlacedPart, pitch: number, away = false): string {
   const cx = pp.pins.reduce((a, p) => a + p.hole.col, 0) / pp.pins.length
   const cy = pp.pins.reduce((a, p) => a + p.hole.row, 0) / pp.pins.length
   const r = pp.bodyRectMm
-  const dx = pp.tab ? pp.tab.dx : r.x + r.w / 2 - (cx - 1) * pitch
-  const dy = pp.tab ? pp.tab.dy : r.y + r.h / 2 - (cy - 1) * pitch
+  const sign = away ? -1 : 1
+  const dx = sign * (pp.tab ? pp.tab.dx : r.x + r.w / 2 - (cx - 1) * pitch)
+  const dy = sign * (pp.tab ? pp.tab.dy : r.y + r.h / 2 - (cy - 1) * pitch)
   const cols = pp.pins.map(p => p.hole.col)
   const rows = pp.pins.map(p => p.hole.row)
   if (Math.abs(dy) > Math.abs(dx)) {
     const row = dy < 0 ? Math.min(...rows) - 1 : Math.max(...rows) + 1
-    return row < 1 ? 'toward the top edge' : `toward row ${rowName(board, row)}`
+    return row < 1 ? 'toward the top edge' : row > board.board.rows ? 'toward the bottom edge' : `toward row ${rowName(board, row)}`
   }
   const col = dx < 0 ? Math.min(...cols) - 1 : Math.max(...cols) + 1
-  return col < 1 ? 'toward the left edge' : `toward column ${col}`
+  return col < 1 ? 'toward the left edge' : col > board.board.cols ? 'toward the right edge' : `toward column ${col}`
 }
 
 /** The orientation, and for an off-grid part whose pins are well off their holes, the bend it needs. */
@@ -78,7 +79,10 @@ function orientation(board: BoardFile, pp: PlacedPart, pitch: number): string {
 function markOrientation(board: BoardFile, pp: PlacedPart, pitch: number): string {
   const pin = (name: string) => pp.pins.find(p => p.name === name)
   const at = (h: Hole) => printedName(board.board, h)
-  switch (pp.fp.mark) {
+  // A screw terminal has no mark, but its wire openings face one way: the long side the pins
+  // are nearer (the body's centre is on the other side of the pin row).
+  if (pp.fp.shape === 'terminal') return `wire openings ${facing(board, pp, pitch, true)}`
+  switch (partMark(pp.part, pp.fp)) {
     case 'pin1': {
       const p = pin('1') ?? pp.pins[0]!
       return `pin 1 at ${at(p.hole)}`

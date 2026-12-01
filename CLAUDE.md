@@ -3,7 +3,7 @@
 - Spec: `docs/superpowers/specs/2026-11-05-wirebender-design.md`, and `docs/superpowers/specs/2026-11-06-wirebender-service-design.md` (the service: accounts, live editing, API; it overrides the first where §11 says so). Plans: `docs/superpowers/plans/`. Read them before changing behaviour.
 - Layout: pure TypeScript in `core/` (alias `~core`), CLI in `cli/`, Nitro routes in `server/`, app in `app/`.
 
-- Boards: use the `wirebender` MCP server tools (`get_board`, then `replace_board` with `baseRevision`). The HTTP API rules below still apply.
+- Boards: use the `wirebender` MCP server tools (`list_parts` and `get_format` first, then `get_board` and `replace_board` with `baseRevision`, then `check_board`). The HTTP API rules below still apply.
 - Otherwise read and write them through the running server's `/api/boards` (see the README); never edit a board file. The file under `data/` is a fixture only.
 
 ## Global constraints (short form)

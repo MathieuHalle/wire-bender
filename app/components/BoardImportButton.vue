@@ -27,7 +27,7 @@ async function onPick(ev: Event) {
     return
   }
   try {
-    const { id } = await $fetch<{ id: string }>('/api/boards', { method: 'POST', body: { board } })
+    const { id } = await $fetch<{ id: string }>('/api/boards', { method: 'POST', body: { board, lenient: true } })
     await navigateTo(`/b/${id}`)
   } catch (e) {
     emit('failed', { file: file.name, errors: errorsOf(e) })

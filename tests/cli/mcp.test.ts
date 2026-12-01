@@ -9,7 +9,7 @@ import { createMcpServer, type Call } from '../../cli/mcp'
 const ADVISORY = 'Advisory only. Check the board with a meter before powering it.'
 const repo = path.resolve(__dirname, '../..')
 
-type Reply = { status: number, json: unknown }
+type Reply = { status: number, json: unknown, bytes?: Uint8Array, contentType?: string }
 type Route = (method: string, path: string, body?: unknown) => Reply
 
 let client: Client | undefined
@@ -39,8 +39,9 @@ describe('mcp server', () => {
     const kind = Object.fromEntries(tools.map(t => [t.name, t.annotations?.readOnlyHint ? 'reads' : t.annotations?.destructiveHint ? 'changes' : 'adds']))
     expect(kind).toEqual({
       list_boards: 'reads', get_board: 'reads', check_board: 'reads', list_revisions: 'reads', get_revision: 'reads',
+      list_parts: 'reads', get_format: 'reads', get_board_picture: 'reads', get_bench_sheet: 'reads',
       create_board: 'adds',
-      replace_board: 'changes', undo: 'changes', redo: 'changes', restore_revision: 'changes'
+      replace_board: 'changes', undo: 'changes', redo: 'changes', restore_revision: 'changes', rename_board: 'changes', trash_board: 'changes'
     })
     for (const t of tools) {
       expect(t.title, t.name).toMatch(/^[A-Z][a-z]+( [a-z]+)*$/)
@@ -55,8 +56,8 @@ describe('mcp server', () => {
     const { client } = await connect(() => ({ status: 200, json: {} }))
     const { tools } = await client.listTools()
     expect(tools.map(t => t.name).sort()).toEqual([
-      'check_board', 'create_board', 'get_board', 'get_revision', 'list_boards', 'list_revisions',
-      'redo', 'replace_board', 'restore_revision', 'undo'
+      'check_board', 'create_board', 'get_bench_sheet', 'get_board', 'get_board_picture', 'get_format', 'get_revision',
+      'list_boards', 'list_parts', 'list_revisions', 'redo', 'rename_board', 'replace_board', 'restore_revision', 'trash_board', 'undo'
     ])
     const replace = tools.find(t => t.name === 'replace_board')!
     expect(replace.inputSchema.required).toEqual(expect.arrayContaining(['board', 'baseRevision', 'data']))
@@ -121,6 +122,100 @@ describe('mcp server', () => {
     const r = await client.callTool({ name: 'check_board', arguments: { board: 'b1' } })
     expect(isError(r)).toBe(false)
     expect(textOf(r).trimEnd().split('\n').at(-1)).toBe(ADVISORY)
+  })
+
+  it('the instructions and the descriptions give the workflow to a client that has read nothing else', async () => {
+    const { client } = await connect(() => ({ status: 200, json: {} }))
+    const order = ['list_parts', 'get_format', 'get_board', 'replace_board', 'check_board', 'get_board_picture', 'get_bench_sheet']
+    const instructions = client.getInstructions() ?? ''
+    const at = order.map(n => instructions.indexOf(n))
+    expect(at.every(i => i >= 0), instructions).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(instructions).toMatch(/409/)
+    expect(instructions).toMatch(/never claim a board is safe to power/)
+    const { tools } = await client.listTools()
+    const d = (name: string) => tools.find(t => t.name === name)!.description!
+    order.forEach((name, i) => expect(d(name), name).toMatch(new RegExp(`^Step ${name === 'get_board' ? 3 : i + 1}\\b`)))
+    expect(d('list_parts')).toMatch(/clockwise seen from the top, about the `at` hole/)
+    expect(d('replace_board')).toMatch(/every pin of every part named/)
+    expect(d('check_board')).toMatch(/advisory only: never claim a board is safe to power/)
+    expect(d('create_board')).toMatch(/\{ id, head \}/)
+    // The 409 rule is said where it matters, not in every description.
+    expect(tools.filter(t => /409/.test(t.description ?? '')).map(t => t.name).sort()).toEqual(['get_board', 'replace_board'])
+  })
+
+  it('list_parts and get_format ask the API and keep the answer short', async () => {
+    const { partsAnswer } = await import('~core/partsGuide')
+    const { formatAnswer } = await import('~core/formatGuide')
+    const { client, call } = await connect((m, p) => p.startsWith('/api/parts')
+      ? { status: 200, json: partsAnswer({ search: new URLSearchParams(p.split('?')[1]).get('search') ?? undefined, footprint: new URLSearchParams(p.split('?')[1]).get('footprint') ?? undefined }) }
+      : { status: 200, json: formatAnswer() })
+    const dip = textOf(await client.callTool({ name: 'list_parts', arguments: { search: '8 pin dip' } }))
+    expect(call).toHaveBeenLastCalledWith('GET', '/api/parts?search=8+pin+dip', undefined)
+    // Small objects stay on one line.
+    expect(dip).toContain('"pins": "1:0,0 2:0,1 3:0,2 4:0,3 5:3,3 6:3,2 7:3,1 8:3,0",\n')
+    expect(dip).toContain('"room": {"left":0,"right":3,"up":0,"down":3}\n')
+    expect(dip.length).toBeLessThan(6500)
+    expect(JSON.parse(dip)).toMatchObject({ parts: [{ id: 'dip8' }, { id: 'dip8-socket' }] })
+    await client.callTool({ name: 'list_parts', arguments: { footprint: 'led-5mm', category: 'LEDs' } })
+    expect(call).toHaveBeenLastCalledWith('GET', '/api/parts?category=LEDs&footprint=led-5mm', undefined)
+    await client.callTool({ name: 'list_parts', arguments: {} })
+    expect(call).toHaveBeenLastCalledWith('GET', '/api/parts', undefined)
+    const format = textOf(await client.callTool({ name: 'get_format', arguments: {} }))
+    expect(call).toHaveBeenLastCalledWith('GET', '/api/format', undefined)
+    expect(format).toMatch(/^# The wirebender\/1 board file/)
+    expect(format).toContain('## Example board')
+    expect(format).toContain('"cuts": ["C5"]')
+    expect(format).not.toContain('## JSON Schema')
+    await client.callTool({ name: 'get_format', arguments: { schema: true } })
+    expect(call).toHaveBeenLastCalledWith('GET', '/api/format?schema=1', undefined)
+  })
+
+  it('get_board_picture gives the PNG as image content; get_bench_sheet the text', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+    const { client, call } = await connect((m, p) => p.includes('/gone/')
+      ? { status: 404, json: { error: 'not found' } }
+      : p.endsWith('/preview.png')
+        ? { status: 200, json: null, bytes: png, contentType: 'image/png' }
+        : { status: 200, json: { placement: [], text: `Bench sheet: x\n${ADVISORY}\n` } })
+    const pic = await client.callTool({ name: 'get_board_picture', arguments: { board: 'b1' } }) as { content: { type: string, data?: string, mimeType?: string, text?: string }[] }
+    expect(call).toHaveBeenLastCalledWith('GET', '/api/boards/b1/preview.png')
+    expect(pic.content[0]).toEqual({ type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' })
+    expect(pic.content[1]!.type).toBe('text')
+    const sheet = await client.callTool({ name: 'get_bench_sheet', arguments: { board: 'b1' } })
+    expect(call).toHaveBeenLastCalledWith('GET', '/api/boards/b1/bench?format=json', undefined)
+    expect(textOf(sheet)).toBe(`Bench sheet: x\n${ADVISORY}\n`)
+    for (const name of ['get_board_picture', 'get_bench_sheet']) {
+      const gone = await client.callTool({ name, arguments: { board: 'gone' } })
+      expect(isError(gone), name).toBe(true)
+      expect(textOf(gone), name).toBe('not found')
+    }
+  })
+
+  it('check_board puts the summary first and counts the harmless cautions instead of listing them', async () => {
+    const findings = [
+      { rule: 'short', severity: 'error', holes: ['A1'], message: 'Short' },
+      { rule: 'adjacent', severity: 'caution', level: 'harmless', holes: ['A1', 'B1'], message: 'h1' },
+      { rule: 'adjacent', severity: 'caution', level: 'harmless', holes: ['B1', 'C1'], message: 'h2' },
+      { rule: 'adjacent', severity: 'caution', level: 'supply', holes: ['C1', 'D1'], message: 's' }
+    ]
+    const { client } = await connect(() => ({ status: 200, json: { statsLine: '2 nets', stats: { errors: 1 }, notes: ['No adjacency rule'], findings, advisory: ADVISORY } }))
+    const short = textOf(await client.callTool({ name: 'check_board', arguments: { board: 'b1' } }))
+    expect(short.endsWith(`\n${ADVISORY}`)).toBe(true)
+    const body = JSON.parse(short.slice(0, short.lastIndexOf('\n'))) as Record<string, unknown>
+    expect(Object.keys(body)).toEqual(['statsLine', 'stats', 'notes', 'notListed', 'findings'])
+    expect(body.notListed).toBe('2 harmless adjacency cautions (different nets in neighbouring holes, no rule about them); pass harmless: true to list them')
+    expect((body.findings as { message: string }[]).map(f => f.message)).toEqual(['Short', 's'])
+    const all = textOf(await client.callTool({ name: 'check_board', arguments: { board: 'b1', harmless: true } }))
+    expect(JSON.parse(all.slice(0, all.lastIndexOf('\n'))).findings).toHaveLength(4)
+    expect(all).not.toContain('notListed')
+  })
+
+  it('rename_board and trash_board call their routes', async () => {
+    const { client, call } = await connect(() => ({ status: 200, json: { revision: 2 } }))
+    await client.callTool({ name: 'rename_board', arguments: { board: 'b1', name: 'Blinker' } })
+    await client.callTool({ name: 'trash_board', arguments: { board: 'b1' } })
+    expect(call.mock.calls).toEqual([['PATCH', '/api/boards/b1', { name: 'Blinker' }], ['POST', '/api/boards/b1/trash', undefined]])
   })
 
   it('server error messages pass through verbatim', async () => {
@@ -231,7 +326,7 @@ describe('mcp server', () => {
     const frames = lines.map(l => JSON.parse(l) as { jsonrpc: string, id?: number, result?: { serverInfo?: { name: string }, tools?: unknown[] } })
     for (const f of frames) expect(f.jsonrpc).toBe('2.0')
     expect(frames.find(f => f.id === 1)?.result?.serverInfo?.name).toBe('wirebender')
-    expect(frames.find(f => f.id === 2)?.result?.tools).toHaveLength(10)
+    expect(frames.find(f => f.id === 2)?.result?.tools).toHaveLength(16)
     expect(stdout).not.toContain(token)
     expect(stderr).not.toContain(token)
   }, 30_000)

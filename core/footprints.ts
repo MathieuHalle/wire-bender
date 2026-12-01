@@ -442,6 +442,21 @@ const FAMILIES: Footprint[] = [
 
 export const FOOTPRINTS: Record<string, Footprint> = Object.fromEntries([...SINGLES, ...FAMILIES].map(fp => [fp.id, fp]))
 
+/** Footprint ids closest to `id`: those that share its longest leading part, at most `n`. */
+export function nearestFootprints(id: string, n = 6): string[] {
+  const want = id.toLowerCase()
+  const ids = Object.keys(FOOTPRINTS)
+  const common = (a: string, b: string) => {
+    let i = 0
+    while (i < a.length && i < b.length && a[i] === b[i]) i++
+    return i
+  }
+  const scored = ids.map(x => ({ x, c: common(want, x), sub: x.includes(want) || want.includes(x) }))
+  const best = Math.max(...scored.map(s => s.c))
+  const near = scored.filter(s => s.sub || (best >= 3 && s.c === best)).sort((a, b) => Number(b.sub) - Number(a.sub) || b.c - a.c || a.x.length - b.x.length)
+  return near.slice(0, n).map(s => s.x)
+}
+
 /** A pin further than this from its hole (after centring the part) has to be bent to fit, mm. */
 export const BEND_TO_FIT_MM = 0.3
 
@@ -472,6 +487,17 @@ const STANDING_HEIGHT_MM = 7
 /** A diode, from its value or label ("1N4001", "D1N4148", "diode"). */
 export function isDiodePart(part: Part): boolean {
   return /diode|1N\d{4}/i.test(`${part.value ?? ''} ${part.label ?? ''}`)
+}
+
+/**
+ * The orientation mark a placed part carries: its footprint's, except that `axial` is shared by
+ * resistors and diodes and only a diode has the stripe. A diode is one by its value or label
+ * (`isDiodePart`) or by its ref (`D1`: a diode left unmarked is worse than a resistor marked).
+ * Any other axial part has no mark: it goes either way.
+ */
+export function partMark(part: Part, fp: Footprint): Footprint['mark'] {
+  if (fp.mark !== 'stripe-b') return fp.mark
+  return isDiodePart(part) || /^D\d/.test(part.ref) ? fp.mark : undefined
 }
 
 /** Rotate clockwise seen from the top by `rot` degrees: (dx,dy) -> (-dy,dx) per 90 degrees. */
