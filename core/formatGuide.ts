@@ -3,7 +3,9 @@
 // tests/core/formatGuide.test.ts fails when this text misses a key or an enum value of the
 // schema or a rule title of that page, and when the example stops being a clean board.
 // Pure: no Node or DOM.
+import { z } from 'zod'
 import { ADVISORY } from './advisory'
+import { boardFileSchema } from './schema'
 
 /** A small complete board: a stripboard with a header, a resistor, an LED, one cut and one wire. */
 export const FORMAT_EXAMPLE = {
@@ -62,7 +64,7 @@ A board is one JSON object. Every object is strict: a key not listed here is ref
 | \`trails\` | yes | list: bare copper wire laid along the pads and soldered at joints |
 | \`wires\` | yes | list of wires, below |
 | \`legFolds\` | yes | list of \`{ "lead": "R1.b", "to": hole }\`: a part's leg bent over on the bottom and soldered at \`to\` |
-| \`solderBridges\` | yes | list of \`{ "side", "a": hole, "b": hole }\`: a blob of solder joining two neighbouring pads |
+| \`solderBridges\` | yes | list of \`{ "side": "top" | "bottom", "a": hole, "b": hole }\`: a blob of solder joining two neighbouring pads |
 | \`cuts\` | no | list of holes where a stripboard's strip is cut |
 | \`bench\` | no | bench sheet settings; leave it out for the defaults (\`endLeadMm\` 5, \`bendAllowanceMm\` 1, \`spareMm\` 5, \`flyingSlackMm\` 10, \`roundToMm\` 5, \`paper\` \`"letter"\` or \`"a4"\`) |
 
@@ -96,8 +98,8 @@ A pin is connected to whatever copper its hole touches (a strip, a trail or wire
 
 ## \`wires\` and \`trails\`
 
-- Wire: \`{ "id", "kind": "laid" | "flying", "side", "points": [hole, hole, ...], "color"?, "bareSegments": [], "joints": [] }\`. All but \`color\` are required. The first and last point are the ends: they go through the holes and are soldered there. A \`laid\` wire runs along rows and columns (each step straight, corners as points); a \`flying\` wire goes through the air. \`bareSegments\`: indexes of stretches with the insulation stripped (0 is the first), normally \`[]\`. \`joints\`: holes along the wire where it is soldered to a pad, normally \`[]\`.
-- Trail: \`{ "id", "side", "points": [...], "joints": [...] }\`: bare wire lying on the pads, connected only where a joint is listed. On a \`one-sided\` board trails are on the \`bottom\`.
+- Wire: \`{ "id", "kind": "laid" | "flying", "side": "top" | "bottom", "points": [hole, hole, ...], "color"?, "bareSegments": [], "joints": [] }\`. All but \`color\` are required. The first and last point are the ends: they go through the holes and are soldered there. A \`laid\` wire runs along rows and columns (each step straight, corners as points); a \`flying\` wire goes through the air. \`bareSegments\`: indexes of stretches with the insulation stripped (0 is the first), normally \`[]\`. \`joints\`: holes along the wire where it is soldered to a pad, normally \`[]\`.
+- Trail: \`{ "id", "side": "top" | "bottom", "points": [...], "joints": [...] }\`, all required: bare wire lying on the pads, connected only where a joint is listed. On a \`one-sided\` board trails are on the \`bottom\`.
 - Wire and trail ids are unique together. A wire end may not share a hole with a part's lead: use the next hole on the same strip, or a joint.
 - A stripboard link is a \`laid\` wire on the \`top\` between two strips.
 
@@ -141,11 +143,75 @@ A pin is connected to whatever copper its hole touches (a strip, a trail or wire
 A refused write answers a list of messages, each naming the path (\`parts[2].pins\`) and what is allowed. ${ADVISORY}
 `
 
+type Json = { [key: string]: unknown }
+
+/** A schema node's value in a few words: `string`, `integer`, `"top" | "bottom"`, `0 | 90 | 180 | 270`, `object`, `list`. */
+function typeWords(node: Json): string {
+  if ('const' in node) return JSON.stringify(node.const)
+  if (Array.isArray(node.enum)) return node.enum.map(v => JSON.stringify(v)).join(' | ')
+  const any = (node.anyOf ?? node.oneOf) as Json[] | undefined
+  if (any) {
+    const words = [...new Set(any.map(typeWords))]
+    return words.every(w => w === 'object') ? 'object' : words.join(' | ')
+  }
+  if (node.type === 'array') return 'list'
+  if (node.type === 'object') return node.properties ? 'object' : 'map'
+  if (Array.isArray(node.type)) return node.type.join(' | ')
+  return typeof node.type === 'string' ? node.type : 'any'
+}
+
+/** The variant of a union of objects, by its discriminating constant: ` (kind "grid")`. */
+function variantOf(node: Json): string {
+  for (const [k, v] of Object.entries((node.properties ?? {}) as Record<string, Json>)) if (typeof v.const === 'string') return ` (${k} ${JSON.stringify(v.const)})`
+  return ''
+}
+
+function walk(node: Json, path: string, out: string[]): void {
+  const any = (node.anyOf ?? node.oneOf) as Json[] | undefined
+  if (any) {
+    for (const v of any) if (v.type === 'object' || v.type === 'array') walk(v, v.properties ? `${path}${variantOf(v)}` : path, out)
+    return
+  }
+  if (node.type === 'array') {
+    if (node.items) walk(node.items as Json, `${path}[]`, out)
+    return
+  }
+  if (node.type !== 'object') return
+  const required = new Set((node.required ?? []) as string[])
+  for (const [key, child] of Object.entries((node.properties ?? {}) as Record<string, Json>)) {
+    const at = path ? `${path}.${key}` : key
+    out.push(`${at}: ${typeWords(child)}, ${required.has(key) ? 'required' : 'optional'}`)
+    walk(child, at, out)
+  }
+  // A map (nets, netClasses, a part's pins): any key, each value of one kind.
+  if (node.additionalProperties && typeof node.additionalProperties === 'object') {
+    const child = node.additionalProperties as Json
+    out.push(`${path}.<name>: ${typeWords(child)}`)
+    walk(child, `${path}.<name>`, out)
+  }
+}
+
+let fields: string[] | undefined
+
+/**
+ * Every field of a board file, one line each, made from the schema itself (so it cannot fall
+ * behind it): its path (`[]` an item of a list, `<name>` a key of a map, a union's variant in
+ * brackets), its value, and whether it is required when writing.
+ */
+export function formatFields(): string[] {
+  if (!fields) {
+    fields = []
+    walk(z.toJSONSchema(boardFileSchema, { io: 'input' }) as Json, '', fields)
+  }
+  return fields
+}
+
 /** The answer of `GET /api/format` (without the JSON Schema, which the route adds when asked). */
 export function formatAnswer() {
   return {
     format: 'wirebender/1' as const,
     reference: FORMAT_REFERENCE,
+    fields: formatFields(),
     example: FORMAT_EXAMPLE,
     exampleNotes: EXAMPLE_NOTES,
     advisory: ADVISORY

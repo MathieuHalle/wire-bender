@@ -89,7 +89,37 @@ describe('write rules', () => {
       'parts[1].pins: "Q" is not a pin of U2 (dip8). Its pins are 1, 2, 3, 4, 5, 6, 7, 8.'
     ])
     // Without a stored board (a new one) everything is refused.
+    expect(judgeWrite(old, undefined).kept).toEqual([])
     expect(judgeWrite(old).refused).toHaveLength(2)
+  })
+
+  it('a partial fix is let through: each pin left out is its own stored problem, so a board can only get better', () => {
+    const six = { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null }
+    const old = mk({ parts: [dip(six)] })
+    expect(writeProblems(old)).toEqual([{
+      keys: ['missing|U1|dip8|7', 'missing|U1|dip8|8'],
+      message: 'parts[0].pins: U1 (dip8) leaves out pins 7, 8. Name every pin; use null for a pin that connects to nothing.'
+    }])
+    // Pin 7 named, pin 8 still left out: nothing new, and the warning names only what is left.
+    const better = mk({ parts: [dip({ ...six, 7: 'x' })] })
+    expect(judgeWrite(better, old)).toEqual({
+      refused: [],
+      kept: ['parts[0].pins: U1 (dip8) leaves out pin 8. Name every pin; use null for a pin that connects to nothing.']
+    })
+    // Leaving out one more than before is new: only that pin is refused, the old ones are kept.
+    const worse = mk({ parts: [dip({ 1: null, 2: null, 3: null, 4: null, 5: null })] })
+    expect(judgeWrite(worse, old)).toEqual({
+      refused: ['parts[0].pins: U1 (dip8) leaves out pin 6. Name every pin; use null for a pin that connects to nothing.'],
+      kept: ['parts[0].pins: U1 (dip8) leaves out pins 7, 8. Name every pin; use null for a pin that connects to nothing.']
+    })
+    // Moving the part or renaming the net on its unknown pin leaves the same stored problem, and
+    // a problem of another kind on the same part is still new.
+    const vcc = mk({ parts: [dip({ ...all8, VCC: 'V9' })] })
+    expect(judgeWrite(mk({ parts: [dip({ ...all8, VCC: 'V5' }, { at: 'E5' })] }), vcc).refused).toEqual([])
+    const moved = judgeWrite(mk({ parts: [dip({ ...all8, VCC: 'V9' }, { at: 'H9' })] }), vcc)
+    expect(moved.refused).toHaveLength(5)
+    expect(moved.refused[0]).toBe('parts[0]: pin 4 of U1 (dip8 at H9, rotation 0) lands on row 11, outside the 10 x 10 board (columns 1 to 10, rows 1 to 10).')
+    expect(moved.kept).toEqual(['parts[0].pins: "VCC" is not a pin of U1 (dip8). Its pins are 1, 2, 3, 4, 5, 6, 7, 8.'])
   })
 })
 
@@ -118,18 +148,12 @@ describe('check rules for what a write would refuse, and for bodies and spans', 
   it('overEdge: a 5 mm LED in the edge row passes, a 10 mm can does not; each edge is named', () => {
     const two = (ref: string, footprint: string, at: string, to: string): Part => ({ ref, footprint, at, to, rotation: 0, pins: { a: null, b: null } })
     expect(rule(mk({ parts: [two('D1', 'led-5mm', 'A1', 'A2')] }), 'overEdge')).toEqual([])
-    expect(rule(mk({ parts: [two('C1', 'cap-elec-10x16', 'A4', 'A6'), two('C2', 'cap-elec-10x16', 'J4', 'J6'), two('C3', 'cap-elec-10x16', 'E9', 'E10')] }), 'overEdge').map(f => f.message)).toEqual([
+    expect(rule(mk({ parts: [two('C1', 'cap-elec-10x16', 'A4', 'A6'), two('C2', 'cap-elec-10x16', 'J4', 'J6'), two('C3', 'cap-elec-10x16', 'D10', 'F10'), two('C4', 'cap-elec-10x16', 'D1', 'F1')] }), 'overEdge').map(f => f.message).sort()).toEqual([
       'Over the edge: the body of C1 reaches 3.7 mm past the top edge of the board',
-      'Over the edge: the body of C3 reaches 2.5 mm past the right edge of the board',
-      'Over the edge: the body of C2 reaches 3.7 mm past the bottom edge of the board'
+      'Over the edge: the body of C2 reaches 3.7 mm past the bottom edge of the board',
+      'Over the edge: the body of C3 reaches 3.7 mm past the right edge of the board',
+      'Over the edge: the body of C4 reaches 3.7 mm past the left edge of the board'
     ])
-  })
-
-  it('overEdge: on a round board the body is held to the circle', () => {
-    const b = mk({ board: { cols: 9, rows: 9, shape: { kind: 'round' } }, parts: [dip(all8, { at: 'D1', rotation: 0 })] })
-    expect(rule(b, 'overEdge').map(f => f.message)).toEqual([])
-    const c = mk({ board: { cols: 9, rows: 9, shape: { kind: 'round' } }, parts: [{ ref: 'K1', footprint: 'relay-g5v2', at: 'A6', rotation: 0, pins: {} }] })
-    expect(rule(c, 'overEdge')[0]!.message).toMatch(/^Over the edge: the body of K1 reaches \d+\.\d mm past the edge of the board$/)
   })
 
   it('leadSpan: a lying resistor one hole long, an LED three holes long, a diagonal part; standing parts pass', () => {

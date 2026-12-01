@@ -35,7 +35,7 @@ interface CallOptions { headers?: Record<string, string>, body?: unknown, addres
 interface Answer { status: number, headers: Record<string, string>, body: unknown }
 
 /** `dispatch`, reachable from the hoisted mock below. */
-const hub = vi.hoisted(() => ({ dispatch: null as null | ((method: string, url: string, o?: { headers?: Record<string, string>, body?: unknown, address?: string }) => Promise<{ status: number, body: unknown }>) }))
+const hub = vi.hoisted(() => ({ dispatch: null as null | ((method: string, url: string, o?: { headers?: Record<string, string>, body?: unknown, address?: string }) => Promise<{ status: number, body: unknown, headers?: Record<string, string> }>) }))
 
 // The server's own in-process call: here, the same middleware and routes, as the same caller.
 vi.mock('../../server/utils/selfCall', () => ({
@@ -45,7 +45,7 @@ vi.mock('../../server/utils/selfCall', () => ({
     for (const name of ['host', 'authorization', 'cookie']) if (typeof from.headers[name] === 'string') headers[name] = from.headers[name]
     const r = await hub.dispatch!(method, url, { headers, body, address: from.socket?.remoteAddress })
     // As the real call: a picture is handed over as bytes.
-    if (Buffer.isBuffer(r.body)) return { status: r.status, json: null, bytes: new Uint8Array(r.body), contentType: 'image/png' }
+    if (Buffer.isBuffer(r.body)) return { status: r.status, json: null, bytes: new Uint8Array(r.body), contentType: 'image/png', headers: r.headers }
     return { status: r.status, json: r.body ?? null }
   }
 }))
@@ -303,6 +303,8 @@ describe('an assistant connects by URL', () => {
     expect(textOf(await client.callTool({ name: 'get_format', arguments: {} }))).toContain('## Example board')
     const picture = await client.callTool({ name: 'get_board_picture', arguments: { board: id } }) as { content: { type: string, data?: string, mimeType?: string }[] }
     expect(picture.content[0]).toMatchObject({ type: 'image', mimeType: 'image/png' })
+    // The route named the picture: the board itself.
+    expect((await dispatch('GET', `/api/boards/${id}/preview.png`, { headers: { authorization: `Bearer ${assistant.kept!.access_token}` } })).headers['x-wirebender-preview']).toBe('board')
     expect(Buffer.from(picture.content[0]!.data!, 'base64').subarray(1, 4).toString()).toBe('PNG')
     const sheet = textOf(await client.callTool({ name: 'get_bench_sheet', arguments: { board: id } }))
     expect(sheet).toMatch(/^Bench sheet: Channel board 2 \(revision 2\)\n/)

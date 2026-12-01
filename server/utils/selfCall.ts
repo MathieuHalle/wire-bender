@@ -106,7 +106,7 @@ export function selfCall(event: H3Event): Call {
     const contentType = String(res.getHeader('content-type') ?? '')
     // A picture (the preview) is handed over as bytes.
     if (res.statusCode >= 200 && res.statusCode < 300 && contentType.startsWith('image/'))
-      return { status: res.statusCode, json: null, bytes: new Uint8Array(res.bytes()), contentType }
+      return { status: res.statusCode, json: null, bytes: new Uint8Array(res.bytes()), contentType, headers: Object.fromEntries(Object.entries(res.getHeaders()).map(([k, v]) => [k, String(v)])) }
     const text = res.text()
     let json: unknown = null
     if (text !== '') {

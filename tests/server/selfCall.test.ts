@@ -48,6 +48,17 @@ describe('selfRequest', () => {
 })
 
 describe('selfCall', () => {
+  it('hands a picture over as bytes, with its type and headers', async () => {
+    listener = async (_req, res) => {
+      res.statusCode = 200
+      res.setHeader('Content-Type', 'image/png')
+      res.setHeader('X-Wirebender-Preview', 'locked')
+      res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    }
+    const r = await selfCall(original({ host: 'localhost:3000' }) as never)('GET', '/api/boards/b1/preview.png')
+    expect(r).toEqual({ status: 200, json: null, bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]), contentType: 'image/png', headers: { 'content-type': 'image/png', 'x-wirebender-preview': 'locked' } })
+  })
+
   it('sends the call through the server\'s own handler and reads the JSON answer', async () => {
     const seen: { method?: string, url?: string, auth?: unknown, body?: string | null } = {}
     listener = async (req, res) => {

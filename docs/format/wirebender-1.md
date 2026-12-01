@@ -204,7 +204,7 @@ A reader (the app opening a board, a bundle import, the CLI's `check`) accepts t
 - **A pin that lands outside the grid**: the part's `at` is inside, but its rotation or size puts another pin past column `cols` or row `rows`, or before column 1 or row A.
 - **A class that is not in `netClasses`**, named by a net's `class` or by a rule.
 
-A board stored before these rules still opens and edits as it did. A `PUT` lets through a problem the stored board already has and lists it in the answer's `warnings`; only a new problem is refused. An import with `"lenient": true` beside the `board` skips these rules (the app's Import button and `wirebender import` send it, for files kept from before). The check reports a pin name the footprint lacks as `Unknown pin`. Advisory only: a board that passes these rules can still be wired wrong. Check the board with a meter before powering it.
+A board stored before these rules still opens and edits as it did. A `PUT` lets through a problem the stored board already has and lists it in the answer's `warnings`; only a new problem is refused. Each pin left out counts on its own, so a write that names some of them is accepted. An import with `"lenient": true` beside the `board` skips these rules (the app's Import button and `wirebender import` send it, for files kept from before). The check reports a pin name the footprint lacks as `Unknown pin`. Advisory only: a board that passes these rules can still be wired wrong. Check the board with a meter before powering it.
 
 ## The `revision` field
 

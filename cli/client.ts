@@ -21,8 +21,8 @@ export function configFrom(argv: string[], env: Record<string, string | undefine
   return { url: url.replace(/\/+$/, ''), token }
 }
 
-/** An answer that is JSON, or the bytes of a picture: `json` is then null. */
-export type ApiAnswer = { status: number, json: unknown, bytes?: Uint8Array, contentType?: string }
+/** An answer that is JSON, or the bytes of a picture with its response headers (lower case): `json` is then null. */
+export type ApiAnswer = { status: number, json: unknown, bytes?: Uint8Array, contentType?: string, headers?: Record<string, string> }
 
 export async function apiCall(cfg: ApiConfig, method: string, path: string, body?: unknown): Promise<ApiAnswer> {
   const headers: Record<string, string> = { accept: 'application/json' }
@@ -37,7 +37,7 @@ export async function apiCall(cfg: ApiConfig, method: string, path: string, body
     return { status: 0, json: { error: `Cannot reach ${cfg.url}: ${reason}`.replaceAll(cfg.token ?? '\0', '***') } }
   }
   const contentType = res.headers?.get('content-type') ?? ''
-  if (res.ok && contentType.startsWith('image/')) return { status: res.status, json: null, bytes: new Uint8Array(await res.arrayBuffer()), contentType }
+  if (res.ok && contentType.startsWith('image/')) return { status: res.status, json: null, bytes: new Uint8Array(await res.arrayBuffer()), contentType, headers: Object.fromEntries(res.headers) }
   const text = await res.text()
   let json: unknown = null
   if (text !== '') {

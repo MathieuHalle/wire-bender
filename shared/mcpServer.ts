@@ -12,9 +12,9 @@ export const BOARD_KEY = /^[A-Za-z0-9_-]+$/
 
 /**
  * One API call: what `apiCall` does, with the server and token already bound. A picture (the
- * preview) comes back as `bytes` with its type, `json` null.
+ * preview) comes back as `bytes` with its type and its response headers (lower case), `json` null.
  */
-export type Call = (method: string, path: string, body?: unknown) => Promise<{ status: number, json: unknown, bytes?: Uint8Array, contentType?: string }>
+export type Call = (method: string, path: string, body?: unknown) => Promise<{ status: number, json: unknown, bytes?: Uint8Array, contentType?: string, headers?: Record<string, string> }>
 
 type Content = { type: 'text', text: string } | { type: 'image', data: string, mimeType: string }
 type ToolResult = { content: Content[], isError?: boolean }
@@ -118,9 +118,10 @@ export function createMcpServer(call: Call): McpServer {
       + '`schema: true` adds the JSON Schema (long; rarely needed).',
     inputSchema: { schema: z.boolean().optional().describe('Also return the JSON Schema') }
   }, ({ schema }) => api('GET', `/api/format${schema ? '?schema=1' : ''}`, undefined, (j) => {
-    const f = j as { reference?: string, example?: unknown, exampleNotes?: string[], schema?: unknown }
+    const f = j as { reference?: string, fields?: string[], example?: unknown, exampleNotes?: string[], schema?: unknown }
     const parts = [
       f.reference ?? '',
+      ...(Array.isArray(f.fields) ? [`## Every field (generated from the schema)\n\n${f.fields.join('\n')}`] : []),
       `## Example board\n\n${compactJson(f.example)}\n\n${(f.exampleNotes ?? []).map(n => `- ${n}`).join('\n')}`,
       ...(f.schema ? [`## JSON Schema\n\n${JSON.stringify(f.schema)}`] : [])
     ]
@@ -189,12 +190,16 @@ export function createMcpServer(call: Call): McpServer {
   server.registerTool('get_board_picture', {
     title: 'Look at a board',
     annotations: READ_ONLY,
-    description: 'Step 6. The board as a picture (PNG, the top side as the app draws it), to see what you drew and catch a layout that passes the check but is crowded or confusing. The picture has no text: for exact holes, pin by pin, use get_bench_sheet.',
+    description: 'Step 6. The board as a picture (PNG, the top side as the app draws it), to see what you drew and catch a layout that passes the check but is crowded or confusing. For exact holes, pin by pin, use get_bench_sheet. A board behind a password that is not entered, or too large to draw, gives a sentence saying so and no picture.',
     inputSchema: { board: boardArg }
   }, async ({ board: key }) => {
     const r = await call('GET', `${board(key)}/preview.png`)
     if (r.status < 200 || r.status >= 300) return text(errorText(r.status, r.json), true)
     if (!r.bytes || !r.contentType?.startsWith('image/')) return text('The server sent no picture.', true)
+    // The route says when the picture is not the board (server/utils/previewKind.ts): never shown as if it were.
+    const kind = r.headers?.['x-wirebender-preview']
+    if (kind === 'locked') return text('This board is behind a password that has not been entered, so it cannot be shown or read through this connection. Ask the person to open it by its board id (their own board), or to share it without a password.')
+    if (kind === 'plain') return text('This board is too large to draw as a picture. Use get_bench_sheet and get_board to read it.')
     return {
       content: [
         { type: 'image', data: base64(r.bytes), mimeType: r.contentType.split(';')[0]!.trim() },

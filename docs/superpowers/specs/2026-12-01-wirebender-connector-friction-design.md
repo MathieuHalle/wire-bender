@@ -73,11 +73,17 @@ refused write it could not correct from the error alone.**
   both: it is placed by `at` (lead `a`) and `to` (lead `b`).
 - **`GET /api/format`**: a compact reference written for an assistant (`core/formatGuide.ts`,
   about 120 lines) and one small complete board (a stripboard with a resistor, an LED, a
-  header, a wire, a cut, net classes and a supply rule). A test keeps it in step: every key
-  and enum value of the JSON Schema and every rule title of
-  `docs/format/wirebender-1.md` must appear in it, and the example must be accepted by the
-  strict write rules and check with no error or warning.
-- **The picture** is the existing preview PNG. `Call` (the one way a tool reaches the API)
+  header, a wire, a cut, net classes and a supply rule), and `fields`: one line per field,
+  made from the schema at run time (`parts[].rotation: 0 | 90 | 180 | 270, required`), so
+  that list cannot fall behind. A test compares field by field: the generated list and the
+  two hand-written tables (top level, parts) against the schema, required or optional
+  included; every other field and each of its values must be named in the section that
+  describes its object; every rule title of `docs/format/wirebender-1.md` must be there;
+  and the example must be accepted by the write rules and check with no error or warning.
+- **The picture** is the existing preview PNG. The route names it in a header
+  (`x-wirebender-preview`: `board`, `locked`, `plain`; `server/utils/previewKind.ts`, beside
+  the drawing code, not in it), and for a padlock or a too-large board the tool answers a
+  sentence, never the picture captioned as the board. `Call` (the one way a tool reaches the API)
   now also hands back the bytes of an answer that is a picture; the stdio client and the
   in-process call both do.
 - **The bench text** (`core/bench/text.ts`, from the same `benchModel` as the HTML): cuts,
@@ -116,7 +122,10 @@ reading, the live editor, undo, restore, forks and bundle imports are as lenient
 - Replaced through the API: a problem **the stored board already has** (same part, same
   footprint, same detail) is let through and listed in the answer as `warnings`; only a
   problem the write introduces is refused. So a script can still change such a board, and
-  cannot add a new mistake to it.
+  cannot add a new mistake to it. Each pin left out is a stored problem of its own: a write
+  that names some of them is a better board and goes through. A stored problem is known by
+  the part's ref, its footprint and the pin (not by where the part sits or which net the pin
+  names): moving the part leaves the same problem, never lets a new one through.
 - Imported from a file: strict, unless the request says `"lenient": true`, which the app's
   Import button and `wirebender import` do, so a file a person kept imports as it did.
   The MCP tools never send it.
@@ -124,10 +133,23 @@ reading, the live editor, undo, restore, forks and bundle imports are as lenient
 ### The check
 
 - `overEdge` (warning): `Over the edge: the body of J1 reaches 3.8 mm past the left edge of
-  the board`. Bodies are compared with the board's rectangle (a round board: its circle).
-  Up to 2 mm is let pass: the model's edge is half a pitch past the outer holes, real boards
-  have a little more, and a 5 mm LED or a screw terminal's wire side in the edge row is
-  normal. A body over a cutout or a mounting hole was already `overOpening`.
+  the board`. The body's real shape (a round body, or a part stood on end, is a circle; any
+  other its rectangle) against the board's real outline (its rectangle, a round board's
+  circle, the polygon of a board with cut corners). **Up to 3 mm is let pass.** The number
+  comes from the whole catalogue with each part's pins in the edge rows, at every rotation
+  (`tests/core/overEdge.test.ts` walks it, so a new footprint cannot start warning unseen):
+
+  | Past the edge, mm | Parts |
+  |---|---|
+  | 0 to 1.3 | headers, DIPs, buttons, axial, disc, TO-92, TO-220, the Pico, a screw terminal's ends and wire side |
+  | 1.4 to 1.9 | TO-18, relay SRD, crystals, 5 mm LED (1.6), 6.3 mm electrolytic (1.9) |
+  | 2.1 to 2.7 | JST XH's front (2.1), ESP-01's sides (2.2), trimmer 3362P (2.3), 8 mm electrolytic (2.7) |
+  | **reported** 3.7 to 3.8 | 10 mm electrolytics, a screw terminal with its back to the edge, the Nano's USB end |
+  | **reported** 19 | the ESP-01's antenna end |
+
+  **Not on a breadboard**: nothing is soldered, its plastic reaches past the outer holes, and
+  a module standing over the end is the usual way. A body over a cutout or a mounting hole
+  was already `overOpening`.
 - `leadSpan` (caution): a lying two-lead part whose leads are closer or further than its
   footprint allows, or not on one row or column.
 - `unknownPin` (warning): see above.
@@ -195,7 +217,10 @@ should switch to `partMark` together.
 - **Every pin must be named** (null for none). The editor already writes them all.
 - **A pin outside the grid is refused on write**; a pin on a hole the shape removed stays a
   check error, as the format page says.
-- **`overEdge` is a warning with 2 mm of tolerance**; `leadSpan` is a caution and skips
+- **`overEdge` is a warning with 3 mm of tolerance, and is not raised on a breadboard**;
+  one number for every part, no per-part allowance. A Nano with its USB end over the edge of
+  a soldered board is reported (3.8 mm), though people do it on purpose: the message is true
+  and the owner may prefer an allowance for modules. `leadSpan` is a caution and skips
   standing parts.
 - **`check_board` hides harmless adjacency by default**; the stats line still counts them.
 - **`trash_board` exists** (a token may already trash; the person restores from the Trash),
@@ -254,6 +279,9 @@ looked at, and its bench sheet read.
   without `lenient`); the new findings; the bench text; the tools over the SDK's client in
   memory, and through the real middleware and routes in the remote MCP test (picture,
   bench text, parts, format, a refused write).
+- After review (pull request 6): the over-edge rule on round, cut-corner and breadboard
+  boards and across the catalogue; a partial fix of pins left out; the picture's kind; the
+  format test made structural (it found `side`'s values missing from three places).
 - Tested by hand: the trial above, against `pnpm build` output in local mode on its own
   port and data folder.
 - **Not tested**: the tools from claude.ai or ChatGPT (image content in their clients);

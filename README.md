@@ -287,7 +287,7 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `GET /api/boards/:id/download` | the board as a `.wirebender.json` file |
 | `GET /api/boards/:id/bundle` | the board with its whole history as `<name>.wirebender.zip` (view; one at a time and 6 a minute with the other exports, per account or per address, then `429`) |
 | `GET /api/boards/:id/thumbnail` | an SVG of the top side, for the board lists |
-| `GET /api/boards/:id/preview.png` | the top side as a 1200 × 630 PNG, for link previews (a padlock for a link whose password is not entered) |
+| `GET /api/boards/:id/preview.png` | the top side as a 1200 × 630 PNG, for link previews (a padlock for a link whose password is not entered); the `x-wirebender-preview` header says which picture it is: `board`, `locked`, or `plain` (a board too large to draw) |
 | `GET /api/boards/:id/revisions` | history |
 | `GET /api/boards/:id/revisions/:n` | the board as it was at revision `n` |
 | `POST /api/boards/:id/revisions/:n/restore` | makes revision `n` the board again, as a new revision |
@@ -302,7 +302,7 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `POST /api/boards/:id/sharing/regenerate` | a new share link, `{ link }`; the old one stops working (owner, public mode) |
 | `POST /api/links/:linkId/unlock` | `{ "password" }` opens a password link for this session (public mode; 5 wrong tries per address per 10 minutes, then `429`) |
 | `GET /api/parts` | the parts that can be placed. No query: every family (name, category, ref prefix, footprint ids, pins). `?search=` (words: `8 pin dip`, `resistor`, `7805`) and `?category=` narrow it: up to four matching footprints come back in full, more as families. `?footprint=<id>` is one footprint in full: pin names in order, and for each rotation the pin offsets from `at`, the holes under the body and the room it needs; `404` with the nearest ids for an unknown one |
-| `GET /api/format` | the board format in short (`reference`, Markdown) with one small complete board (`example`, `exampleNotes`); `?schema=1` adds the JSON Schema |
+| `GET /api/format` | the board format in short (`reference`, Markdown), every field with its values and whether it is required (`fields`, made from the schema), and one small complete board (`example`, `exampleNotes`); `?schema=1` adds the JSON Schema |
 | `GET /api/me` | `{ mode, user, limits, providers }`: who is signed in (`id`, `name`, `avatar`, `isAdmin`, `isPremium`, `providers`, `deletedAt`, `isOnlyAdmin`), or `user: null`; `limits` is `{ boards: { count, limit }, storage: { usedBytes, limitBytes } }` (`limit` is `null` in local mode, `storage` is `null` when the server sets no ceiling), or `null` signed out |
 | `PATCH /api/me` | `{ "name" }` sets your display name (1 to 60 characters) |
 | `DELETE /api/me` | deletes your account, restorable for 30 days, and signs you out (public mode; `409` for the only admin) |
@@ -333,7 +333,7 @@ Send a token as `Authorization: Bearer <token>`. Every API write is its own revi
 
 To change a board safely while others may be editing it, `GET` it first and `PUT` with `"baseRevision"` set to the `head` from that `GET`. A `409` means someone changed it in between (live edits still being grouped count). `PUT` answers `{ current }`, the head now; undo, redo and restore answer `{ reason }`. Read the board again, redo the change on it, and send that with the new head; never retry the old body.
 
-**Write rules.** A board written through the API (`PUT`, and `POST /api/boards` with a `board`) must name every pin of every part, by a name its footprint has (`GET /api/parts`), with a net or `null`; no pin may land outside the hole grid; and a class named by a net or a rule must be in `netClasses`. Otherwise the answer is `422 { "errors": [...] }`, each line with the path, the bad value and what is allowed, for example `parts[0].pins: "VCC" is not a pin of U1 (dip8). Its pins are 1, 2, 3, 4, 5, 6, 7, 8.` An unknown footprint id names the nearest ids. A board stored before these rules still opens and edits; a `PUT` lets through a problem the stored board already has (listed as `warnings`) and refuses only a new one. Rotation is clockwise seen from the top, about the part's `at` hole.
+**Write rules.** A board written through the API (`PUT`, and `POST /api/boards` with a `board`) must name every pin of every part, by a name its footprint has (`GET /api/parts`), with a net or `null`; no pin may land outside the hole grid; and a class named by a net or a rule must be in `netClasses`. Otherwise the answer is `422 { "errors": [...] }`, each line with the path, the bad value and what is allowed, for example `parts[0].pins: "VCC" is not a pin of U1 (dip8). Its pins are 1, 2, 3, 4, 5, 6, 7, 8.` An unknown footprint id names the nearest ids. A board stored before these rules still opens and edits; a `PUT` lets through a problem the stored board already has (listed as `warnings`) and refuses only a new one, pin by pin: naming some of the pins such a board left out is accepted. Rotation is clockwise seen from the top, about the part's `at` hole.
 
 Settings › Connections (`/settings/connections`) lists these routes and the errors.
 
@@ -398,7 +398,7 @@ Check results are advisory only. Check the board with a meter before powering it
 | `get_format` | the board format in short, with an example board; `schema: true` adds the JSON Schema (read-only) | `GET /api/format` |
 | `list_boards`, `get_board`, `list_revisions`, `get_revision` | read boards and their history (read-only) | the `GET` routes |
 | `check_board` | the check: the summary, then the findings; harmless adjacency cautions are counted, and listed with `harmless: true` (read-only) | `GET .../check` |
-| `get_board_picture` | the board's top side as a PNG image (read-only) | `GET .../preview.png` |
+| `get_board_picture` | the board's top side as a PNG image; a sentence, not a picture, for a link whose password is not entered or a board too large to draw (read-only) | `GET .../preview.png` |
 | `get_bench_sheet` | the bench sheet as text (read-only) | `GET .../bench?format=json` |
 | `create_board` | a new board, `{ id, head }`: a whole board file (`data`), a `name` and a `preset`, or a `name` with `cols`, `rows`, `type` and an optional `shape` and `copper` | `POST /api/boards` |
 | `replace_board` | the whole board as one revision, with `baseRevision` | `PUT /api/boards/:id` |

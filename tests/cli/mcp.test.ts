@@ -9,7 +9,7 @@ import { createMcpServer, type Call } from '../../cli/mcp'
 const ADVISORY = 'Advisory only. Check the board with a meter before powering it.'
 const repo = path.resolve(__dirname, '../..')
 
-type Reply = { status: number, json: unknown, bytes?: Uint8Array, contentType?: string }
+type Reply = { status: number, json: unknown, bytes?: Uint8Array, contentType?: string, headers?: Record<string, string> }
 type Route = (method: string, path: string, body?: unknown) => Reply
 
 let client: Client | undefined
@@ -190,6 +190,22 @@ describe('mcp server', () => {
       expect(isError(gone), name).toBe(true)
       expect(textOf(gone), name).toBe('not found')
     }
+  })
+
+  it('get_board_picture never shows a padlock or a blank board as the board: the route says what the picture is', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+    const kinds: Record<string, string | undefined> = { locked: 'locked', huge: 'plain', mine: 'board', older: undefined }
+    const { client } = await connect((m, p) => {
+      const kind = kinds[p.split('/')[3]!]
+      return { status: 200, json: null, bytes: png, contentType: 'image/png', headers: { 'content-type': 'image/png', ...(kind ? { 'x-wirebender-preview': kind } : {}) } }
+    })
+    const call = async (board: string) => (await client.callTool({ name: 'get_board_picture', arguments: { board } })) as { content: { type: string, text?: string }[], isError?: boolean }
+    const locked = await call('locked')
+    expect(locked.content).toEqual([{ type: 'text', text: expect.stringMatching(/^This board is behind a password that has not been entered, so it cannot be shown/) }])
+    const huge = await call('huge')
+    expect(huge.content).toEqual([{ type: 'text', text: expect.stringMatching(/^This board is too large to draw as a picture\./) }])
+    // The board itself, and a server from before the header: the picture.
+    for (const board of ['mine', 'older']) expect((await call(board)).content.map(c => c.type), board).toEqual(['image', 'text'])
   })
 
   it('check_board puts the summary first and counts the harmless cautions instead of listing them', async () => {

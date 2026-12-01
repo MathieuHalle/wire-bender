@@ -107,6 +107,19 @@ describe('a board stored before the rules', () => {
     expect(listRevisions(db, id).map(r => r.n)).toEqual([3, 2, 1])
   })
 
+  it('a stored dip8 lacks pins 7 and 8: a PUT that adds only pin 7 goes through, warned about pin 8', () => {
+    const six = { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null }
+    const id = createBoard(db, mk({ name: 'Old', parts: [dip('U1', 'C3', six)] }), 'import', 'Local').id
+    const stored = getBoard(db, id)!.board
+    expect(put(id, { ...stored, parts: [dip('U1', 'C3', { ...six, 7: 'OUT' })] }, 1)).toEqual({
+      status: 200,
+      body: { revision: 2, warnings: ['parts[0].pins: U1 (dip8) leaves out pin 8. Name every pin; use null for a pin that connects to nothing.'] }
+    })
+    expect(put(id, { ...stored, parts: [dip('U1', 'C3', { ...six, 7: 'OUT', 8: null })] }, 2)).toEqual({ status: 200, body: { revision: 3 } })
+    // Once whole, leaving a pin out again is refused.
+    expect(put(id, { ...stored, parts: [dip('U1', 'C3', { ...six, 7: 'OUT' })] }, 3).status).toBe(422)
+  })
+
   it('undo and restore of such a board are never refused', () => {
     const id = oldBoard()
     put(id, { ...getBoard(db, id)!.board, parts: [] }, 1)
@@ -143,7 +156,8 @@ describe('what an assistant learns from', () => {
 
   it('GET /api/format: the reference and the example; the JSON Schema only when asked', () => {
     const short = api.formatResponse(false).body as Record<string, unknown>
-    expect(Object.keys(short)).toEqual(['format', 'reference', 'example', 'exampleNotes', 'advisory'])
+    expect(Object.keys(short)).toEqual(['format', 'reference', 'fields', 'example', 'exampleNotes', 'advisory'])
+    expect(short.fields).toContain('parts[].rotation: 0 | 90 | 180 | 270, required')
     expect(api.createOrImport(db, JSON.stringify({ board: short.example })).status).toBe(200)
     const long = api.formatResponse(true).body as { schema: unknown }
     expect(long.schema).toEqual({ title: 'WireBender board, wirebender/1', ...z.toJSONSchema(boardFileSchema, { io: 'input' }) })
