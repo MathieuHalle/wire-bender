@@ -33,6 +33,9 @@ SVG); there is no `robots.txt`.
   sitemap". A gallery or search inside WireBender stays a non-goal.)*
 - A database column or migration (see "Later: a listed flag").
 - Text in the picture (board name, part refs): see Claude's calls.
+  *(Changed 2026-12-01: the picture is a layout drawing with labels, the board's name and the
+  bottom side's wiring, drawn with a bundled font. See
+  `2026-12-01-wirebender-preview-picture-design.md`.)*
 - Structured data (JSON-LD), per-revision pictures, a picture of the bottom side.
 
 ## Anti-goals
@@ -187,6 +190,8 @@ A sitemap or a gallery needs the owner's consent per board, because "public" was
 - **The picture has no text**: 1200 × 630, the top side on a light grey-green background, no
   board name, part refs or logo. The Docker image has no fonts; bundling one adds a font file
   and its licence. The name is in the title beside the picture in every link preview.
+  *(Changed 2026-12-01: overruled by `2026-12-01-wirebender-preview-picture-design.md`. One
+  font file is bundled, with its licence; the padlock and the plain picture still hold no text.)*
 - **The description** names the board type, size in holes and mm, the number of parts and the
   six most common kinds, and counts trails and wires. It leaves out the owner's name (it would
   put a person's name in search results) and the check's findings (advisory only: a preview
