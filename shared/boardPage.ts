@@ -21,7 +21,7 @@ export type BoardPageInfo
     url: string
     /** The PNG preview, absolute. */
     image: string
-    /** False: `noindex` (an edit link). */
+    /** True for a view link: search engines may index it. False: `noindex` (an edit link). */
     index: boolean
     boardLine: string
     /** The first parts, one line each, and how many more there are. */

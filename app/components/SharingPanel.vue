@@ -79,7 +79,7 @@ const LABEL: Record<Visibility, string> = { view: 'View', edit: 'Edit', private:
 /** Private is offered with premium, or when the board is private already (kept after premium lapsed). */
 const privateAllowed = computed(() => !!sharing.value && (sharing.value.canUsePremium || sharing.value.visibility === 'private'))
 const items = computed(() => [
-  { value: 'view', label: 'View', description: 'Anyone with the link can look, check and download.' },
+  { value: 'view', label: 'View', description: 'Anyone with the link can look, check and download. The board may appear in search engines.' },
   { value: 'edit', label: 'Edit', description: 'Anyone signed in with the link can edit. Signed-out visitors can look.' },
   { value: 'private', label: 'Private', description: 'Only you. The link does not open.', disabled: !privateAllowed.value }
 ])
@@ -210,6 +210,9 @@ function accessOf(p: Person, v: Visibility): string {
           </span>
         </template>
       </URadioGroup>
+      <p class="text-xs text-muted">
+        A board anyone can view may appear in search engines. A private board or a link with a password does not.
+      </p>
 
       <div
         v-if="sharing.hasPassword"

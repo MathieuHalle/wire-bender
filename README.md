@@ -104,7 +104,7 @@ The admin switch makes another account an admin, with the same powers as you. Th
 
 Every board has a share link, `<WIREBENDER_URL>/b/<link id>`. The owner chooses who it admits in the board's **Sharing** tab (the **Share** button opens it):
 
-- **View**: anyone with the link can look (both sides, 3D, findings, bench sheet, download).
+- **View**: anyone with the link can look (both sides, 3D, findings, bench sheet, download). The board may appear in search engines (see below).
 - **Edit**: signed-in visitors can edit live. A signed-out visitor can look, but must sign in to edit.
 - **Private**: the link is off. Only the owner sees the board.
 
@@ -118,7 +118,9 @@ The Sharing tab also lists the signed-in people who opened the link: what the li
 
 A share link pasted into a forum or a chat shows the board's name, a one-line description (board type, size, the kinds of parts) and a picture of its top side (`/api/boards/<link id>/preview.png`, 1200 × 630). The page itself carries the same text, the parts list and a link to the bench sheet without JavaScript. A link with a password shows a padlock and `Password-protected board`, nothing of the board; a private board's link is a `404`.
 
-Nothing lists boards: there is no gallery and no sitemap, and `/robots.txt` keeps crawlers out of the API and the app's own pages. Every board page is marked `noindex`, so search engines do not list boards even when a link was posted publicly; the link's title, description and picture still show where it is pasted.
+**A board anyone can view may appear in search engines.** A new board starts as **View**, so this holds for every board until its owner changes it. The page of a View link without a password can be indexed, and `/sitemap.xml` (named in `/robots.txt`) lists those pages, newest change first: `<WIREBENDER_URL>/b/<link id>` with the time of the board's last change, for boards that have at least one part, are not in the trash and whose owner is neither suspended nor deleted. It holds at most 50,000 boards (past that, the ones changed longest ago are left out) and is made again every 5 minutes.
+
+A private board and a link with a password do not appear: a private board's page is a `404`, and a password link's page is marked `noindex` and is not in the sitemap. An Edit link's page is `noindex` too, and never in the sitemap, so a search result never hands out a link that edits. Making a board private, giving its link a password or trashing it takes it out of the sitemap within 5 minutes and its page stops being indexable at once; a search engine drops its copy when it next visits, which can take days. **New link** makes the address a search engine knows a `404`. There is no gallery or search in WireBender itself. `/robots.txt` keeps crawlers out of the API and the app's own pages; in local mode it keeps them out of everything, and there is no sitemap (`404`).
 
 Boards opened by someone else's link are listed under **Shared with me**. A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
 

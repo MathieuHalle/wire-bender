@@ -59,6 +59,10 @@ using it like the owner does to see a board on screen and print build instructio
 - Email of any kind: no email sign-in link, no notifications, no password reset (there
   are no passwords to reset, except share-link passwords, which the owner of the board sets).
 - A public gallery or search of boards. Public means "anyone with the link can view".
+  *(Overruled in part, owner, 2026-12-01: "Every public board will be indexed so they show
+  up on search engines." View links without a password are indexable and listed in
+  `/sitemap.xml`; see the public board pages spec, "Indexing and the sitemap". WireBender's
+  own gallery or search stays a non-goal.)*
 - Comments, chat, or per-hole annotations.
 - Teams or organisations; sharing a board with named accounts (sharing is by link only).
 - A static, server-less build (the old milestone 4 plan; dropped).
@@ -366,6 +370,10 @@ Each step gets its own implementation plan in `docs/superpowers/plans/`.
 - **Revisions grouped** per action and per author within ~2 s.
 - **Trash 30 days; 14 daily backups.**
 - **Public = unlisted**: viewable by link, never listed or searchable.
+  **Overruled (owner, 2026-12-01):** every public board is indexed. A board whose link lets
+  anyone view it without a password may appear in search engines and is in `/sitemap.xml`
+  (public board pages spec, "Indexing and the sitemap"). Private boards, password links and
+  edit links stay out.
 - **One share link per board**, regenerable.
 - **Token limits** as listed in §9 (the owner said: same as the user, except account
   deletion "or sensible actions"; this is the list of sensible ones).

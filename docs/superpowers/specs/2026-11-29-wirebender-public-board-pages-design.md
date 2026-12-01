@@ -29,6 +29,8 @@ SVG); there is no `robots.txt`.
 
 - A sitemap, a gallery, a search, or any listing of users' boards (service spec §2). Public
   still means "anyone with the link".
+  *(Changed 2026-12-01: there is a sitemap, and view links are indexed. See "Indexing and the
+  sitemap". A gallery or search inside WireBender stays a non-goal.)*
 - A database column or migration (see "Later: a listed flag").
 - Text in the picture (board name, part refs): see Claude's calls.
 - Structured data (JSON-LD), per-revision pictures, a picture of the bottom side.
@@ -82,8 +84,70 @@ max-age=300`; everything else `private, no-cache`.
 `/api/boards/*/preview.png` (Twitter and Facebook will not show a picture `robots.txt` blocks)
 and disallows `/api/`, `/auth/`, `/_ws/`, `/settings`, `/account`, `/boards`, `/login`,
 `/logout`, `/pair` and `/setup`. In local mode it disallows everything. No `Sitemap` line.
+*(Changed 2026-12-01: public mode ends with `Sitemap: <WIREBENDER_URL>/sitemap.xml`.)*
+
+## Indexing and the sitemap (owner, 2026-12-01)
+
+The owner's decision: "Every public board will be indexed so they show up on search engines."
+It overrules service spec §13 ("Public = unlisted: viewable by link, never listed or
+searchable"), that spec's non-goal about search, and the 2026-11-30 ruling below that turned
+indexing off. The `INDEX_VIEW_LINKS` constant is gone: there is no switch.
+
+**Indexable** (no `noindex`): the page of a board whose link gives **View** and has no
+password, asked for by its link id. The table above is in force again as written. Everything
+else is `noindex` as before: an edit link (a search result must never hand out a link that
+edits), a link with a password (entered or not), a board id address, a private, trashed or
+unknown board (404), and every in-app page.
+
+**`/sitemap.xml`** (`server/utils/sitemap.ts`, `server/routes/sitemap.xml.ts`), public mode
+only (local mode: 404, and `robots.txt` disallows everything there). It lists
+`<WIREBENDER_URL>/b/<link id>` with `<lastmod>` (the board's `updatedAt`, which a sharing
+change does not move) for every board where all of this holds:
+
+- the link gives View (`visibility = 'view'`) and has no password;
+- the board is not in the trash;
+- its owner's account exists and is neither suspended nor deleted (a deletion waiting out its
+  30 days counts as deleted, as it does for the link itself);
+- it has at least one part. The test is on the stored text: boards are stored as compact JSON
+  with one `parts` key, so a board without parts holds exactly `"parts":[]` and SQLite's
+  `instr` finds it without parsing a board or handing one to JavaScript. A board with trails
+  or wires but no part counts as empty. Were a board ever stored in another spelling, it
+  would be listed although empty, never the reverse. An empty board's page is still
+  indexable when someone links to it; it is only left out of the sitemap.
+
+Newest change first, at most 50,000 (the protocol's limit for one file). **Past 50,000 the
+boards changed longest ago are left out** of the sitemap; their pages stay indexable. A
+sitemap index with several files is the next step when a server gets there. It is one query
+(boards joined to their owners), kept in memory for 5 minutes and sent with
+`Cache-Control: public, max-age=300`.
+
+**View and edit links are one address.** A board has one link id and one visibility
+(`boards.link_id`, `boards.visibility`), not a link per role. The sitemap query reads only
+rows whose visibility is `view` and selects only the link id and the last change, so it can
+emit neither an edit link nor a board id. But a view link that was indexed becomes an edit
+link, at the same address, when its owner picks Edit: from then its page is `noindex` and it
+is out of the sitemap, and a search engine drops it at its next visit. Until then the search
+result leads to a page where a signed-in visitor can edit. "New link" ends that at once.
+
+**Dropping out.** Making a board private, giving the link a password, setting it to Edit,
+trashing it, or its owner being suspended or deleted: the page answers as it did before this
+change (404 or `noindex`) from the next request, and the board leaves the sitemap at the
+next refresh (5 minutes at most, plus 5 for a cache that kept the file).
+
+**Every board starts indexable.** A new board's visibility is `view` (the schema's default)
+and Private and passwords need premium, so a free account's boards with a part are all in
+the sitemap, shared or not, including boards made before this change. The Sharing tab says
+so: View reads "Anyone with the link can look, check and download. The board may appear in
+search engines.", and under the choices: "A board anyone can view may appear in search
+engines. A private board or a link with a password does not."
+
+**The "listed" flag below is no longer needed for this**: it was the owner's consent per
+board, and the owner decided for all public boards. No column, no migration.
 
 ## Later: a "listed" flag (proposal, not built)
+
+*(2026-12-01: not needed for the sitemap any more; see "Indexing and the sitemap". Kept as
+written, in case a gallery ever wants per-board consent.)*
 
 A sitemap or a gallery needs the owner's consent per board, because "public" was promised as
 "anyone with the link". Proposal:
@@ -109,6 +173,8 @@ A sitemap or a gallery needs the owner's consent per board, because "public" was
   default until the "listed" flag exists.
   **Overruled (owner, 2026-11-30): the constant is `false`.** Every board page is `noindex`
   until the "listed" flag exists; service spec §13 stands.
+  **Overruled again (owner, 2026-12-01): every public board is indexed.** View links are
+  indexable, there is a sitemap, and the constant is removed. See "Indexing and the sitemap".
 - **Edit links are never indexable**: a search result would hand every signed-in stranger a
   link that edits the board. They still get a title, description and picture for chats.
 - **A board id never gets link metadata**, even for its owner: only the owner can open that

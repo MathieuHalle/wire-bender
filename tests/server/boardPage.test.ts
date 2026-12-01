@@ -14,7 +14,7 @@ import { gate, publicGate } from '../../server/utils/access'
 import { signIn } from '../../server/utils/accounts'
 import * as api from '../../server/utils/api'
 import { unlockEntry } from '../../server/utils/boardAccess'
-import { boardPageInfo, boardPageKey, INDEX_VIEW_LINKS, MAX_PAGE_PARTS } from '../../server/utils/boardPage'
+import { boardPageInfo, boardPageKey, MAX_PAGE_PARTS } from '../../server/utils/boardPage'
 import { getBoardRow } from '../../server/utils/boards'
 import { trashBoard } from '../../server/utils/lifecycle'
 import { LOCKED_SVG, MAX_PREVIEW_HOLES, PLAIN_SVG, previewBoard, previewSvg, renderPng, resetPreviews } from '../../server/utils/preview'
@@ -75,14 +75,14 @@ const png = (r: api.ApiResult): Buffer => {
 }
 
 describe('boardPageInfo', () => {
-  it('a view link: the board in words, its link and picture by link id; indexable only when INDEX_VIEW_LINKS is on', () => {
+  it('a view link: the board in words, its link and picture by link id; indexable', () => {
     const b = adaBoard()
     const info = boardPageInfo(db, { key: b.linkId, who: ANON }, BASE)
-    // Off (owner, 2026-11-30): no board page is indexable until a board can be listed on purpose.
-    expect(INDEX_VIEW_LINKS).toBe(false)
-    expect(boardHead(info).meta).toContainEqual({ name: 'robots', content: 'noindex' })
+    // Owner, 2026-12-01: every public board is indexed, so a view link carries no robots tag.
+    expect(boardHead(info).meta.some(m => 'name' in m && m.name === 'robots')).toBe(false)
+    expect(boardPageInfo(db, { key: b.linkId, who: user('Bob') }, BASE)).toMatchObject({ kind: 'shared', index: true })
     expect(info).toMatchObject({
-      kind: 'shared', name: NAME, index: INDEX_VIEW_LINKS,
+      kind: 'shared', name: NAME, index: true,
       url: `${BASE}/b/${b.linkId}`,
       image: `${BASE}/api/boards/${b.linkId}/preview.png?v=1`,
       bench: `/api/boards/${b.linkId}/bench`,
@@ -176,6 +176,25 @@ describe('boardPageInfo', () => {
     expect(boardPageInfo(db, req, BASE).kind).toBe('shared')
     db.update(boards).set({ visibility: 'private' }).where(eq(boards.id, b.id)).run()
     expect(boardPageInfo(db, req, BASE)).toEqual({ kind: 'missing' })
+  })
+
+  it('an indexable board stops being indexable at once: made private, given a password, trashed, or set to Edit', () => {
+    const noindex = { name: 'robots', content: 'noindex' }
+    const changes: [string, (b: ReturnType<typeof adaBoard>) => void, string][] = [
+      ['private', b => db.update(boards).set({ visibility: 'private' }).where(eq(boards.id, b.id)).run(), 'missing'],
+      ['password', b => db.update(boards).set({ passwordHash: 'h:pw' }).where(eq(boards.id, b.id)).run(), 'locked'],
+      ['trashed', b => void trashBoard(db, { key: b.id, who: b.owner }), 'missing'],
+      ['edit', b => db.update(boards).set({ visibility: 'edit' }).where(eq(boards.id, b.id)).run(), 'shared']
+    ]
+    for (const [what, change, kind] of changes) {
+      const b = adaBoard({}, `Ada-${what}`)
+      const req = { key: b.linkId, who: ANON }
+      expect(boardHead(boardPageInfo(db, req, BASE)).meta, what).not.toContainEqual(noindex)
+      change(b)
+      const after = boardPageInfo(db, req, BASE)
+      expect(after.kind, what).toBe(kind)
+      expect(boardHead(after).meta, what).toContainEqual(noindex)
+    }
   })
 
   it('lists at most MAX_PAGE_PARTS parts and counts the rest', () => {
@@ -299,25 +318,32 @@ describe('previewBoard', () => {
 
 describe('robots.txt', () => {
   it('public mode: pages and preview pictures allowed; the API, sign-in and the app\'s own pages are not', () => {
-    const lines = robotsTxt('public').split('\n')
+    const lines = robotsTxt('public', BASE).split('\n')
     expect(lines[0]).toBe('User-agent: *')
     for (const p of ['/api/', '/auth/', '/oauth/', '/mcp', '/_ws/', '/settings', '/account', '/boards', '/login', '/logout', '/pair', '/setup']) expect(lines).toContain(`Disallow: ${p}`)
     // The picture's Allow comes before the API's Disallow, for readers that take the first match.
     expect(lines.indexOf('Allow: /api/boards/*/preview.png')).toBe(1)
-    // No rule's prefix covers a board page or the front page, and nothing lists boards.
+    // No rule's prefix covers a board page, the front page or the sitemap.
     const rules = lines.filter(l => l.startsWith('Disallow: ')).map(l => l.slice('Disallow: '.length))
-    for (const page of ['/', '/b/3f0c8a52-0000-4000-8000-000000000000']) expect(rules.some(r => page.startsWith(r))).toBe(false)
-    expect(robotsTxt('public')).not.toMatch(/sitemap/i)
-    expect(robotsTxt('public').endsWith('\n')).toBe(true)
+    for (const page of ['/', '/b/3f0c8a52-0000-4000-8000-000000000000', '/sitemap.xml']) expect(rules.some(r => page.startsWith(r))).toBe(false)
+    // The sitemap by its full address, once, after a blank line (it belongs to no user-agent group).
+    expect(lines.filter(l => /^sitemap:/i.test(l))).toEqual([`Sitemap: ${BASE}/sitemap.xml`])
+    expect(lines[lines.indexOf(`Sitemap: ${BASE}/sitemap.xml`) - 1]).toBe('')
+    expect(robotsTxt('public', BASE).endsWith('\n')).toBe(true)
   })
 
-  it('local mode: nothing is for crawlers', () => {
+  it('local mode: nothing is for crawlers, and no sitemap', () => {
     expect(robotsTxt('local')).toBe('User-agent: *\nDisallow: /\n')
+    expect(robotsTxt('local', BASE)).toBe('User-agent: *\nDisallow: /\n')
   })
 
   it('is served to anyone: signed out, a session waiting for its restore, an unpaired device', () => {
     expect(publicGate('GET', '/robots.txt', false)).toBe('pass')
     expect(publicGate('GET', '/robots.txt', false, true)).toBe('pass')
     expect(gate('GET', '/robots.txt', false)).toBe('pass')
+    // The sitemap too (in local mode its route answers 404).
+    expect(publicGate('GET', '/sitemap.xml', false)).toBe('pass')
+    expect(publicGate('GET', '/sitemap.xml', false, true)).toBe('pass')
+    expect(gate('GET', '/sitemap.xml', false)).toBe('pass')
   })
 })
