@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest'
 import { presetBoard } from '~core/boardPresets'
 import { FOOTPRINTS } from '~core/footprints'
 import type { BoardFile } from '~core/schema'
-import { boardPreviewSvg, FONT_FAMILY, printable, textWidth } from '../../export/previewSvg'
+import { holeMm, parseHole } from '~core/holes'
+import { boardPreviewSvg, FONT_FAMILY, MAX_LABELS, MAX_PREVIEW_OPENINGS, MAX_PREVIEW_PARTS, MAX_PREVIEW_POINTS, previewDrawable, printable, TEXT_MAX, textWidth } from '../../export/previewSvg'
 import { FONT_FILE, fontMetrics, METRICS_FILE, metricsSource } from '../../tools/fontMetrics'
 import { axial, breadboard400, mk, trail } from '../core/helpers'
 
@@ -216,6 +217,164 @@ describe('the preview drawing', () => {
       const fills = y1 - y0 > 630 - 64 - 60 || x1 - x0 > 1200 - 60
       expect(fills || scale === 48, board.name).toBe(true)
     }
+  })
+})
+
+describe('where things are drawn', () => {
+  const xy = (name: string) => holeMm(parseHole(name), 2.54)
+  /** The group of part X1, and a point of it turned as its `rotate(deg cx cy)` turns it. */
+  const drawn = (p: object) => {
+    const svg = boardPreviewSvg(mk({ parts: [p as BoardFile['parts'][number]] }))
+    const inner = /<g data-part="X1"[^>]*>(.*?)<\/g><(?:rect|circle)/.exec(svg)![1]!
+    const t = /rotate\(([-\d.]+) ([-\d.]+) ([-\d.]+)\)/.exec(inner)!
+    const [deg, cx, cy] = [Number(t[1]), Number(t[2]), Number(t[3])]
+    const turn = (x: number, y: number) => {
+      const r = (deg * Math.PI) / 180
+      return { x: cx + (x - cx) * Math.cos(r) - (y - cy) * Math.sin(r), y: cy + (x - cx) * Math.sin(r) + (y - cy) * Math.cos(r) }
+    }
+    return { inner, turn }
+  }
+  const dist = (p: { x: number, y: number }, hole: string) => Math.hypot(p.x - xy(hole).x, p.y - xy(hole).y)
+  /** Lead a at `at`, lead b at `to`: left to right, right to left, downward, upward. */
+  const ways: [string, string][] = [['C2', 'C6'], ['C6', 'C2'], ['B4', 'F4'], ['F4', 'B4']]
+
+  it('a cut is drawn at its hole', () => {
+    const svg = boardPreviewSvg(mk({ board: { cols: 10, rows: 4, strips: rows(10, 4) }, cuts: ['B5', 'D9'] }))
+    for (const name of ['B5', 'D9']) {
+      const c = new RegExp(`<g data-cut="${name}"><circle cx="([-\\d.]+)" cy="([-\\d.]+)"`).exec(svg)!
+      expect({ x: Number(c[1]), y: Number(c[2]) }, name).toEqual(xy(name))
+    }
+    expect(xy('B5')).toEqual({ x: 10.16, y: 2.54 })
+  })
+
+  it('a diode\'s band is at lead b (the cathode), whichever way the diode lies', () => {
+    for (const [at, to] of ways) {
+      const { inner, turn } = drawn(part('X1', 'axial', at, { to, value: '1N4001' }))
+      const band = [...inner.matchAll(/<rect x="([-\d.]+)" y="([-\d.]+)" width="([-\d.]+)" height="([-\d.]+)"/g)][1]!.slice(1).map(Number)
+      const centre = turn(band[0]! + band[2]! / 2, band[1]! + band[3]! / 2)
+      expect(dist(centre, to), `${at}>${to}`).toBeLessThan(dist(centre, at) - 3)
+    }
+  })
+
+  it('an LED\'s flat and an electrolytic\'s minus stripe are at lead b', () => {
+    for (const footprint of ['led-5mm', 'cap-elec-8x12']) {
+      const span = FOOTPRINTS[footprint]!.twoLead!.minSpan
+      for (const [at, to] of [['C2', `C${2 + span}`], [`C${2 + span}`, 'C2'], ['B4', `${String.fromCharCode(66 + span)}4`], [`${String.fromCharCode(66 + span)}4`, 'B4']] as [string, string][]) {
+        const { inner, turn } = drawn(part('X1', footprint, at, { to }))
+        // The mark's path starts and ends on its chord: the flat itself, the stripe's inner edge.
+        const m = /<path d="M([-\d.]+) ([-\d.]+)A[^"]* ([-\d.]+) ([-\d.]+)Z"/.exec(inner)!
+        const chord = turn((Number(m[1]) + Number(m[3])) / 2, (Number(m[2]) + Number(m[4])) / 2)
+        expect(dist(chord, to), `${footprint} ${at}>${to}`).toBeLessThan(dist(chord, at))
+      }
+    }
+  })
+
+  it('a bottom-side trail and wire run between their holes as seen from the top: not mirrored', () => {
+    const svg = boardPreviewSvg(mk({
+      board: { cols: 12, rows: 6 },
+      trails: [trail('T1', ['B3', 'B9', 'E9'], 'bottom')],
+      wires: [wire('W1', 'bottom', ['A2', 'A5'])]
+    }))
+    const d = (attr: string) => new RegExp(`${attr}[^>]*><path d="([^"]+)"`).exec(svg)![1]
+    expect(d('data-trail="T1"')).toBe('M5.08 2.54L20.32 2.54L20.32 10.16')
+    expect(d('data-wire="W1"')).toBe('M2.54 0L10.16 0')
+    expect([xy('B3'), xy('B9'), xy('E9')]).toEqual([{ x: 5.08, y: 2.54 }, { x: 20.32, y: 2.54 }, { x: 20.32, y: 10.16 }])
+  })
+})
+
+describe('a hostile board costs no more than a plain one', () => {
+  /** Milliseconds `f` takes, and what it gives. Each is under 20 ms on the machine this was written on. */
+  const timed = <T>(f: () => T): { ms: number, out: T } => {
+    const t = performance.now()
+    const out = f()
+    return { ms: performance.now() - t, out }
+  }
+  const LIMIT = 500
+
+  it('an 80,000-character name', () => {
+    const board = mk({ name: 'W'.repeat(80_000) })
+    const { ms, out } = timed(() => boardPreviewSvg(board))
+    expect(ms).toBeLessThan(LIMIT)
+    expect(out.length).toBeLessThan(40_000)
+  })
+
+  it('a 40,000-character value in the parts list, and one of 80,000 spaces', () => {
+    for (const value of ['k'.repeat(40_000), `${' '.repeat(80_000)}(`, `10k${' '.repeat(80_000)}`, '('.repeat(80_000)]) {
+      const board = mk({ board: { cols: 8, rows: 20 }, parts: [part('R1', 'axial', 'B2', { to: 'B6', value })] })
+      const tall = timed(() => boardPreviewSvg(board))
+      expect(tall.ms, value.slice(0, 5)).toBeLessThan(LIMIT)
+      expect(tall.out).toContain('data-list=')
+      const wide = timed(() => boardPreviewSvg({ ...board, board: { ...board.board, cols: 30, rows: 8 } }))
+      expect(wide.ms, value.slice(0, 5)).toBeLessThan(LIMIT)
+    }
+  })
+
+  it('no text of the board is read past its first 200 characters', () => {
+    const long = `${'a'.repeat(TEXT_MAX)}QQQ`
+    const svg = boardPreviewSvg(mk({
+      name: long, board: { cols: 8, rows: 20 },
+      parts: [{ ...part(long, 'axial', 'B2', { to: 'B6', value: long, label: long }) }],
+      trails: [trail(long, ['A1', 'A5'])], wires: [wire(`w${long}`, 'top', ['D1', 'D5'])]
+    }))
+    expect(svg).not.toContain('Q')
+    // A long reference does not push the board out of the frame.
+    expect(Number(/translate\(([-\d.]+) /.exec(svg)![1])).toBeGreaterThan(0)
+    expect(printable(long)).toHaveLength(TEXT_MAX)
+  })
+
+  it('20,000 overlapping parts: too many to draw, said in one pass; the most it draws stay quick', () => {
+    const pile = (count: number) => Array.from({ length: count }, (_, i) => part(`R${i}`, 'axial', 'B2', { to: 'B6', value: '10k' }))
+    const huge = { ...mk({ board: { cols: 30, rows: 8 } }), parts: pile(20_000) as BoardFile['parts'] }
+    const said = timed(() => previewDrawable(huge))
+    expect(said.out).toBe(false)
+    expect(said.ms).toBeLessThan(50)
+    // Drawn all the same, it draws no more than the limit.
+    const forced = timed(() => boardPreviewSvg(huge))
+    expect(forced.ms).toBeLessThan(LIMIT)
+    expect(count(forced.out, /data-part=/g)).toBe(MAX_PREVIEW_PARTS)
+
+    const most = { ...huge, parts: pile(MAX_PREVIEW_PARTS) as BoardFile['parts'] }
+    expect(previewDrawable(most)).toBe(true)
+    const { ms, out } = timed(() => boardPreviewSvg(most))
+    expect(ms).toBeLessThan(LIMIT)
+    expect(count(out, /data-label=/g)).toBe(MAX_LABELS)
+  })
+
+  it('the most parts, each of 40 pins, with the most copper: still quick', () => {
+    const base = mk({ board: { cols: 130, rows: 150, type: 'two-sided' } })
+    const board: BoardFile = {
+      ...base,
+      parts: Array.from({ length: MAX_PREVIEW_PARTS }, (_, i) => part(`U${i}`, 'dip40-wide', `${'ABCDEFGH'[i % 8]}${1 + (i % 120)}`, { value: 'x'.repeat(TEXT_MAX) })) as BoardFile['parts'],
+      wires: Array.from({ length: MAX_PREVIEW_POINTS / 2 }, (_, i) => wire(`W${i}`, 'top', ['A1', `A${2 + (i % 100)}`]))
+    }
+    expect(previewDrawable(board)).toBe(true)
+    expect(timed(() => boardPreviewSvg(board)).ms).toBeLessThan(LIMIT)
+  })
+
+  it('too much copper or too many openings is not drawable either', () => {
+    const base = mk()
+    expect(previewDrawable(base)).toBe(true)
+    expect(previewDrawable({ ...base, wires: [{ ...wire('W1', 'top', ['A1', 'A2']), bareSegments: Array.from({ length: MAX_PREVIEW_POINTS }, (_, i) => i) }] })).toBe(false)
+    expect(previewDrawable({ ...base, trails: Array.from({ length: MAX_PREVIEW_POINTS / 2 + 1 }, (_, i) => trail(`T${i}`, ['A1', 'A2'])) })).toBe(false)
+    expect(previewDrawable({ ...base, cuts: Array.from({ length: MAX_PREVIEW_POINTS + 1 }, () => 'A1') })).toBe(false)
+    expect(previewDrawable({ ...base, board: { ...base.board, blocked: [{ holes: Array.from({ length: MAX_PREVIEW_POINTS + 1 }, () => 'A1'), reason: 'x' }] } })).toBe(false)
+    const holes = (k: number) => Array.from({ length: k }, () => ({ x: 5, y: 5, diameterMm: 3 }))
+    expect(previewDrawable({ ...base, board: { ...base.board, mountingHoles: holes(MAX_PREVIEW_OPENINGS) } })).toBe(true)
+    expect(previewDrawable({ ...base, board: { ...base.board, mountingHoles: holes(MAX_PREVIEW_OPENINGS + 1) } })).toBe(false)
+  })
+
+  it('the drawing holds no element that could make a renderer read a file or run anything', () => {
+    const evil = '<image href="/etc/passwd"/><use href="x#y"/><script>1</script><foreignObject/>'
+    const svg = boardPreviewSvg(mk({
+      name: evil, board: { cols: 8, rows: 20 },
+      parts: [{ ...part(evil, 'axial', 'B2', { to: 'B6', value: evil, label: evil }) }],
+      trails: [trail(evil, ['A1', 'A5'])], wires: [wire(`w${evil}`, 'top', ['D1', 'D5'])]
+    }))
+    expect(svg).not.toMatch(/<\s*(image|feImage|use|foreignObject|script|style|a)\b/i)
+    expect(svg).not.toMatch(/\bhref\s*=\s*"/)
+    expect(svg).toContain('&lt;image href=')
+    // Only these elements are ever written.
+    expect([...new Set([...svg.matchAll(/<([a-zA-Z]+)\b/g)].map(m => m[1]))].sort()).toEqual(['circle', 'g', 'line', 'path', 'rect', 'svg', 'text'])
   })
 })
 

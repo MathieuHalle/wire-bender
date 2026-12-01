@@ -1,7 +1,7 @@
 // What a board's page and its preview picture may give away (spec 2026-11-29 public board
 // pages): only a link anyone may view without a password shows the board. A private board, a
 // trashed one, a locked link and a board id asked for by a stranger show nothing of it.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
@@ -17,9 +17,13 @@ import { unlockEntry } from '../../server/utils/boardAccess'
 import { boardPageInfo, boardPageKey, MAX_PAGE_PARTS } from '../../server/utils/boardPage'
 import { getBoardRow } from '../../server/utils/boards'
 import { trashBoard } from '../../server/utils/lifecycle'
-import { LOCKED_SVG, MAX_PREVIEW_HOLES, PLAIN_SVG, PREVIEW_FONT, previewBoard, previewSvg, renderPng, resetPreviews, usePreviewFont } from '../../server/utils/preview'
+import { LOCKED_SVG, MAX_PREVIEW_HOLES, PLAIN_SVG, closePreviewFont, PREVIEW_FONT, previewBoard, previewSvg, renderPng, resetPreviews, usePreviewFont } from '../../server/utils/preview'
 import { robotsTxt } from '../../server/utils/robots'
 import type { Who } from '../../server/utils/who'
+import { MAX_PREVIEW_PARTS, MAX_PREVIEW_POINTS } from '../../export/previewSvg'
+
+/** The font's bytes, from the repository. */
+const FONT = () => readFileSync(path.resolve(__dirname, '../../server/assets', PREVIEW_FONT))
 
 const fixture = JSON.parse(readFileSync(path.resolve(__dirname, '../fixtures/channel-board-2.json'), 'utf8')) as BoardFile
 /** A name and a part value found nowhere else: any trace of them is a leak. */
@@ -37,6 +41,8 @@ beforeEach(() => {
   resetPreviews()
 })
 afterEach(() => {
+  // The font's copy in the temporary folder goes with each test.
+  closePreviewFont()
   db.$client.close()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -243,8 +249,76 @@ describe('previewBoard', () => {
     // Without the font there is no picture, rather than one whose labels are missing.
     usePreviewFont(() => new Uint8Array())
     await expect(renderPng(svg)).rejects.toThrow('the preview font is missing')
-    usePreviewFont(() => readFileSync(path.resolve(__dirname, '../../server/assets', PREVIEW_FONT)))
+    usePreviewFont(FONT)
     expect((await renderPng(svg)).equals(drawn)).toBe(true)
+  })
+
+  it('the font\'s copy on disk may vanish: it is written again, and no picture goes without its text', async () => {
+    const copies = () => readdirSync(os.tmpdir()).filter(f => f.startsWith('wirebender-font-')).map(f => path.join(os.tmpdir(), f))
+    const before = copies()
+    usePreviewFont(FONT)
+    const svg = previewSvg(secret)
+    const first = await renderPng(svg)
+    const mine = copies().filter(f => !before.includes(f))
+    expect(mine).toHaveLength(1)
+    // The file deleted, then its whole folder, then the file cut short: the same picture each time.
+    const file = path.join(mine[0]!, path.basename(PREVIEW_FONT))
+    rmSync(file)
+    expect((await renderPng(svg)).equals(first)).toBe(true)
+    rmSync(mine[0]!, { recursive: true })
+    expect((await renderPng(svg)).equals(first)).toBe(true)
+    writeFileSync(file, 'cut short')
+    expect((await renderPng(svg)).equals(first)).toBe(true)
+    expect(readFileSync(file).equals(FONT())).toBe(true)
+    // Through the route: a vanished copy does not put a text-less picture in the cache.
+    const b = adaBoard()
+    rmSync(mine[0]!, { recursive: true })
+    expect(png(await previewBoard(db, { key: b.id, who: b.owner })).equals(first)).toBe(true)
+    // Put away, nothing is left behind.
+    closePreviewFont()
+    expect(copies()).toEqual(before)
+  })
+
+  it('bytes that draw no text give no picture: nothing is kept, and the next asker gets the real one', async () => {
+    const b = adaBoard()
+    const req = { key: b.linkId, who: ANON }
+    for (const bad of [new Uint8Array(), new Uint8Array(2000), new TextEncoder().encode('not a font')]) {
+      usePreviewFont(() => bad)
+      await expect(previewBoard(db, req)).rejects.toThrow(/the preview font (is missing|draws no text)/)
+      // The padlock and the plain picture are not served either: nothing is rendered without the proof.
+      await expect(renderPng(PLAIN_SVG)).rejects.toThrow(/the preview font/)
+    }
+    usePreviewFont(FONT)
+    const good = await previewBoard(db, req)
+    expect(good.status).toBe(200)
+    expect(png(good).equals(await renderPng(previewSvg(secret)))).toBe(true)
+    // It was rendered now, not taken from a cache the failures filled.
+    expect(resetPreviews()).toBe(4)
+  })
+
+  it('refuses to render an SVG holding an image, a reference, a script or a stylesheet', async () => {
+    const wrap = (inner: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">${inner}</svg>`
+    for (const inner of ['<image href="/etc/hostname"/>', '< image href="x"/>', '<IMAGE href="x"/>', '<use href="x.svg#a"/>', '<foreignObject/>', '<script/>', '<style>@import url(x)</style>', '<filter><feImage href="x"/></filter>']) {
+      await expect(renderPng(wrap(inner)), inner).rejects.toThrow('holds an element it must not')
+    }
+    // Text that only spells one is escaped by the drawing, and is drawn.
+    const named = previewSvg({ ...secret, name: '<image href="/etc/hostname"/> href=x' })
+    expect(named).toContain('&lt;image href=')
+    expect((await renderPng(named)).length).toBeGreaterThan(1000)
+  })
+
+  it('a board with too many parts or too much copper gets the plain picture, at once', async () => {
+    const plain = await renderPng(PLAIN_SVG)
+    const many: BoardFile = { ...fixture, parts: Array.from({ length: MAX_PREVIEW_PARTS + 1 }, (_, i) => ({ ...fixture.parts[0]!, ref: `X${i}` })) }
+    const wired: BoardFile = { ...fixture, wires: [{ id: 'W', kind: 'laid', side: 'bottom', points: ['A1', 'A2'], bareSegments: Array.from({ length: MAX_PREVIEW_POINTS + 1 }, () => 0), joints: [] }] }
+    for (const board of [many, wired]) {
+      expect(previewSvg(board)).toBe(PLAIN_SVG)
+      const b = adaBoard({}, `Owner${board.parts.length}`)
+      db.update(boards).set({ current: JSON.stringify(board) }).where(eq(boards.id, b.id)).run()
+      const t = performance.now()
+      expect(png(await previewBoard(db, { key: b.linkId, who: ANON })).equals(plain)).toBe(true)
+      expect(performance.now() - t).toBeLessThan(500)
+    }
   })
 
   it('a view link: a 1200 × 630 PNG anyone may cache, the same for every asker', async () => {

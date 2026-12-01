@@ -72,11 +72,45 @@ generated from the font file by `tools/fontMetrics.ts`; a test regenerates it an
 part's body when it fits there, else on a free spot beside it; the value is added only where
 there is room. Characters the font does not hold are left out of the caption.
 
-**The font** is read once by `server/utils/preview.ts` and handed to resvg by path
-(`fontFiles`, with `loadSystemFonts: false`). The file lives in `server/assets/fonts/`, which
-Nitro bundles into the built server (`assets:server`); a server plugin reads it from there, and
-because resvg wants a path, the bytes are written once to a file in the system's temporary
-folder. Outside Nitro (tests, scripts) the file is read from the repository.
+**The font** lives in `server/assets/fonts/`, which Nitro bundles into the built server
+(`assets:server`); a server plugin reads it from there. Outside Nitro (tests, scripts) the file
+is read from the repository. resvg's Node build takes a font by path only (`fontFiles`; an
+option it does not know, such as the browser build's `fontBuffers`, makes it drop every option
+and read the system's fonts, which is how that was found out), so the bytes are written to a
+copy in the system's temporary folder, with `loadSystemFonts: false`. That copy is not trusted
+to last:
+
+- before each render it is checked (there, a file, the right size) and written again if not;
+- after the render it must still be the same file, or the render is thrown away and done once
+  more, then refused;
+- when the font is first loaded, a probe is rendered with and without a word of text and the two
+  must differ: bytes that are not a font fail there, and nothing is rendered without that proof;
+- a failed render is never kept: the cache only takes pictures that came out of the above;
+- the copy is removed when the process ends.
+
+**A ceiling on the work** (the picture is built on the server's one thread, for anyone with the
+link). A board past any of these gets the plain picture, as a very large board already did, decided
+in one pass over the board before anything is drawn:
+
+| What | Limit |
+|---|---|
+| holes (`cols × rows`) | 20,000 (unchanged) |
+| parts | 500 |
+| trail and wire points, joints, bare segments, solder bridges, folded legs, cuts and blocked holes, together | 5,000 |
+| cutouts and mounting holes, together | 100 |
+
+Inside the drawing: at most the first 200 UTF-16 units of any text are read (the name, a
+reference, a value, a label, an id), before any measuring; fitting a text to a width is one pass
+over it; a value loses its bracketed part with `indexOf`, not a regular expression; at most the
+150 largest parts get a label on the board (the rest are drawn, and listed), a reference on the
+board is cut to 12 characters, and a label only looks at the obstacles near its part. Checked for
+the same kind of cost and found linear: the holes, the strips and their cuts, trails, wires (bare
+segments through a set), bridges, folds, blocked holes, the parts list, the escaping. Holes ×
+openings is 20,000 × 100 at most.
+
+**The renderer is given nothing to fetch.** Every text is escaped, so a board cannot write an
+element; `renderPng` also refuses any SVG holding `image`, `feImage`, `use`, `foreignObject`,
+`script` or `style` (resvg does open a local file named by an `<image>`, and has no switch for it).
 
 **The look version** goes from `v2` to `v3`: every cached picture and every ETag changes.
 
@@ -125,5 +159,12 @@ folder. Outside Nitro (tests, scripts) the file is read from the repository.
   bottom trails and wires present and marked as the bottom's; a breadboard's rails and channel;
   cutouts and mounting holes; each part kind's mark; labels and the caption; escaping; the
   frame for a tiny and a large board; the metrics table against the font file.
+- The same file, for position and cost: a cut at its hole's coordinates; the diode band, the
+  LED's flat and the electrolytic's stripe at lead b in four directions; a bottom trail between
+  its holes' top-view coordinates; an 80,000-character name, a 40,000-character value, 80,000
+  spaces and 20,000 overlapping parts each under 500 ms (measured here: 11 ms, 1 ms, under
+  1 ms, 38 ms); the only elements ever written.
 - `tests/server/boardPage.test.ts`: the privacy cases unchanged; the padlock and the plain
-  picture hold no text; the board's picture renders with the bundled font only.
+  picture hold no text; the board's picture renders with the bundled font only; the font's copy
+  deleted, its folder deleted, the file cut short; bytes that are not a font; a forbidden
+  element; a board past the limits; no temporary folder left behind.

@@ -42,6 +42,10 @@ const LABEL_MIN = 17
 const LABEL_MAX = 30
 /** A value longer than this is left to the parts list. */
 const VALUE_MAX = 10
+/** A reference on the board is cut to this many characters (the parts list has it whole). */
+const REF_MAX = 12
+/** No label reaches further from its part than this many times its text size (22 characters and a gap). */
+const LABEL_REACH = 16
 
 const STRIP_FILL = '#e3bc8b'
 const STRIP_EDGE = '#c99a63'
@@ -65,9 +69,51 @@ for (const run of WIDTH_RUNS) for (let i = 1; i < run.length; i++) WIDTHS.set(ru
 /** Greek letters the font holds only as their signs: Ω as the ohm sign, μ as the micro sign. */
 const SIGNS: Record<string, string> = { Ω: '\u2126', μ: '\u00b5' }
 
-/** `s` with the characters the font does not hold left out, and its white space tidied. */
+/**
+ * The most of any text of the board that is ever read, in UTF-16 units: the name, a part's
+ * reference, value and label, an id. The picture cannot show more, and nothing here (measuring,
+ * fitting, a regex) then costs more than this, whatever the board says.
+ */
+export const TEXT_MAX = 200
+/** A board with more parts, or more copper and marks, gets the plain picture (`previewDrawable`). */
+export const MAX_PREVIEW_PARTS = 500
+/** Trail and wire points, joints, bare segments, bridges, folded legs, cuts and blocked holes, together. */
+export const MAX_PREVIEW_POINTS = 5000
+/** Cutouts and mounting holes, together: every hole is tested against each. */
+export const MAX_PREVIEW_OPENINGS = 100
+/** Parts that get a label on the board, largest first; the rest are drawn without one. */
+export const MAX_LABELS = 150
+
+const clip = (s: string | undefined): string => (s ?? '').slice(0, TEXT_MAX)
+
+/**
+ * True when the board is small enough to draw: its parts, its copper and its openings are each
+ * under their limit. One pass over the board, no drawing. (The number of holes is the caller's.)
+ */
+export function previewDrawable(board: BoardFile): boolean {
+  if (board.parts.length > MAX_PREVIEW_PARTS) return false
+  if ((board.board.cutouts?.length ?? 0) + (board.board.mountingHoles?.length ?? 0) > MAX_PREVIEW_OPENINGS) return false
+  let points = board.solderBridges.length + board.legFolds.length + (board.cuts?.length ?? 0)
+  for (const t of board.trails) points += t.points.length + t.joints.length
+  for (const w of board.wires) points += w.points.length + w.joints.length + w.bareSegments.length
+  for (const z of board.board.blocked) points += z.holes.length
+  return points <= MAX_PREVIEW_POINTS
+}
+
+/** `s` (its first `TEXT_MAX` units) with the characters the font does not hold left out, and its white space tidied. */
 export function printable(s: string): string {
-  return [...s.replace(/\s+/g, ' ')].map(c => SIGNS[c] ?? c).filter(c => WIDTHS.has(c.codePointAt(0)!)).join('').replace(/ {2,}/g, ' ').trim()
+  const out: string[] = []
+  let space = false
+  for (const raw of clip(s)) {
+    const c = SIGNS[raw] ?? raw
+    if (c.trim() === '') space = out.length > 0
+    else if (WIDTHS.has(c.codePointAt(0)!)) {
+      if (space) out.push(' ')
+      space = false
+      out.push(c)
+    }
+  }
+  return out.join('')
 }
 
 /** The width of printable text at `size`, in the unit of `size`. */
@@ -82,13 +128,17 @@ const ELLIPSIS = WIDTHS.has(0x2026) ? '…' : '...'
 /** `s` cut to fit `max`, ending in an ellipsis when it was cut; '' when not even that fits. */
 function fitText(s: string, size: number, max: number): string {
   if (textWidth(s, size) <= max) return s
-  const chars = [...s]
-  while (chars.length > 0) {
-    chars.pop()
-    const cut = `${chars.join('').trimEnd()}${ELLIPSIS}`
-    if (textWidth(cut, size) <= max) return chars.length ? cut : ''
+  // One pass: the longest start of `s` that fits with the ellipsis after it.
+  const room = max - textWidth(ELLIPSIS, size)
+  let w = 0
+  let kept = ''
+  for (const c of s) {
+    w += textWidth(c, size)
+    if (w > room) break
+    kept += c
   }
-  return ''
+  kept = kept.trimEnd()
+  return kept ? `${kept}${ELLIPSIS}` : ''
 }
 
 const byRef = new Intl.Collator('en', { numeric: true })
@@ -339,7 +389,9 @@ function drawPart(pp: PlacedPart, pitch: number): Drawn {
 
 /** A part's value as a label: without what is said in brackets; '' when too long to sit on a board. */
 function shortValue(value: string | undefined): string {
-  const v = printable((value ?? '').replace(/\s*\(.*$/, ''))
+  const text = clip(value)
+  const bracket = text.indexOf('(')
+  const v = printable(bracket < 0 ? text : text.slice(0, bracket))
   return [...v].length <= VALUE_MAX ? v : ''
 }
 
@@ -369,8 +421,9 @@ function placeLabels(parts: Drawn[], obstacles: Box[], cuts: Box[], limit: Box, 
     return { box: { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 }, svg: `<g data-label="${esc(d.pp.part.ref)}">${svg}</g>` }
   }
 
-  for (const d of [...parts].sort((a, b) => (b.box.x1 - b.box.x0) * (b.box.y1 - b.box.y0) - (a.box.x1 - a.box.x0) * (a.box.y1 - a.box.y0))) {
-    const ref = printable(d.pp.part.ref)
+  const area = (d: Drawn) => (d.box.x1 - d.box.x0) * (d.box.y1 - d.box.y0)
+  for (const d of [...parts].sort((a, b) => area(b) - area(a)).slice(0, MAX_LABELS)) {
+    const ref = [...printable(d.pp.part.ref)].slice(0, REF_MAX).join('')
     if (!ref) continue
     const value = values ? shortValue(d.pp.part.value) : ''
     const own = d.keep
@@ -381,7 +434,9 @@ function placeLabels(parts: Drawn[], obstacles: Box[], cuts: Box[], limit: Box, 
     const inner: Box = d.round
       ? { x0: c.x - bw * 0.42, y0: c.y - bh * 0.3, x1: c.x + bw * 0.42, y1: c.y + bh * 0.3 }
       : grown(d.box, -0.25)
-    const free = (b: Box) => inside(b, limit) && !obstacles.some(o => hits(o, b)) && !placed.some(l => hits(grown(l.box, 0.2), b))
+    // Only what lies near the part can be in a label's way: one pass over the obstacles per part.
+    const near = obstacles.filter(o => hits(o, grown(d.box, size * LABEL_REACH)))
+    const free = (b: Box) => inside(b, limit) && !near.some(o => hits(o, b)) && !placed.some(l => hits(grown(l.box, 0.2), b))
 
     /** Inside the body: the centre, then the spots clear of the part's own pins. */
     const within = (lines: { ref?: string, value?: string }[]): Label | null => {
@@ -442,8 +497,10 @@ export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1
   const breadboard = isBreadboard(b)
   const stripboard = isStripboard(b)
 
+  // Every text of the board is read through `clip`: parts here, the name and the ids below.
+  const boardParts = board.parts.slice(0, MAX_PREVIEW_PARTS).map(x => ({ ...x, ref: clip(x.ref), ...(x.value === undefined ? {} : { value: clip(x.value) }), ...(x.label === undefined ? {} : { label: clip(x.label) }) }))
   const parts: Drawn[] = []
-  for (const part of board.parts) {
+  for (const part of boardParts) {
     try {
       parts.push(drawPart(placePart(part), p))
     } catch {
@@ -465,7 +522,7 @@ export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1
   const scale = Math.min(areaW / ew, areaH / eh, MAX_PX_PER_MM)
 
   // The parts list, when the board leaves room beside it.
-  const listed = [...board.parts].sort((x, y) => byRef.compare(x.ref, y.ref))
+  const listed = [...boardParts].sort((x, y) => byRef.compare(x.ref, y.ref))
     .map(x => ({ ref: printable(x.ref), value: printable(x.value ?? '') })).filter(x => x.ref)
   const spare = areaW - ew * scale - LIST_GAP
   let list = ''
@@ -475,7 +532,8 @@ export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1
     const cols = listed.length > perCol && spare >= 2 * LIST_MIN + LIST_GAP / 2 ? 2 : 1
     const colW = Math.min((spare - (cols - 1) * (LIST_GAP / 2)) / cols, LIST_COLUMN)
     const room = cols * perCol
-    const shown = listed.length > room ? listed.slice(0, room - 1) : listed
+    // A reference takes at most half its column; the value gets the rest.
+    const shown = (listed.length > room ? listed.slice(0, room - 1) : listed).map(x => ({ ...x, ref: fitText(x.ref, LIST_FONT, colW / 2) })).filter(x => x.ref)
     const refW = Math.max(...shown.map(x => textWidth(x.ref, LIST_FONT))) + 12
     const rows = shown.map(x => ({ ref: x.ref, value: fitText(x.value, LIST_FONT, colW - refW) }))
     const more = listed.length - shown.length
@@ -560,7 +618,7 @@ export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1
     const pts = t.points.map(at)
     const ends = [...new Map([t.points[0]!, t.points[t.points.length - 1]!, ...t.joints].map(h => [h, at(h)])).values()]
     const top = side === 'top'
-    return `<g data-trail="${esc(t.id)}" data-side="${side}"${top ? '' : ' opacity="0.7"'}>`
+    return `<g data-trail="${esc(clip(t.id))}" data-side="${side}"${top ? '' : ' opacity="0.7"'}>`
       + (top ? poly(pts, `fill="none" stroke="#5a3513" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"`) : '')
       + poly(pts, `fill="none" stroke="${COPPER}" stroke-width="0.95" stroke-linecap="round" stroke-linejoin="round"`)
       + ends.map(c => blob(c, COPPER, top ? ` stroke="#5a3513" stroke-width="0.15"` : '')).join('') + '</g>'
@@ -572,11 +630,12 @@ export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1
     const color = safeColor(w.color, INSULATED_FALLBACK)
     const top = side === 'top'
     const ends = [pts[0]!, pts[pts.length - 1]!]
+    const bare = new Set(w.bareSegments)
     let run: string
     if (w.kind === 'flying') {
       run = line(ends[0]!, ends[1]!, `stroke="${color}" stroke-width="0.7" stroke-dasharray="1.6 0.8" stroke-linecap="round"`)
     } else if (top) {
-      run = pts.slice(0, -1).map((a, i) => (w.bareSegments.includes(i)
+      run = pts.slice(0, -1).map((a, i) => (bare.has(i)
         ? line(a, pts[i + 1]!, `stroke="#b0b8bc" stroke-width="0.6" stroke-linecap="round"`)
         : line(a, pts[i + 1]!, `stroke="${INK}" stroke-opacity="0.7" stroke-width="1.5" stroke-linecap="round"`) + line(a, pts[i + 1]!, `stroke="${color}" stroke-width="1.15" stroke-linecap="round"`))).join('')
     } else {
@@ -584,13 +643,13 @@ export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1
       run = poly(pts, `fill="none" stroke="${color}" stroke-width="0.9" stroke-dasharray="1.5 0.9" stroke-linejoin="round"`)
     }
     const dots = [...ends, ...(w.kind === 'laid' ? w.joints.map(at) : [])].map(c => circle(c, top ? 0.85 : 0.75, `fill="${color}" stroke="${top ? '#ffffff' : color}" stroke-width="0.22"`)).join('')
-    return `<g data-wire="${esc(w.id)}" data-side="${side}"${top ? '' : ' opacity="0.7"'}>${run}${dots}</g>`
+    return `<g data-wire="${esc(clip(w.id))}" data-side="${side}"${top ? '' : ' opacity="0.7"'}>${run}${dots}</g>`
   })
   const leadHole = new Map<string, Hole>()
   for (const d of parts) for (const pin of d.pp.pins) leadHole.set(`${d.pp.part.ref}.${pin.name}`, pin.hole)
   through.push(trails('bottom'), bridges('bottom'), each(board.legFolds, (f) => {
     const from = leadHole.get(f.lead)
-    return from ? line(pt(from), at(f.to), `data-fold="${esc(f.lead)}" stroke="#7c868c" stroke-opacity="0.75" stroke-width="0.7" stroke-linecap="round"`) : ''
+    return from ? line(pt(from), at(f.to), `data-fold="${esc(clip(f.lead))}" stroke="#7c868c" stroke-opacity="0.75" stroke-width="0.7" stroke-linecap="round"`) : ''
   }), wires('bottom'))
   // A two-sided board's pads lie under the copper seen through it; the holes are drilled through both.
   const holes = existingHoles(b).map(pt)
