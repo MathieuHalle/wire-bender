@@ -1,5 +1,5 @@
 // The limits a server's settings choose (guard rails spec): the board cap of non-premium
-// accounts, the storage ceiling per account, and what `GET /api/me` says about both.
+// accounts, the storage ceiling per account (by account kind), and what `GET /api/me` says about both.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -13,7 +13,7 @@ import * as api from '../../server/utils/api'
 import { commitRevision, createBoard, getBoardRow } from '../../server/utils/boards'
 import { exportAll, exportBundle, importBundle, resetExportRate } from '../../server/utils/bundles'
 import { createRefusal, deleteBoardForGood, fork, resetCreateRate, restoreAccount, trashBoard, untrashBoard, withCreateLimit } from '../../server/utils/lifecycle'
-import { DEFAULT_RATE, MB, accountBytes, accountLimits, boardCount, boardLimitOf, limitSettings, storageFull, storageRefusal } from '../../server/utils/limits'
+import { DEFAULT_RATE, MB, accountBytes, accountLimits, boardCount, boardLimitOf, limitSettings, storageFull, storageLimitOf, storageRefusal } from '../../server/utils/limits'
 import type { Who } from '../../server/utils/who'
 
 let dir: string
@@ -60,16 +60,35 @@ const boardLimit = (n: number, premium = false) =>
 
 describe('the limit settings', () => {
   it('unset: the built-in board limits, no storage ceiling, the default rates', () => {
-    expect(limitSettings({})).toEqual({ maxBoards: 200, premiumMaxBoards: 2000, maxStorageBytes: null, rate: { all: 600, writes: 120, signIn: 20 } })
+    expect(limitSettings({})).toEqual({ maxBoards: 200, premiumMaxBoards: 2000, maxStorageBytes: null, premiumMaxStorageBytes: null, rate: { all: 600, writes: 120, signIn: 20 } })
     expect(DEFAULT_RATE).toEqual({ all: 600, writes: 120, signIn: 20 })
     // An empty value (a line left blank in .env) is unset.
-    expect(limitSettings({ WIREBENDER_MAX_BOARDS: '', WIREBENDER_MAX_STORAGE_MB: ' ' })).toEqual(limitSettings({}))
+    expect(limitSettings({ WIREBENDER_MAX_BOARDS: '', WIREBENDER_MAX_STORAGE_MB: ' ', WIREBENDER_MAX_STORAGE_MB_PREMIUM: '' })).toEqual(limitSettings({}))
   })
 
   it('each setting is read', () => {
     expect(limitSettings({
       WIREBENDER_MAX_BOARDS: '3', WIREBENDER_MAX_STORAGE_MB: '50', WIREBENDER_RATE_LIMIT: '1000', WIREBENDER_RATE_LIMIT_WRITES: '60', WIREBENDER_RATE_LIMIT_SIGN_IN: '5'
-    })).toEqual({ maxBoards: 3, premiumMaxBoards: 2000, maxStorageBytes: 50 * MB, rate: { all: 1000, writes: 60, signIn: 5 } })
+    })).toEqual({ maxBoards: 3, premiumMaxBoards: 2000, maxStorageBytes: 50 * MB, premiumMaxStorageBytes: 50 * MB, rate: { all: 1000, writes: 60, signIn: 5 } })
+    expect(limitSettings({ WIREBENDER_MAX_STORAGE_MB: '50', WIREBENDER_MAX_STORAGE_MB_PREMIUM: '1000' })).toMatchObject({ maxStorageBytes: 50 * MB, premiumMaxStorageBytes: 1000 * MB })
+  })
+
+  it('the storage ceiling by account kind: one setting for everyone, a second for premium accounts', () => {
+    // Nothing set: no ceiling for anyone.
+    expect(storageLimitOf(false, {})).toBeNull()
+    expect(storageLimitOf(true, {})).toBeNull()
+    // Only WIREBENDER_MAX_STORAGE_MB, as before there was a second setting: everyone's ceiling.
+    expect(storageLimitOf(false, { WIREBENDER_MAX_STORAGE_MB: '50' })).toBe(50 * MB)
+    expect(storageLimitOf(true, { WIREBENDER_MAX_STORAGE_MB: '50' })).toBe(50 * MB)
+    expect(storageLimitOf(true, { WIREBENDER_MAX_STORAGE_MB: '50', WIREBENDER_MAX_STORAGE_MB_PREMIUM: ' ' })).toBe(50 * MB)
+    // Both: each kind has its own.
+    const both = { WIREBENDER_MAX_STORAGE_MB: '50', WIREBENDER_MAX_STORAGE_MB_PREMIUM: '1000' }
+    expect(storageLimitOf(false, both)).toBe(50 * MB)
+    expect(storageLimitOf(true, both)).toBe(1000 * MB)
+    // A premium account never has less than a non-premium one.
+    const smaller = { WIREBENDER_MAX_STORAGE_MB: '50', WIREBENDER_MAX_STORAGE_MB_PREMIUM: '10' }
+    expect(storageLimitOf(false, smaller)).toBe(50 * MB)
+    expect(storageLimitOf(true, smaller)).toBe(50 * MB)
   })
 
   it('a premium account may own 2000 boards, or the setting if it is larger', () => {
@@ -89,6 +108,14 @@ describe('the limit settings', () => {
       expect(() => limitSettings({ WIREBENDER_MAX_BOARDS: bad })).toThrow(`WIREBENDER_MAX_BOARDS must be a whole number, 0 or more; this is not: ${bad}`)
     }
     expect(() => limitSettings({ WIREBENDER_MAX_STORAGE_MB: '0' })).toThrow('WIREBENDER_MAX_STORAGE_MB must be a whole number, 1 or more; this is not: 0')
+    for (const bad of ['0', '-1', '1.5', 'lots', '1000MB']) {
+      expect(() => limitSettings({ WIREBENDER_MAX_STORAGE_MB: '50', WIREBENDER_MAX_STORAGE_MB_PREMIUM: bad }))
+        .toThrow(`WIREBENDER_MAX_STORAGE_MB_PREMIUM must be a whole number, 1 or more; this is not: ${bad}`)
+    }
+    // The premium ceiling alone would hold premium accounts and nobody else.
+    expect(() => limitSettings({ WIREBENDER_MAX_STORAGE_MB_PREMIUM: '1000' }))
+      .toThrow('WIREBENDER_MAX_STORAGE_MB_PREMIUM needs WIREBENDER_MAX_STORAGE_MB too: the ceiling of non-premium accounts')
+    expect(() => limitSettings({ WIREBENDER_MAX_STORAGE_MB: '', WIREBENDER_MAX_STORAGE_MB_PREMIUM: '1000' })).toThrow('needs WIREBENDER_MAX_STORAGE_MB too')
     expect(() => limitSettings({ WIREBENDER_RATE_LIMIT: 'off' })).toThrow('WIREBENDER_RATE_LIMIT must be a whole number, 0 or more; this is not: off')
     expect(() => limitSettings({ WIREBENDER_RATE_LIMIT_WRITES: '-5' })).toThrow('WIREBENDER_RATE_LIMIT_WRITES')
     expect(() => limitSettings({ WIREBENDER_RATE_LIMIT_SIGN_IN: 'x' })).toThrow('WIREBENDER_RATE_LIMIT_SIGN_IN')
@@ -224,7 +251,7 @@ describe('the storage ceiling per account (WIREBENDER_MAX_STORAGE_MB)', () => {
     for (let i = 0; i < mb * 2 - 1; i++) commitRevision(db, id, { board: big(500_000), author: 'x', how: 'edit' })
     return id
   }
-  const full = (who: User) => ({ status: 403, body: { error: storageFull(accountBytes(db, who.userId), MB) } })
+  const full = (who: User, mb = 1) => ({ status: 403, body: { error: storageFull(accountBytes(db, who.userId), mb * MB) } })
 
   beforeEach(() => {
     vi.stubEnv('WIREBENDER_MAX_STORAGE_MB', '1')
@@ -298,12 +325,95 @@ describe('the storage ceiling per account (WIREBENDER_MAX_STORAGE_MB)', () => {
     expect(create(ada).status).toBe(200)
   })
 
-  it('holds for premium accounts too, never for the local user', () => {
+  it('holds for premium accounts too with no premium setting, never for the local user', () => {
     const pam = user('Pam', true)
     fill(pam, 1)
     fill(LOCAL, 1)
     expect(create(pam)).toEqual(full(pam))
     expect(create(LOCAL).status).toBe(200)
+  })
+
+  describe('with a larger ceiling for premium accounts (WIREBENDER_MAX_STORAGE_MB_PREMIUM)', () => {
+    beforeEach(() => {
+      vi.stubEnv('WIREBENDER_MAX_STORAGE_MB_PREMIUM', '3')
+    })
+
+    it('each kind is held to its own ceiling, by every route that makes a board', () => {
+      const ada = user('Ada')
+      const pam = user('Pam', true)
+      fill(ada, 1)
+      const pams = fill(pam, 1)
+      // Both store just over 1 MB: past the non-premium ceiling, well under the premium one.
+      expect(create(ada)).toEqual(full(ada))
+      expect(storageRefusal(db, pam)).toBeNull()
+      expect(createRefusal(db, pam)).toBeNull()
+      expect(create(pam).status).toBe(200)
+      expect(createEmpty(pam).status).toBe(200)
+      // A copy of Pam's 1 MB history fits once (about 2 MB of 3), not twice.
+      const zip = bundleOf(pams, pam)
+      expect(importAs(pam, zip).status).toBe(201)
+      expect(accountBytes(db, pam.userId)).toBeLessThan(3 * MB)
+      const refused = full(pam, 3)
+      expect(refused.body.error).toMatch(/^Storage limit reached \(2\.\d of 3\.0 MB\)\./)
+      expect(importAs(pam, zip)).toEqual(refused)
+      // At the premium ceiling, nothing new is made.
+      fill(pam, 1)
+      expect(accountBytes(db, pam.userId)).toBeGreaterThan(3 * MB)
+      const atCeiling = full(pam, 3)
+      expect(createRefusal(db, pam)).toEqual(atCeiling)
+      expect(create(pam)).toEqual(atCeiling)
+      expect(createEmpty(pam)).toEqual(atCeiling)
+      expect(fork(db, { key: pams, who: pam })).toEqual(atCeiling)
+    })
+
+    it('an account that loses premium over the smaller ceiling keeps everything and makes no new board', () => {
+      const pam = user('Pam', true)
+      const id = fill(pam, 2)
+      expect(create(pam).status).toBe(200)
+      const before = owned(pam)
+      db.update(users).set({ isPremium: 0 }).where(eq(users.id, pam.userId)).run()
+      const now: User = { ...pam, isPremium: false }
+      const key = { key: id, who: now }
+      // Told the non-premium ceiling, by every route.
+      const refused = full(now)
+      expect(refused.body.error).toMatch(/^Storage limit reached \(2\.\d of 1\.0 MB\)\. Your boards still work\./)
+      expect(createRefusal(db, now)).toEqual(refused)
+      expect(create(now)).toEqual(refused)
+      expect(createEmpty(now)).toEqual(refused)
+      expect(fork(db, key)).toEqual(refused)
+      const bob = user('Bob')
+      expect(importAs(now, bundleOf(boardsOf(bob, 1)[0]!, bob))).toEqual(refused)
+      expect(owned(pam)).toBe(before)
+      // Everything it has still opens, edits, exports, and can be trashed, restored and deleted.
+      const head = getBoardRow(db, id)!.head
+      expect(api.getBoardResponse(db, key).status).toBe(200)
+      expect(api.putBoard(db, key, JSON.stringify({ board: big(400_000), baseRevision: head }))).toEqual({ status: 200, body: { revision: head + 1 } })
+      expect(api.undoBoard(db, key).status).toBe(200)
+      expect(api.restoreRevision(db, key, '1').status).toBe(200)
+      expect(api.renameBoard(db, key, JSON.stringify({ name: 'Kept' })).status).toBe(200)
+      expect(api.downloadBoard(db, key).status).toBe(200)
+      expect(exportBundle(db, key).status).toBe(200)
+      expect(Object.keys(exportAll(db, pam.userId)).length).toBeGreaterThan(0)
+      expect(trashBoard(db, key).status).toBe(200)
+      expect(untrashBoard(db, key)).toEqual({ status: 200, body: { trashedAt: null } })
+      expect(trashBoard(db, key).status).toBe(200)
+      expect(deleteBoardForGood(db, key, JSON.stringify({ confirm: 'Kept' })).status).toBe(200)
+      // Under the smaller ceiling again: it makes boards as any non-premium account.
+      expect(accountBytes(db, pam.userId)).toBeLessThan(MB)
+      expect(create(now).status).toBe(200)
+    })
+
+    it('an account that gains premium has the larger ceiling at once', () => {
+      const ada = user('Ada')
+      fill(ada, 1)
+      expect(create(ada)).toEqual(full(ada))
+      expect(create({ ...ada, isPremium: true }).status).toBe(200)
+    })
+
+    it('the local user is still held to neither', () => {
+      fill(LOCAL, 4)
+      expect(create(LOCAL).status).toBe(200)
+    })
   })
 
   it('a board\'s storage is its owner\'s, whoever edits it through an edit link', () => {
@@ -341,9 +451,28 @@ describe('GET /api/me limits', () => {
     expect(accountBytes(db, ada.userId)).toBeGreaterThan(40_000)
   })
 
+  it('the ceiling shown is the one for the account\'s kind, for a deleted account waiting for its restore too', () => {
+    const pam = user('Pam', true)
+    boardsOf(pam, 1)
+    const usedBytes = accountBytes(db, pam.userId)
+    const env = { WIREBENDER_MAX_STORAGE_MB: '50', WIREBENDER_MAX_STORAGE_MB_PREMIUM: '1000' }
+    expect(accountLimits(db, state(pam), env)?.storage).toEqual({ usedBytes, limitBytes: 1000 * MB })
+    // Premium lost: the smaller ceiling, the same bytes.
+    expect(accountLimits(db, state({ ...pam, isPremium: false }), env)?.storage).toEqual({ usedBytes, limitBytes: 50 * MB })
+    expect(meBody(db, 'public', state(pam), ['github'], env).limits?.storage).toEqual({ usedBytes, limitBytes: 1000 * MB })
+    // Only the first setting: one ceiling for both kinds, as before.
+    const one = { WIREBENDER_MAX_STORAGE_MB: '50' }
+    expect(accountLimits(db, state(pam), one)?.storage?.limitBytes).toBe(50 * MB)
+    expect(accountLimits(db, state({ ...pam, isPremium: false }), one)?.storage?.limitBytes).toBe(50 * MB)
+    db.update(users).set({ deletedAt: 5 }).where(eq(users.id, pam.userId)).run()
+    const row = db.select().from(users).where(eq(users.id, pam.userId)).get()!
+    const waiting = { who: { kind: 'anonymous' as const }, account: row, pendingDeletion: true }
+    expect(accountLimits(db, waiting, env)?.storage?.limitBytes).toBe(1000 * MB)
+  })
+
   it('the local user has no limits; nobody signed in has none to show', () => {
     boardsOf(LOCAL, 2)
-    const env = { WIREBENDER_MAX_BOARDS: '1', WIREBENDER_MAX_STORAGE_MB: '1' }
+    const env = { WIREBENDER_MAX_BOARDS: '1', WIREBENDER_MAX_STORAGE_MB: '1', WIREBENDER_MAX_STORAGE_MB_PREMIUM: '2' }
     expect(accountLimits(db, state(LOCAL), env)).toEqual({ boards: { count: 2, limit: null }, storage: null })
     expect(accountLimits(db, state({ kind: 'anonymous' }), env)).toBeNull()
   })

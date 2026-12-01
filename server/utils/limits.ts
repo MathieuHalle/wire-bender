@@ -1,6 +1,7 @@
 // The limits a server's settings choose (guard rails spec, 2026-11-29): how many boards a
-// non-premium account may own, how much one account may store, and the request rates. All of
-// them hold for signed-in accounts in public mode only; the local user has none.
+// non-premium account may own, how much one account may store (one ceiling for non-premium
+// accounts, one for premium accounts), and the request rates. All of them hold for signed-in
+// accounts in public mode only; the local user has none.
 //
 // Storage is measured, never kept in a counter: the bytes of every board the account owns
 // (`boards.current`) and of every revision of those boards (`revisions.board`, a full copy
@@ -23,6 +24,7 @@ export const MB = 1_000_000
 export const LIMIT_ENV = {
   boards: 'WIREBENDER_MAX_BOARDS',
   storage: 'WIREBENDER_MAX_STORAGE_MB',
+  premiumStorage: 'WIREBENDER_MAX_STORAGE_MB_PREMIUM',
   rate: 'WIREBENDER_RATE_LIMIT',
   writes: 'WIREBENDER_RATE_LIMIT_WRITES',
   signIn: 'WIREBENDER_RATE_LIMIT_SIGN_IN'
@@ -33,8 +35,13 @@ export interface LimitSettings {
   maxBoards: number
   /** The same for a premium account: the built-in number, or `maxBoards` if that is larger. */
   premiumMaxBoards: number
-  /** The most one account may store, in bytes; null for no ceiling. */
+  /** The most a non-premium account may store, in bytes; null for no ceiling. */
   maxStorageBytes: number | null
+  /**
+   * The same for a premium account: its own setting, or `maxStorageBytes` if that is larger or
+   * the premium setting is unset. Null only when `maxStorageBytes` is.
+   */
+  premiumMaxStorageBytes: number | null
   /** Requests a minute per key; 0 is off, and `all: 0` turns the other two off too. */
   rate: { all: number, writes: number, signIn: number }
 }
@@ -56,11 +63,17 @@ export function limitSettings(env: Env = process.env): LimitSettings {
   if (cached?.key === key) return cached.value
   const maxBoards = wholeNumber(env, LIMIT_ENV.boards, 0) ?? FREE_BOARD_LIMIT
   const storageMb = wholeNumber(env, LIMIT_ENV.storage, 1)
+  const premiumStorageMb = wholeNumber(env, LIMIT_ENV.premiumStorage, 1)
+  // A ceiling for premium accounts alone would give them less than everyone else: a mistake.
+  if (premiumStorageMb !== undefined && storageMb === undefined) {
+    throw new Error(`${LIMIT_ENV.premiumStorage} needs ${LIMIT_ENV.storage} too: the ceiling of non-premium accounts`)
+  }
   const all = wholeNumber(env, LIMIT_ENV.rate, 0) ?? DEFAULT_RATE.all
   const value: LimitSettings = {
     maxBoards,
     premiumMaxBoards: Math.max(PREMIUM_BOARD_LIMIT, maxBoards),
     maxStorageBytes: storageMb === undefined ? null : storageMb * MB,
+    premiumMaxStorageBytes: storageMb === undefined ? null : Math.max(storageMb, premiumStorageMb ?? 0) * MB,
     rate: {
       all,
       writes: all === 0 ? 0 : wholeNumber(env, LIMIT_ENV.writes, 0) ?? DEFAULT_RATE.writes,
@@ -74,6 +87,10 @@ export function limitSettings(env: Env = process.env): LimitSettings {
 /** The board limit of an account. */
 export const boardLimitOf = (isPremium: boolean, env: Env = process.env): number =>
   isPremium ? limitSettings(env).premiumMaxBoards : limitSettings(env).maxBoards
+
+/** The storage ceiling of an account, in bytes; null for none. */
+export const storageLimitOf = (isPremium: boolean, env: Env = process.env): number | null =>
+  isPremium ? limitSettings(env).premiumMaxStorageBytes : limitSettings(env).maxStorageBytes
 
 /** The boards `userId` owns that are not in the trash. */
 export function boardCount(db: Db, userId: string): number {
@@ -97,12 +114,12 @@ export const storageFull = (used: number, limit: number): string =>
 
 /**
  * The 403 for a new board of `incoming` bytes that would take `who`'s account past the
- * storage ceiling, or null. With `incoming` 0 (before a body is read): only an account
+ * storage ceiling of its kind (non-premium or premium, as it is now), or null. With `incoming` 0 (before a body is read): only an account
  * already at the ceiling. Never for the local user, or with no ceiling set.
  */
 export function storageRefusal(db: Db, who: Who, incoming = 0, env: Env = process.env): { status: 403, body: { error: string } } | null {
   if (who.kind !== 'user') return null
-  const limit = limitSettings(env).maxStorageBytes
+  const limit = storageLimitOf(who.isPremium, env)
   if (limit === null) return null
   const used = accountBytes(db, who.userId)
   const over = incoming === 0 ? used >= limit : used + incoming > limit
@@ -113,7 +130,7 @@ export function storageRefusal(db: Db, who: Who, incoming = 0, env: Env = proces
 export interface AccountLimits {
   /** `count` leaves out the trash; `limit` is null for the local user. */
   boards: { count: number, limit: number | null }
-  /** Null with no ceiling set, and for the local user. */
+  /** `limitBytes` is the ceiling of the account's kind. Null with no ceiling set, and for the local user. */
   storage: { usedBytes: number, limitBytes: number } | null
 }
 
@@ -124,7 +141,7 @@ export function accountLimits(db: Db, state: SessionState, env: Env = process.en
   if (state.who.kind === 'user') account = { id: state.who.userId, isPremium: state.who.isPremium }
   else if (state.pendingDeletion && state.account) account = { id: state.account.id, isPremium: state.account.isPremium === 1 }
   if (!account) return null
-  const limitBytes = limitSettings(env).maxStorageBytes
+  const limitBytes = storageLimitOf(account.isPremium, env)
   return {
     boards: { count: boardCount(db, account.id), limit: boardLimitOf(account.isPremium, env) },
     storage: limitBytes === null ? null : { usedBytes: accountBytes(db, account.id), limitBytes }

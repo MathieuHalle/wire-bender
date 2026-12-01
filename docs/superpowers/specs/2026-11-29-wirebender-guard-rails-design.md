@@ -1,6 +1,8 @@
 # WireBender: guard rails for a server others can reach — design (short)
 
 Date: 2026-11-29 · Status: built on branch `guard-rails`; not yet reviewed by the owner.
+Amended 2026-12-01: a separate storage ceiling for premium accounts (see "Storage ceiling by
+account kind").
 Extends `2026-11-06-wirebender-service-design.md` (§13 left "request rate limits; a cap on boards
 per account" to the builder). Changes nothing in the board format or the database schema.
 
@@ -31,7 +33,8 @@ The visitor's address for all per-address limits comes from `clientAddress()`
   own. Checked wherever a board is made: new, import, fork and duplicate, bundle import (all four
   already pass through `withCreateLimit`) and restore from the trash.
 - **Storage ceiling by setting.** `WIREBENDER_MAX_STORAGE_MB` caps what one account stores, premium
-  or not. Unset: no ceiling, and nothing is measured.
+  or not (changed 2026-12-01: premium accounts can have a larger one, see "Storage ceiling by
+  account kind"). Unset: no ceiling, and nothing is measured.
 - **A general request rate limit** for `/api/*` and `/auth/*` in public mode, per client address and
   per account, answering `429` with `Retry-After`. On by default, with numbers a person or an AI
   working on a board does not reach; each number is a setting, and `0` turns it off.
@@ -195,7 +198,9 @@ the local user; `storage` is `null` when no ceiling is set. `count` leaves out t
    lock a board" whole, but the ceiling is then a brake, not a wall: history can grow past it.
    Stricter options, each touching service spec §7/§8, are left to the owner: refuse API `PUT`s
    from tokens over the ceiling; or thin old history.
-8. **The ceiling applies to premium accounts too**, and never to the local user.
+8. **The ceiling applies to premium accounts too**, and never to the local user. (Since
+   2026-12-01 premium accounts can have their own, larger ceiling: see "Storage ceiling by
+   account kind" below.)
 9. **A board's storage belongs to its owner**, whoever edits it through an edit link.
 10. **Megabytes are 1 000 000 bytes.**
 11. **Rate numbers: 600 requests, 120 writes, 20 sign-in requests a minute**, the same for an
@@ -209,6 +214,41 @@ the local user; `storage` is `null` when no ceiling is set. `count` leaves out t
 16. **Restoring a deleted account checks nothing**: it makes no board, and refusing it would lose
     boards.
 17. **`limits` sits beside `user` in `/api/me`**, not inside it.
+
+## Storage ceiling by account kind (as built, 2026-12-01, branch `storage-ceiling-tiers`)
+
+The board cap already differed by account kind; the storage ceiling was one number for everyone
+(§2, call 8). Now it can differ too. No migration, no schema change, no change in the app's code:
+it shows whatever `GET /api/me` reports.
+
+- `WIREBENDER_MAX_STORAGE_MB=<n>`: unchanged. The ceiling of non-premium accounts, and of premium
+  accounts too while the new setting is unset. Unset: no ceiling for anyone.
+- `WIREBENDER_MAX_STORAGE_MB_PREMIUM=<n>` (new, a whole number of MB, 1 or more): the ceiling of
+  premium accounts. The larger of the two numbers holds for them.
+- Every place that enforces or reports the ceiling uses the one for the account's kind as it is
+  on that request (`storageLimitOf` in `server/utils/limits.ts`): the `403` on a create, import,
+  fork, duplicate or bundle import, and `limits.storage.limitBytes` in `GET /api/me`, from which
+  My boards and Settings › Account take the notice and the usage.
+- An account that loses premium while it stores more than the non-premium ceiling keeps every
+  board and can open, edit, undo, export, trash and delete them (the anti-goal above, unchanged);
+  it makes no new board until it is under that ceiling. Regaining premium lifts it at once.
+- A wrong value stops the server at start, naming the variable, like the other settings.
+
+Claude's calls for this change (the owner can overrule any):
+
+18. **A second variable for premium accounts**, `WIREBENDER_MAX_STORAGE_MB_PREMIUM`, rather than
+    renaming the first or one variable holding two numbers. A server that sets only
+    `WIREBENDER_MAX_STORAGE_MB` behaves exactly as before.
+19. **A premium account never has less than a non-premium one**: if the premium number is the
+    smaller, the non-premium number holds for premium accounts too (the board cap's rule, call 2).
+    The alternative is to stop the server on such a pair.
+20. **The premium setting alone stops the server** (`WIREBENDER_MAX_STORAGE_MB_PREMIUM needs
+    WIREBENDER_MAX_STORAGE_MB too`). It would cap premium accounts and nobody else, which is more
+    likely a forgotten line than a wish. The alternative is to ignore it (no ceiling for anyone).
+21. **No "no ceiling for premium accounts only"**: `0` is still a wrong value for both. Set a very
+    large number instead.
+22. **The storage refusal and notice do not say "ask for premium"** (the board cap's do): the
+    wording is unchanged, and the app does not know whether premium accounts have more room.
 
 ## Left to the builder
 

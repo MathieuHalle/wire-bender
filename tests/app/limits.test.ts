@@ -42,4 +42,16 @@ describe('the notice when no more boards can be made', () => {
       description: 'You can still open, edit, download and delete every board you have. To make, import, duplicate or fork another, download a board you no longer need, then delete it for good from the trash.'
     })
   })
+
+  it('the ceiling is the one the server reports for the account\'s kind', () => {
+    // 60 MB stored; the server gives premium accounts 1000 MB and non-premium accounts 50 MB.
+    const premium = limits(2, 2000, { usedBytes: 60_000_000, limitBytes: 1_000_000_000 })
+    expect(limitNotice(premium, true)).toBeNull()
+    expect(storageLabel(premium)).toBe('60.0 of 1000.0 MB used')
+    // The same account after losing premium: over the smaller ceiling, and told so.
+    const lost = limits(2, 200, { usedBytes: 60_000_000, limitBytes: 50_000_000 })
+    expect(limitNotice(lost, false)?.title).toBe('Storage limit reached (60.0 of 50.0 MB)')
+    expect(limitNotice(lost, false)?.description).toMatch(/^You can still open, edit, download and delete every board you have\./)
+    expect(storageLabel(lost)).toBe('60.0 of 50.0 MB used')
+  })
 })

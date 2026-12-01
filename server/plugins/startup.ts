@@ -20,7 +20,7 @@ export default defineNitroPlugin((nitroApp) => {
     const mode = checkMode(process.env)
     // A wrong WIREBENDER_TRUST_PROXY stops the server here, not at the first visitor.
     if (mode === 'public') parseTrustProxy(process.env.WIREBENDER_TRUST_PROXY)
-    // So does a wrong limit setting (WIREBENDER_MAX_BOARDS, _MAX_STORAGE_MB, _RATE_LIMIT*). Local mode has no limits.
+    // So does a wrong limit setting (WIREBENDER_MAX_BOARDS, _MAX_STORAGE_MB, _MAX_STORAGE_MB_PREMIUM, _RATE_LIMIT*). Local mode has no limits.
     if (mode === 'public') limitSettings(process.env)
     useDb()
     const problem = startupSecretProblem(mode, useRuntimeConfig().appSecret, dataDir(), process.env)

@@ -50,7 +50,8 @@ Set these before you start:
 | `WIREBENDER_DATA` | the data folder, as above |
 | `WIREBENDER_TRUST_PROXY` | behind a reverse proxy: its addresses or ranges, comma-separated (e.g. `192.168.213.2` or `10.0.0.0/8`). See below |
 | `WIREBENDER_MAX_BOARDS` | optional: the most boards a non-premium account may own, not counting the trash (default `200`). See Limits |
-| `WIREBENDER_MAX_STORAGE_MB` | optional: the most one account may store, in MB, premium or not (default: no ceiling). See Limits |
+| `WIREBENDER_MAX_STORAGE_MB` | optional: the most one account may store, in MB (default: no ceiling). See Limits |
+| `WIREBENDER_MAX_STORAGE_MB_PREMIUM` | optional: a larger storage ceiling for premium accounts, in MB (default: the same as `WIREBENDER_MAX_STORAGE_MB`). See Limits |
 | `WIREBENDER_RATE_LIMIT`, `WIREBENDER_RATE_LIMIT_WRITES`, `WIREBENDER_RATE_LIMIT_SIGN_IN` | optional: API requests a minute per visitor address and per account (defaults `600`, `120`, `20`; `0` is off). See Limits |
 | `NUXT_OAUTH_GITHUB_CLIENT_ID`, `NUXT_OAUTH_GITHUB_CLIENT_SECRET` | the GitHub sign-in |
 | `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` | the Google sign-in |
@@ -136,7 +137,8 @@ Public mode only: local mode has no limits and reads none of these settings. Eac
 | Variable | Default | Limits |
 | --- | --- | --- |
 | `WIREBENDER_MAX_BOARDS` | `200` | the boards a non-premium account may own, not counting the trash. A premium account may own 2000, or this number if it is larger |
-| `WIREBENDER_MAX_STORAGE_MB` | none | what one account may store, premium or not, in MB (1 MB is 1 000 000 bytes) |
+| `WIREBENDER_MAX_STORAGE_MB` | none | what one account may store, in MB (1 MB is 1 000 000 bytes), `1` or more. Premium accounts too, unless the next setting gives them more |
+| `WIREBENDER_MAX_STORAGE_MB_PREMIUM` | the same as `WIREBENDER_MAX_STORAGE_MB` | what a premium account may store, in MB, `1` or more. The larger of the two numbers holds for premium accounts. Setting it without `WIREBENDER_MAX_STORAGE_MB` stops the server at start |
 | `WIREBENDER_RATE_LIMIT` | `600` | `/api`, `/auth`, `/oauth` and `/mcp` requests a minute; `0` turns all three rate limits off |
 | `WIREBENDER_RATE_LIMIT_WRITES` | `120` | of those, the writes (anything but `GET` and `HEAD`) a minute; `0` is off |
 | `WIREBENDER_RATE_LIMIT_SIGN_IN` | `20` | `/auth` and `/oauth` requests (sign-in, an assistant connecting) a minute; `0` is off |
@@ -145,6 +147,7 @@ Public mode only: local mode has no limits and reads none of these settings. Eac
 
 - The board limit does not count the trash, so moving a board to the trash makes room. Restoring a board from the trash is refused while the account is at the limit.
 - Storage is the size of every board the account owns plus every revision of them, each revision being a full copy of the board (compact JSON). Boards in the trash count until they are purged or deleted for good. As a guide, a board with about 30 parts and their wiring is around 11 kB, so 1 000 revisions of it are 11 MB; the database file is about 13 % larger than this figure. A new board must fit: an import whose history would pass the ceiling is refused whole.
+- The storage ceiling is the one for the account's kind, non-premium or premium, as the account is now. For example `WIREBENDER_MAX_STORAGE_MB=50` with `WIREBENDER_MAX_STORAGE_MB_PREMIUM=1000` gives non-premium accounts 50 MB and premium accounts 1000 MB. An account that loses premium while it stores more than the smaller ceiling keeps everything; it makes no new board until it is under that ceiling.
 - Editing is never refused, so the history of existing boards can grow past the ceiling. The ceiling stops new boards, not edits. A board's storage counts for its owner, also when someone else edits it through an edit link.
 - `GET /api/me` shows where the caller stands (`limits`), and so does Settings › Account.
 
