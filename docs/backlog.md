@@ -32,11 +32,19 @@ mounting holes, in 2D, 3D, the check and the bench sheet) was built 2026-11-20 o
 `board-features` branch. Left: the proto boards' own mounting holes, once the owner measures them
 (with the `proto-4x6` count).
 
+Released unchecked (owner, 2026-12-01): the four breadboards (`bb-830`, `bb-830-full`, `bb-400`,
+`bb-170`), the two Veroboards and `proto-4x6` are still to be checked, and the app now marks them
+(`unverified` in `core/boardPresets.ts`): "New board", the bench sheet's opening, the answer of
+`POST /api/boards` and the `create_board` tool say what to compare with a real board. Confirming
+one includes removing its marker (and its line in the test of the marked set). A board file does
+not record its preset: the bench sheet goes by the layout (`unverifiedPresetOf`).
+
 ## Board presets follow-ups
 
 *Noted 2026-11-16, from the presets review (v0.2.2). The rest were done 2026-11-19.*
 
-- `proto-4x6` uses 14 × 20 holes, unconfirmed: the owner counts a board before the next release.
+- `proto-4x6` uses 14 × 20 holes, unconfirmed: the owner counts a board. Until then the app marks
+  it as not yet checked (see above); removing the marker is part of confirming it.
 
 ## GitHub Actions still on Node 20
 

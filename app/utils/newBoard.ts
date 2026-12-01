@@ -1,5 +1,5 @@
 // The "New board" form: a preset, or Custom (size, copper sides and shape).
-import { BOARD_PRESETS, type BoardSides } from '~core/boardPresets'
+import { BOARD_PRESETS, unverifiedNote, type BoardSides } from '~core/boardPresets'
 import type { BoardShape, CornerCut } from '~core/schema'
 
 /** The form's shapes: corner cuts apply to all four corners. */
@@ -60,6 +60,12 @@ export const PRESET_ITEMS: { label: string, value: string }[] = [
 ]
 
 const presetOf = (d: NewBoardDraft) => BOARD_PRESETS.find(p => p.id === d.preset)
+
+/** The line under the preset menu: what to compare with a real board, for a preset not yet checked; null otherwise. */
+export function presetNote(d: NewBoardDraft): string | null {
+  const p = presetOf(d)
+  return p ? unverifiedNote(p) : null
+}
 
 /** What `POST /api/boards` gets: today's body for Custom (with its shape, if not a rectangle), else just the preset's id. */
 export function newBoardBody(d: NewBoardDraft): { name: string, preset: string } | { name: string, cols: number | null, rows: number | null, type: BoardSides, shape?: BoardShape, copper?: 'strips' } {

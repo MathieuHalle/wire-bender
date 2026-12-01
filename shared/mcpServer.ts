@@ -4,7 +4,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { ADVISORY } from '~core/advisory'
-import { PRESET_IDS } from '~core/boardPresets'
+import { PRESET_IDS, UNVERIFIED_PRESETS_HINT } from '~core/boardPresets'
 import { CATEGORIES } from '~core/catalogue'
 
 /** A board id or share link id: nothing that could leave `/api/boards/`. */
@@ -275,6 +275,7 @@ export function createMcpServer(call: Call): McpServer {
       + '`name`, `cols`, `rows`, `type` and optionally `copper` and `shape` (an empty board of any size: a small stripboard is cols 20, rows 8, type "one-sided", copper "strips"; a perfboard is copper "pads"); '
       + '`name` and `preset` (a ready-made board; the presets are full-size boards, and a breadboard only comes as a preset); '
       + 'or `data` (a whole board file, held to the same rules as replace_board). '
+      + `Some presets have not yet been checked against a real board: ${UNVERIFIED_PRESETS_HINT}. For one of these the answer carries a \`note\`: tell the person to compare with their board before placing parts. `
       + 'The usual way: create an empty board, then get_board and replace_board with the parts and wires.',
     inputSchema: {
       data: dataArg.optional(),

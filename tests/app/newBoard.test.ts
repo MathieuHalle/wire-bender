@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { newBoardBody, PRESET_ITEMS, SHAPE_ITEMS, shownSize, type NewBoardDraft } from '../../app/utils/newBoard'
+import { newBoardBody, presetNote, PRESET_ITEMS, SHAPE_ITEMS, shownSize, type NewBoardDraft } from '../../app/utils/newBoard'
 
 const draft = (over: Partial<NewBoardDraft> = {}): NewBoardDraft =>
   ({ name: 'B', preset: 'custom', cols: 30, rows: 20, type: 'one-sided', shape: 'rect', cornerHoles: 2, ...over })
@@ -79,5 +79,21 @@ describe('a stripboard in the "New board" form', () => {
   })
   it('shows a Veroboard preset as strips', () => {
     expect(shownSize({ ...base, preset: 'vero-64x95' })).toMatchObject({ cols: 37, rows: 24, copper: 'strips', fixed: true })
+  })
+})
+
+describe('a preset not yet checked against a real board, in the "New board" form', () => {
+  it('shows one line under the menu, saying what to compare', () => {
+    expect(presetNote(draft({ preset: 'bb-830' })))
+      .toBe('Not yet checked against a real board: compare the rails\' + and - order, the row letters and where the rails are split with yours.')
+    expect(presetNote(draft({ preset: 'vero-95x127' }))).toBe('Not yet checked against a real board: compare the number of holes each way (50 × 36) with yours.')
+    expect(presetNote(draft({ preset: 'proto-4x6' }))).toContain('14 × 20')
+  })
+  it('shows nothing for a checked preset or Custom', () => {
+    for (const preset of ['custom', 'proto-5x7', 'proto-7x9', 'chogori-22004515']) expect(presetNote(draft({ preset })), preset).toBeNull()
+  })
+  it('which presets show a line', () => {
+    expect(PRESET_ITEMS.map(i => i.value).filter(preset => presetNote(draft({ preset }))))
+      .toEqual(['proto-4x6', 'bb-830', 'bb-830-full', 'bb-400', 'bb-170', 'vero-95x127', 'vero-64x95'])
   })
 })

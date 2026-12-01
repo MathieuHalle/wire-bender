@@ -24,6 +24,16 @@ export interface BoardPreset {
   strips?: NonNullable<BoardFile['board']['strips']>
   /** Printed row names (`board.rowLabels`). */
   rowLabels?: string[]
+  /**
+   * Set while nobody has held this preset against a real board (`docs/backlog.md`). Removing it is
+   * part of confirming the preset; the test of the marked set makes that a deliberate change.
+   */
+  unverified?: UnverifiedPreset
+}
+
+/** What a builder compares with the real board: a noun phrase that completes "compare ... with yours". */
+export interface UnverifiedPreset {
+  compare: string
 }
 
 /** The empty board of that size: no parts, nets or wiring. */
@@ -45,9 +55,13 @@ export function blankBoard(name: string, size: { cols: number, rows: number, pit
   }
 }
 
+/** A hole count taken from sellers' listings, not counted on a board. */
+const holeCount = (cols: number, rows: number): UnverifiedPreset =>
+  ({ compare: `the number of holes each way (${cols} × ${rows})` })
+
 /** The blank double-sided prototype boards (hole counts from sellers' listings; 4 × 6 cm unconfirmed). */
-const proto = (id: string, name: string, cols: number, rows: number): BoardPreset =>
-  ({ id, name, cols, rows, pitchMm: 2.54, type: 'two-sided' })
+const proto = (id: string, name: string, cols: number, rows: number, counted = true): BoardPreset =>
+  ({ id, name, cols, rows, pitchMm: 2.54, type: 'two-sided', ...(counted ? {} : { unverified: holeCount(cols, rows) }) })
 
 const rowName = (row: number) => String.fromCharCode(64 + row)
 
@@ -66,7 +80,7 @@ export function rowStrips(cols: number, rows: number, exists: (h: { col: number,
 
 /** A Veroboard: one-sided, copper strips along the long side (hole counts from sellers' listings: unconfirmed). */
 const stripboard = (id: string, name: string, cols: number, rows: number): BoardPreset =>
-  ({ id, name, cols, rows, pitchMm: 2.54, type: 'one-sided', strips: rowStrips(cols, rows) })
+  ({ id, name, cols, rows, pitchMm: 2.54, type: 'one-sided', strips: rowStrips(cols, rows), unverified: holeCount(cols, rows) })
 
 /**
  * A solderless breadboard (layouts from sellers' drawings: to confirm on a real board). Clip
@@ -104,11 +118,14 @@ function breadboard(id: string, name: string, cols: number, rails: 'none' | 'ful
     }
     rowLabels = ['+', '-', '', ...labels, '', '-', '+']
   }
-  return { id, name, cols, rows, pitchMm: 2.54, type: 'breadboard', shape: { kind: 'strips' }, strips, rowLabels }
+  const compare = rails === 'none'
+    ? 'the row letters'
+    : `the rails' + and - order, the row letters and ${rails === 'split' ? 'where the rails are split' : 'whether the rails are split'}`
+  return { id, name, cols, rows, pitchMm: 2.54, type: 'breadboard', shape: { kind: 'strips' }, strips, rowLabels, unverified: { compare } }
 }
 
 export const BOARD_PRESETS: BoardPreset[] = [
-  proto('proto-4x6', 'Prototype board 4 × 6 cm', 14, 20),
+  proto('proto-4x6', 'Prototype board 4 × 6 cm', 14, 20, false),
   proto('proto-5x7', 'Prototype board 5 × 7 cm', 18, 24),
   proto('proto-7x9', 'Prototype board 7 × 9 cm', 26, 31),
   {
@@ -149,3 +166,36 @@ export function presetBoard(id: string, name: string): BoardFile | null {
     parts: p.parts ?? []
   })) as BoardFile
 }
+
+/** The one line shown beside a preset not yet checked against a real board; null for a checked one. */
+export function unverifiedNote(p: BoardPreset): string | null {
+  return p.unverified ? `Not yet checked against a real board: compare ${p.unverified.compare} with yours.` : null
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+/**
+ * The unchecked preset a board has the layout of, or null. A board file does not record the
+ * preset it was made from, so this goes by the layout: the same columns, rows, pitch and copper
+ * sides, and the same shape, built-in strips and printed row names. Parts, wires, cuts and blocked
+ * holes do not count. So a Custom board that happens to have an unchecked preset's exact layout
+ * (a 14 × 20 two-sided perfboard, a 50 × 36 stripboard) is told too: the doubt is about that
+ * layout, and its note says "the layout of the preset", not "made from".
+ */
+export function unverifiedPresetOf(board: BoardFile): BoardPreset | null {
+  const b = board.board
+  return BOARD_PRESETS.find(p => p.unverified
+    && p.cols === b.cols && p.rows === b.rows && p.pitchMm === b.pitchMm && p.type === b.type
+    && same(p.shape, b.shape) && same(p.strips, b.strips) && same(p.rowLabels, b.rowLabels)) ?? null
+}
+
+/** The bench sheet's line for a board with an unchecked preset's layout; null for any other board. */
+export function boardUnverifiedNote(board: BoardFile): string | null {
+  const p = unverifiedPresetOf(board)
+  return p ? `This board has the layout of the preset "${p.name}", not yet checked against a real board: compare ${p.unverified!.compare} with yours before placing parts.` : null
+}
+
+/** For assistants: each unchecked preset's id with its note, on one line. */
+export const UNVERIFIED_PRESETS_HINT: string = BOARD_PRESETS
+  .flatMap(p => (p.unverified ? [`${p.id} (compare ${p.unverified.compare})`] : []))
+  .join('; ')

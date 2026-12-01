@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { runCheck } from '~core/check'
 import { parseBoard, type BoardFile } from '~core/schema'
 import { holeExists } from '~core/boardShape'
-import { blankBoard, PRESET_IDS, presetBoard, rowStrips, type BoardSides } from '~core/boardPresets'
+import { blankBoard, BOARD_PRESETS, PRESET_IDS, presetBoard, rowStrips, unverifiedNote, type BoardSides } from '~core/boardPresets'
 import { parseFlip } from '~core/sideView'
 import { judgeWrite } from '~core/writeRules'
 import { benchModel } from '~core/bench/sheet'
@@ -128,7 +128,10 @@ export function createOrImport(
   const full = fits(2 * boardBytes(parsed.board))
   if (full) return full
   const made = createBoard(db, parsed.board, importing ? 'import' : 'create', author, ownerId, ownerId, undefined, tokenId)
-  return ok({ id: made.id, head: made.head })
+  // From a preset not yet checked against a real board: the answer says so, for a script or an assistant to pass on.
+  const preset = fromPreset ? BOARD_PRESETS.find(x => x.id === json.preset) : undefined
+  const note = preset ? unverifiedNote(preset) : null
+  return ok({ id: made.id, head: made.head, ...(note ? { note } : {}) })
 }
 
 /** `GET /api/boards?list=`: `userId`'s own boards (`mine`, the default), those in their `trash`, or the boards `shared` with them. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blankBoard, BOARD_PRESETS, PRESET_IDS, presetBoard } from '~core/boardPresets'
+import { blankBoard, BOARD_PRESETS, boardUnverifiedNote, PRESET_IDS, presetBoard, rowStrips, unverifiedNote, unverifiedPresetOf } from '~core/boardPresets'
 import { parseBoard } from '~core/schema'
 import { existingHoles } from '~core/boardShape'
 import { breadboard400 } from './helpers'
@@ -96,5 +96,45 @@ describe('stripboard presets', () => {
     expect(b.board).toMatchObject({ cols, rows, type: 'one-sided' })
     expect(b.board.strips).toHaveLength(rows)
     expect(b.board.strips![0]).toEqual({ from: 'A1', to: `A${cols}` })
+  })
+})
+
+describe('presets not yet checked against a real board', () => {
+  const RAILS = 'Not yet checked against a real board: compare the rails\' + and - order, the row letters and whether the rails are split with yours.'
+  // Removing a line here is confirming a preset: count or compare a real board first (docs/backlog.md).
+  it('exactly these are marked, each saying what to compare', () => {
+    expect(Object.fromEntries(BOARD_PRESETS.flatMap(p => (p.unverified ? [[p.id, unverifiedNote(p)]] : [])))).toEqual({
+      'proto-4x6': 'Not yet checked against a real board: compare the number of holes each way (14 × 20) with yours.',
+      'bb-830': 'Not yet checked against a real board: compare the rails\' + and - order, the row letters and where the rails are split with yours.',
+      'bb-830-full': RAILS,
+      'bb-400': RAILS,
+      'bb-170': 'Not yet checked against a real board: compare the row letters with yours.',
+      'vero-95x127': 'Not yet checked against a real board: compare the number of holes each way (50 × 36) with yours.',
+      'vero-64x95': 'Not yet checked against a real board: compare the number of holes each way (37 × 24) with yours.'
+    })
+  })
+
+  it('the others carry no marker and no note', () => {
+    const clear = BOARD_PRESETS.filter(p => !p.unverified)
+    expect(clear.map(p => p.id)).toEqual(['proto-5x7', 'proto-7x9', 'chogori-22004515'])
+    for (const p of clear) expect(unverifiedNote(p)).toBeNull()
+  })
+
+  it('a board is tied to its preset by its layout: every marked preset\'s board, none of the others', () => {
+    for (const p of BOARD_PRESETS)
+      expect(unverifiedPresetOf(presetBoard(p.id, 'x')!)?.id ?? null, p.id).toBe(p.unverified ? p.id : null)
+    expect(boardUnverifiedNote(presetBoard('bb-170', 'x')!))
+      .toBe('This board has the layout of the preset "Breadboard 170", not yet checked against a real board: compare the row letters with yours before placing parts.')
+  })
+
+  it('parts, cuts and blocked holes do not untie it; another size, side or copper does', () => {
+    const vero = presetBoard('vero-64x95', 'x')!
+    expect(unverifiedPresetOf({ ...vero, cuts: ['A3'], board: { ...vero.board, blocked: [{ holes: ['B2'], reason: 'screw' }] } })?.id).toBe('vero-64x95')
+    expect(unverifiedPresetOf({ ...vero, board: { ...vero.board, cols: 36, strips: rowStrips(36, 24) } })).toBeNull()
+    // The same size with pads (a perfboard) is not the Veroboard.
+    expect(unverifiedPresetOf(blankBoard('x', { cols: 37, rows: 24, pitchMm: 2.54, type: 'one-sided' }))).toBeNull()
+    // A Custom board of the 4 × 6's exact layout cannot be told from the preset's: it is told too.
+    expect(unverifiedPresetOf(blankBoard('x', { cols: 14, rows: 20, pitchMm: 2.54, type: 'two-sided' }))?.id).toBe('proto-4x6')
+    expect(unverifiedPresetOf(blankBoard('x', { cols: 14, rows: 20, pitchMm: 2.54, type: 'one-sided' }))).toBeNull()
   })
 })

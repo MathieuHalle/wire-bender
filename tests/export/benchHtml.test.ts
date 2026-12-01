@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { ADVISORY } from '~core/advisory'
 import { benchModel } from '~core/bench/sheet'
+import { benchText } from '~core/bench/text'
+import { presetBoard } from '~core/boardPresets'
 import { parseBoard, type BoardFile } from '~core/schema'
 import { benchHtml, enlargedArea } from '../../export/benchHtml'
 import { boardOverviewSvg } from '../../export/svg'
@@ -17,6 +19,31 @@ function board2(): BoardFile {
 }
 
 const DATE = '2026-01-02'
+
+describe('a board with the layout of a preset not yet checked against a real board', () => {
+  const NOTE = 'This board has the layout of the preset "Breadboard 400", not yet checked against a real board: compare the rails\' + and - order, the row letters and whether the rails are split with yours before placing parts.'
+  it('the sheet opens with the note, before any section, in the HTML, the text and the data', () => {
+    const b = presetBoard('bb-400', 'Desk')!
+    expect(benchModel(b).unverified).toBe(NOTE)
+    const html = benchHtml(b, { date: DATE })
+    const at = html.indexOf('<p class="hint" id="unverified">')
+    expect(at).toBeGreaterThan(html.indexOf('<header id="header">'))
+    expect(at).toBeLessThan(html.indexOf('</header>'))
+    expect(html.split('id="unverified"')).toHaveLength(2)
+    expect(benchText(benchModel(b), true).split('\n')[2]).toBe(NOTE)
+    expect(benchText(benchModel(b), true).trimEnd().endsWith(ADVISORY)).toBe(true)
+  })
+  it('a Veroboard preset\'s board says its hole count', () => {
+    expect(benchHtml(presetBoard('vero-64x95', 'V')!, { date: DATE })).toContain('compare the number of holes each way (37 × 24) with yours before placing parts.')
+  })
+  it('a checked preset\'s board and a Custom board carry none', () => {
+    for (const b of [presetBoard('proto-5x7', 'P')!, presetBoard('chogori-22004515', 'C')!, mk({})]) {
+      expect(benchModel(b)).not.toHaveProperty('unverified')
+      expect(benchHtml(b, { date: DATE })).not.toContain('id="unverified"')
+      expect(benchText(benchModel(b))).not.toContain('not yet checked')
+    }
+  })
+})
 
 const small = () => mk({
   name: 'tiny <b>&',

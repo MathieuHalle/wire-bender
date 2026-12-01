@@ -44,6 +44,7 @@ export function benchText(m: BenchModel, breadboard = false): string {
     `Bench sheet: ${m.name} (revision ${m.revision})`,
     `Check: ${plural(s.errors, 'error')}, ${plural(s.warnings, 'warning')}, ${plural(s.cautions, 'caution')}`
   ]
+  if (m.unverified) lines.push(m.unverified)
   if (m.check.errors.length) {
     lines.push('', `THIS BOARD HAS ${plural(m.check.errors.length, 'ERROR').toUpperCase()}: fix them before building`)
     for (const f of m.check.errors) lines.push(`  ${f.message}`)
