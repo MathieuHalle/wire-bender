@@ -211,8 +211,13 @@ function partMarks(s: Scene, pp: PlacedPart, g: ReturnType<typeof sideGeo>) {
       [{ x: r.x + i, y: r.y + i }, { x: r.x + i, y: r.y + r.h - i }],
       [{ x: r.x + r.w - i, y: r.y + i }, { x: r.x + r.w - i, y: r.y + r.h - i }]
     ]
+    // The body edge on the tab side (top, bottom, left, right); without an explicit tab, the
+    // edge farthest from the leads. As the app draws it (board/Parts.vue).
     const d = (e: [Pt, Pt]) => Math.hypot((e[0].x + e[1].x) / 2 - cx, (e[0].y + e[1].y) / 2 - cy)
-    const far = edges.reduce((best, e) => (d(e) > d(best) ? e : best))
+    const t = pp.tab
+    const far = t
+      ? edges[t.dx !== 0 ? (t.dx > 0 ? 3 : 2) : (t.dy > 0 ? 1 : 0)]!
+      : edges.reduce((best, e) => (d(e) > d(best) ? e : best))
     s.line(v(far[0]), v(far[1]), `stroke="${pp.fp.mark === 'tab' ? '#8d969b' : INK}" stroke-width="${pp.fp.mark === 'tab' ? 0.9 : 0.35}" stroke-linecap="round"`)
   } else if (pp.fp.mark === 'stripe-b' && pins.length === 2) {
     const [a, b] = pins as [Pt, Pt]

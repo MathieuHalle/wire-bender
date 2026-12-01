@@ -15,7 +15,7 @@ import { access } from './boardAccess'
 import { getBoard, getBoardRow } from './boards'
 
 /** Part of every cache key and ETag: change it when the drawing changes. */
-const LOOK = 'v1'
+const LOOK = 'v2'
 const BACKGROUND = '#dfe7e2'
 /** Free space around the board, px. */
 const MARGIN = 36

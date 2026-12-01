@@ -112,6 +112,34 @@ describe('TO-220 pin-outs', () => {
     expect(row([part({ ref: 'Q1', footprint: 'to220-bce', at: 'C3' })], 'Q1').holes).toBe('B:C3 C:D3 E:E3')
   })
 
+  it('the printed drawing marks the tab on the tab side, as the app does: a line along the legs, behind them', () => {
+    // The line is the body's tab-side edge: parallel to the row of legs, and on the side the
+    // tab faces (+x at rotation 0, +y at 90, and so on).
+    const tabLine = (rotation: 0 | 90 | 180 | 270) => {
+      const svg = boardOverviewSvg(mk({ parts: [part({ ref: 'U1', footprint: 'to220-igo', at: 'E5', rotation })] }), 'top')
+      const m = /<line stroke="#8d969b" stroke-width="0.9" stroke-linecap="round" x1="([\d.-]+)" y1="([\d.-]+)" x2="([\d.-]+)" y2="([\d.-]+)"/.exec(svg)!
+      const [x1, y1, x2, y2] = m.slice(1).map(Number) as [number, number, number, number]
+      return { dx: Math.abs(x2 - x1), dy: Math.abs(y2 - y1), x: (x1 + x2) / 2, y: (y1 + y2) / 2 }
+    }
+    const at = (rotation: 0 | 90 | 180 | 270) => tabLine(rotation)
+    expect(at(0).dx).toBeCloseTo(0)
+    expect(at(0).dy).toBeCloseTo(10 - 0.6)
+    expect(at(90).dy).toBeCloseTo(0)
+    expect(at(90).dx).toBeCloseTo(10 - 0.6)
+    // Opposite rotations put it on opposite sides of the same pin 1 hole: 2 x (2.5 - 0.3) mm apart.
+    expect(at(0).x - at(180).x).toBeCloseTo(4.4)
+    expect(at(90).y - at(270).y).toBeCloseTo(4.4)
+  })
+
+  it('a TO-92\'s flat is drawn on its flat side, the long edge in front of the legs', () => {
+    const svg = boardOverviewSvg(mk({ parts: [part({ ref: 'Q1', footprint: 'to92', at: 'E5' })] }), 'top')
+    const lines = [...svg.matchAll(/<line stroke="#16201b" stroke-width="0.35" stroke-linecap="round" x1="([\d.-]+)" y1="([\d.-]+)" x2="([\d.-]+)" y2="([\d.-]+)"/g)]
+    expect(lines).toHaveLength(1)
+    const [x1, y1, x2, y2] = lines[0]!.slice(1).map(Number) as [number, number, number, number]
+    expect(y1).toBeCloseTo(y2)
+    expect(Math.abs(x2 - x1)).toBeCloseTo(4.8 - 0.6)
+  })
+
   it('a lead against the tab is reported with the tab\'s own net: ground on a 78xx, the output on an LM317', () => {
     const tab = (footprint: string, pins: Part['pins'], net: string) => runCheck(mk({
       parts: [part({ ref: 'U1', footprint, at: 'C5', pins }), axial('R1', 'D6', 'D9', net)]

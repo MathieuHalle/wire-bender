@@ -146,6 +146,16 @@ sheet adds "bend the legs to fit (up to N mm)". Crystal 0.1 mm (no note), LDR 0.
 10. The SVG export (bench sheet, thumbnail, link preview) draws every round body as a square, as
     it already does for LEDs and electrolytics; the LDR and the TO-18 follow. Not changed here.
 
+11. **A fix to the printed drawing, in its own commit** (revert it to overrule): the SVG export
+    drew a TO-220's tab line on the short end of its body, and a TO-92's flat on its side,
+    because it never got the "explicit tab side" the app's drawing got in `b64ef95`. With
+    regulators, where the tab side decides IN from OUT, the picture and the sheet's words ("metal
+    tab toward column 4") must agree, so the export now uses the placed part's tab side as the
+    app does. This is the one change an existing board shows: on channel board 2's top drawing,
+    exactly its two TO-220 tab lines move (the two pinned hashes in the export tests are updated
+    for it, and the link preview's look version goes to `v2`). Nothing about how a board loads,
+    places or checks changes.
+
 ## To check against a real component before a release
 
 - A TO-18 transistor: tab, then E, B, C counter-clockwise seen from above.
