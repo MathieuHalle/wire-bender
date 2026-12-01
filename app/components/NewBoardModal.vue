@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The "New board" dialog: name, a preset or Custom (size and copper sides), then the new board's page opens.
-import { COPPER_ITEMS, newBoardBody, PRESET_ITEMS, SHAPE_ITEMS, shownSize, type Copper, type NewBoardDraft, type ShapeChoice } from '~/utils/newBoard'
+import { COPPER_ITEMS, newBoardBody, presetNote, PRESET_ITEMS, SHAPE_ITEMS, shownSize, type Copper, type NewBoardDraft, type ShapeChoice } from '~/utils/newBoard'
 import type { BoardSides } from '~core/boardPresets'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -9,6 +9,8 @@ const fresh = (): NewBoardDraft => ({ name: '', preset: 'custom', cols: 30, rows
 const draft = ref<NewBoardDraft>(fresh())
 /** A preset's size shows read-only; Custom shows (and edits) the draft's own. */
 const size = computed(() => shownSize(draft.value))
+/** A preset not yet checked against a real board says so, under the menu. */
+const note = computed(() => presetNote(draft.value))
 const createErrors = ref<string[]>([])
 const { me, load: loadMe } = useMe()
 const SIDES = [
@@ -63,6 +65,12 @@ async function create() {
             :items="PRESET_ITEMS"
             class="w-full"
           />
+          <p
+            v-if="note"
+            class="mt-1 text-xs text-muted"
+          >
+            {{ note }}
+          </p>
         </UFormField>
         <div class="flex gap-3">
           <UFormField label="Columns">

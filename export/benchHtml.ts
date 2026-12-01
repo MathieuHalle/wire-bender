@@ -76,7 +76,7 @@ function header(m: BenchModel, date: string): string {
 <h1>${esc(m.name)}</h1>
 <p class="meta">Revision ${m.revision} · generated ${esc(date)} · ${PAPER_LABEL[m.paper]} paper · `
 + `${plural(s.errors, 'error')}, ${plural(s.warnings, 'warning')}, ${plural(s.cautions, 'caution')}</p>
-<p class="screen-only"><button type="button" id="clear-ticks">Clear ticks</button></p>
+${m.unverified ? `<p class="hint" id="unverified">${esc(m.unverified)}</p>\n` : ''}<p class="screen-only"><button type="button" id="clear-ticks">Clear ticks</button></p>
 ${box}
 </header>`
 }

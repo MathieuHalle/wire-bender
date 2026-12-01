@@ -7,6 +7,7 @@ import { BEND_TO_FIT_MM, bodyHeightMm, FOOTPRINT_PITCH_MM, isStanding, partMark,
 import { buildConnectivity } from '../connectivity'
 import { runCheck, type CheckResult, type Finding } from '../check'
 import type { BoardFile, HoleName } from '../schema'
+import { boardUnverifiedNote } from '../boardPresets'
 import { compareIds, netLabel, wireCards, type WireCard } from './cards'
 
 export interface PlacementRow {
@@ -37,6 +38,8 @@ export interface BenchModel {
   cuts: CutRow[]
   /** Openings to make first: mounting holes to drill, cutouts to cut out. */
   prepare: PrepareRow[]
+  /** Set when the board has the layout of a preset not yet checked against a real board: what to compare first. */
+  unverified?: string
 }
 export interface PrepareRow { what: string, where: string }
 export interface CutRow { hole: HoleName, strip: string }
@@ -134,6 +137,7 @@ const byHole = (a: { hole: Hole, id: string }, b: { hole: Hole, id: string }) =>
 export function benchModel(board: BoardFile): BenchModel {
   const check = runCheck(board)
   const conn = buildConnectivity(board)
+  const unverified = boardUnverifiedNote(board)
   const placed = board.parts.map(placePart)
 
   const placement = placed
@@ -234,6 +238,7 @@ export function benchModel(board: BoardFile): BenchModel {
     mustNotBeep,
     shortedNets,
     cuts: cutRows(board),
-    prepare: prepareRows(board)
+    prepare: prepareRows(board),
+    ...(unverified ? { unverified } : {})
   }
 }

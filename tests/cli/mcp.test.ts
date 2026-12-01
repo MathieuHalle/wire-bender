@@ -65,6 +65,14 @@ describe('mcp server', () => {
     expect(replace.description).toMatch(/409/)
   })
 
+  it('create_board names the presets not yet checked against a real board, and what to compare', async () => {
+    const { client } = await connect(() => ({ status: 200, json: {} }))
+    const create = (await client.listTools()).tools.find(t => t.name === 'create_board')!
+    expect(create.description).toContain('not yet been checked against a real board')
+    for (const id of ['proto-4x6', 'bb-830', 'bb-830-full', 'bb-400', 'bb-170', 'vero-95x127', 'vero-64x95']) expect(create.description, id).toContain(`${id} (compare `)
+    expect(create.description).not.toContain('proto-5x7 (compare')
+  })
+
   it.each(['.', '..', 'a b', 'a/b'])('a bad board key %j fails locally and never calls the server', async (key) => {
     const { client, call } = await connect(() => ({ status: 200, json: {} }))
     const r = await client.callTool({ name: 'get_board', arguments: { board: key } })

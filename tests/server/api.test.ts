@@ -108,6 +108,13 @@ describe('create and import', () => {
       expect(b.board.rowLabels![14]).toBe('a')
     })
 
+    it('says when the preset is not yet checked against a real board, and nothing for a checked one', () => {
+      expect((create({ name: 'V', preset: 'vero-64x95' }).body as { note?: string }).note)
+        .toBe('Not yet checked against a real board: compare the number of holes each way (37 × 24) with yours.')
+      expect(create({ name: 'P', preset: 'proto-5x7' }).body).not.toHaveProperty('note')
+      expect(create({ name: 'C', preset: 'custom', cols: 14, rows: 20, type: 'two-sided' }).body).not.toHaveProperty('note')
+    })
+
     it('the preset decides: size fields sent with it are ignored', () => {
       const r = create({ name: 'B', preset: 'proto-5x7', cols: 3, rows: 3, type: 'one-sided' })
       expect(stored((r.body as { id: string }).id).board).toMatchObject({ cols: 18, rows: 24, type: 'two-sided' })
