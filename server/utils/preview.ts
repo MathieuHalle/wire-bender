@@ -1,48 +1,147 @@
-// `GET /api/boards/:key/preview.png`: the picture a link preview shows (spec 2026-11-29 public
-// board pages). The board's top side, drawn by the bench sheet's SVG export and turned into a
-// 1200 × 630 PNG by resvg. It holds no text: the server may have no font (the Docker image has
-// none), and the picture then looks the same on every machine.
+// `GET /api/boards/:key/preview.png`: the picture a link preview shows (specs 2026-11-29 public
+// board pages, 2026-12-01 preview picture). The board as a layout drawing (`export/previewSvg`),
+// turned into a 1200 × 630 PNG by resvg. Its text is drawn with the one font in
+// `server/assets/fonts/`, never a system font (the Docker image has none), so the picture is the
+// same on every machine.
 //
 // Rendered PNGs are kept in memory by a hash of the board; a restart drops them.
 import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { renderAsync } from '@resvg/resvg-js'
 import type { BoardFile } from '~core/schema'
 import { PREVIEW_HEIGHT, PREVIEW_WIDTH } from '#shared/boardPage'
-import { boardOverviewSvg } from '../../export/svg'
+import { boardPreviewSvg, FONT_FAMILY, PREVIEW_BACKGROUND, previewDrawable } from '../../export/previewSvg'
 import type { Db } from '../db'
 import { notFound, type ApiResult, type BoardRequest } from './api'
 import { access } from './boardAccess'
 import { getBoard, getBoardRow } from './boards'
 
 /** Part of every cache key and ETag: change it when the drawing changes. */
-const LOOK = 'v2'
-const BACKGROUND = '#dfe7e2'
-/** Free space around the board, px. */
-const MARGIN = 36
-/** The largest scale, px per mm, so a 2 × 2 board is not drawn as four giant holes. */
-const MAX_PX_PER_MM = 24
+const LOOK = 'v3'
+const BACKGROUND = PREVIEW_BACKGROUND
 /** A board with more holes gets the plain picture: the route is open to anyone with the link. */
 export const MAX_PREVIEW_HOLES = 20_000
 /** Rendered pictures kept in memory, newest first out last. */
 export const PREVIEW_CACHE = 64
 
+/** The font file, under `server/assets/` (Nitro bundles that folder into the built server). */
+export const PREVIEW_FONT = 'fonts/IBMPlexSansCondensed-SemiBold.ttf'
+
+/** Outside Nitro (tests, scripts run from the repository): the file itself. */
+let loadFont: () => Promise<Uint8Array> | Uint8Array = () => readFileSync(path.resolve('server/assets', PREVIEW_FONT))
+
+/** The font's bytes and the copy of them resvg opens (it takes a path, never bytes). */
+interface FontCopy { bytes: Buffer, dir: string, file: string }
+let font: Promise<FontCopy> | null = null
+/** Every folder made here, removed when the process ends or the font is put away. */
+const made = new Set<string>()
+const removeMade = () => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true })
+  made.clear()
+}
+process.once('exit', removeMade)
+
+/** Forget the font and remove its copy: the next picture loads it again. Tests call it when done. */
+export function closePreviewFont(): void {
+  font = null
+  removeMade()
+}
+
+/** Where the font's bytes come from; the server's plugin reads them from its bundled assets. */
+export function usePreviewFont(load: () => Promise<Uint8Array> | Uint8Array): void {
+  loadFont = load
+  closePreviewFont()
+}
+
+/** The copy as it is on disk now (`inode:size`), or null when it is not there or not whole. */
+function copyState(f: FontCopy): string | null {
+  try {
+    const st = statSync(f.file)
+    return st.isFile() && st.size === f.bytes.length ? `${st.ino}:${st.size}` : null
+  } catch {
+    return null
+  }
+}
+
+/** Writes the copy again if it is gone or damaged (someone cleaned the temporary folder); its state after. */
+function restoreCopy(f: FontCopy): string {
+  const state = copyState(f)
+  if (state) return state
+  mkdirSync(f.dir, { recursive: true })
+  made.add(f.dir)
+  writeFileSync(f.file, f.bytes)
+  const now = copyState(f)
+  if (!now) throw new Error('the preview font cannot be written')
+  return now
+}
+
+type Options = NonNullable<Parameters<typeof renderAsync>[1]>
+
+/**
+ * Renders with the font's copy, and only gives a picture the font was there for: the copy is
+ * checked (and written again if missing) before the render, and must be the same file after it.
+ * If it changed meanwhile the render is thrown away and done once more.
+ */
+async function renderWith(f: FontCopy, svg: string, options: Options = {}): Promise<Buffer> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const before = restoreCopy(f)
+    const image = await renderAsync(svg, { ...options, font: { loadSystemFonts: false, fontFiles: [f.file], defaultFontFamily: FONT_FAMILY, sansSerifFamily: FONT_FAMILY } })
+    if (copyState(f) === before) return image.asPng()
+  }
+  throw new Error('the preview font went missing while the picture was drawn')
+}
+
+const PROBE = (text: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="24">${text}</svg>`
+
+/**
+ * The font, once it is proven that the renderer draws text with it: a small probe rendered with
+ * and without its text must differ. No picture is rendered, kept or served without that proof;
+ * a failure is tried again at the next picture, not remembered.
+ */
+function previewFont(): Promise<FontCopy> {
+  if (!font) {
+    const job = (async () => {
+      const loaded = await loadFont()
+      if (!loaded || loaded.byteLength === 0) throw new Error('the preview font is missing')
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'wirebender-font-'))
+      made.add(dir)
+      const f: FontCopy = { bytes: Buffer.from(loaded), dir, file: path.join(dir, path.basename(PREVIEW_FONT)) }
+      try {
+        const drawn = await renderWith(f, PROBE('<text x="2" y="18" font-size="16">R1</text>'))
+        if (drawn.equals(await renderWith(f, PROBE('')))) throw new Error('the preview font draws no text')
+      } catch (e) {
+        rmSync(dir, { recursive: true, force: true })
+        made.delete(dir)
+        throw e
+      }
+      return f
+    })()
+    font = job
+    job.catch(() => {
+      if (font === job) font = null
+    })
+  }
+  return font
+}
+
 const frame = (inner: string): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${PREVIEW_WIDTH}" height="${PREVIEW_HEIGHT}" viewBox="0 0 ${PREVIEW_WIDTH} ${PREVIEW_HEIGHT}">`
   + `<rect width="${PREVIEW_WIDTH}" height="${PREVIEW_HEIGHT}" fill="${BACKGROUND}"/>${inner}</svg>`
 
-/** The board's top side, without any text, centred on the preview's background. */
+/**
+ * False for a board too large to draw here: the picture is built on the server's one thread, for
+ * anyone with the link, so its cost has a ceiling whatever the board holds (the limits are in
+ * `export/previewSvg.ts`; the drawing itself reads at most `TEXT_MAX` of any text).
+ */
+export const drawable = (board: BoardFile): boolean =>
+  board.board.cols * board.board.rows <= MAX_PREVIEW_HOLES && previewDrawable(board)
+
+/** The board as a layout drawing: copper, parts by kind, labels, its name; the plain picture when it is too large. */
 export function previewSvg(board: BoardFile): string {
-  // Text content is escaped by the export, so a `<text>` element never holds a `<`.
-  const drawing = boardOverviewSvg(board, 'top', { title: false, labelSize: 0 }).replace(/<text\b[^>]*>[^<]*<\/text>/g, '')
-  const m = /^<svg width="[^"]*" height="[^"]*" viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(drawing)
-  if (!m) return PLAIN_SVG
-  const w = Number(m[1])
-  const h = Number(m[2])
-  const scale = Math.min((PREVIEW_WIDTH - 2 * MARGIN) / w, (PREVIEW_HEIGHT - 2 * MARGIN) / h, MAX_PX_PER_MM)
-  const pw = w * scale
-  const ph = h * scale
-  const at = `x="${((PREVIEW_WIDTH - pw) / 2).toFixed(1)}" y="${((PREVIEW_HEIGHT - ph) / 2).toFixed(1)}" width="${pw.toFixed(1)}" height="${ph.toFixed(1)}"`
-  return frame(drawing.replace(m[0], `<svg ${at} viewBox="0 0 ${m[1]} ${m[2]}"`))
+  if (!drawable(board)) return PLAIN_SVG
+  return boardPreviewSvg(board, { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT })
 }
 
 const CX = PREVIEW_WIDTH / 2
@@ -61,10 +160,19 @@ export const PLAIN_SVG = frame(
   + Array.from({ length: 5 * 8 }, (_, i) => `<circle cx="${CX - 245 + (i % 8) * 70}" cy="${CY - 140 + Math.floor(i / 8) * 70}" r="9" fill="#ffffff" stroke="#8a968f" stroke-width="3"/>`).join('')
 )
 
-/** An SVG as PNG bytes. No font is loaded: the drawings hold no text. */
+/**
+ * Elements no drawing made here holds; resvg would load a local file named by an `<image>`. Text
+ * from a board cannot spell one: every `<` in it is escaped.
+ */
+const FORBIDDEN = /<\s*(image|feImage|use|foreignObject|script|style)\b/i
+
+/**
+ * An SVG as PNG bytes, its text in the bundled font; no system font is read. Refuses an SVG that
+ * could make the renderer read anything else (an image, a reference, a stylesheet).
+ */
 export async function renderPng(svg: string): Promise<Buffer> {
-  const image = await renderAsync(svg, { font: { loadSystemFonts: false }, fitTo: { mode: 'width', value: PREVIEW_WIDTH } })
-  return image.asPng()
+  if (FORBIDDEN.test(svg)) throw new Error('the preview drawing holds an element it must not')
+  return await renderWith(await previewFont(), svg, { fitTo: { mode: 'width', value: PREVIEW_WIDTH } })
 }
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -136,8 +244,7 @@ export async function previewBoard(db: Db, req: BoardRequest, ifNoneMatch?: stri
   const row = getBoardRow(db, a.boardId)
   if (!stored || !row) return notFound()
   const cache = a.viaLink && row.passwordHash === null ? PUBLIC : PRIVATE
-  const { cols, rows } = stored.board.board
-  if (cols * rows > MAX_PREVIEW_HOLES) return await answer('plain', `plain:${req.key}`, () => PLAIN_SVG, cache, ifNoneMatch)
+  if (!drawable(stored.board)) return await answer('plain', `plain:${req.key}`, () => PLAIN_SVG, cache, ifNoneMatch)
   const hash = sha(JSON.stringify(stored.board))
   return await answer(`${LOOK}:${hash}`, `${req.key}:${hash}`, () => previewSvg(stored.board), cache, ifNoneMatch)
 }

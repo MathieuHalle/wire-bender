@@ -12,6 +12,7 @@ import { signIn } from '../../server/utils/accounts'
 import { unlockEntry } from '../../server/utils/boardAccess'
 import { createBoard, getBoardRow } from '../../server/utils/boards'
 import { LOCKED_SVG, MAX_PREVIEW_HOLES, PLAIN_SVG, previewBoard, renderPng, resetPreviews } from '../../server/utils/preview'
+import { MAX_PREVIEW_PARTS } from '../../export/previewSvg'
 import { PREVIEW_KIND_HEADER, previewKind } from '../../server/utils/previewKind'
 import type { Who } from '../../server/utils/who'
 
@@ -41,6 +42,12 @@ describe('previewKind', () => {
     const small = createBoard(db, blankBoard('Small', { cols: 10, rows: 8, pitchMm: 2.54, type: 'one-sided' }), 'create', 'Ada', ada.userId)
     const side = Math.ceil(Math.sqrt(MAX_PREVIEW_HOLES)) + 1
     const large = createBoard(db, blankBoard('Large', { cols: side, rows: side, pitchMm: 2.54, type: 'one-sided' }), 'create', 'Ada', ada.userId)
+    // Small, but with more parts than the drawing takes on: plain too, by the drawing's own test.
+    const crowdedFile = blankBoard('Crowded', { cols: 30, rows: 8, pitchMm: 2.54, type: 'one-sided' })
+    const crowded = createBoard(db, {
+      ...crowdedFile,
+      parts: Array.from({ length: MAX_PREVIEW_PARTS + 1 }, (_, i) => ({ ref: `R${i}`, footprint: 'axial', at: 'B2', to: 'B6', rotation: 0 as const, pins: {} })) as typeof crowdedFile.parts
+    }, 'create', 'Ada', ada.userId)
     db.update(boards).set({ visibility: 'view', passwordHash: 'h:secret' }).where(eq(boards.id, small.id)).run()
     const link = getBoardRow(db, small.id)!.linkId
     const locked = await renderPng(LOCKED_SVG)
@@ -51,6 +58,7 @@ describe('previewKind', () => {
       ['a link whose password is not entered', { key: link, who: bob }, 'locked'],
       ['the same link, unlocked', { key: link, who: bob, unlocked: [unlockEntry(link, 'h:secret')] }, 'board'],
       ['a board too large to draw', { key: large.id, who: ada }, 'plain'],
+      ['a small board with too many parts to draw', { key: crowded.id, who: ada }, 'plain'],
       ['someone else\'s board id', { key: small.id, who: bob }, null],
       ['an unknown key', { key: 'nope', who: ada }, null]
     ]

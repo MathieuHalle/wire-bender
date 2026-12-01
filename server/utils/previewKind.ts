@@ -5,7 +5,7 @@ import type { Db } from '../db'
 import type { BoardRequest } from './api'
 import { access } from './boardAccess'
 import { getBoard } from './boards'
-import { MAX_PREVIEW_HOLES } from './preview'
+import { drawable } from './preview'
 
 /** The board itself; a padlock (a link whose password this caller has not entered); or a blank board (too large to draw). */
 export type PreviewKind = 'board' | 'locked' | 'plain'
@@ -19,6 +19,6 @@ export function previewKind(db: Db, req: BoardRequest): PreviewKind | null {
   if (!a.ok) return a.status === 401 ? 'locked' : null
   const stored = getBoard(db, a.boardId)
   if (!stored) return null
-  const { cols, rows } = stored.board.board
-  return cols * rows > MAX_PREVIEW_HOLES ? 'plain' : 'board'
+  // The same test as the drawing itself: too many holes, parts, copper points or openings.
+  return drawable(stored.board) ? 'board' : 'plain'
 }

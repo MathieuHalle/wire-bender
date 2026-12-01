@@ -116,7 +116,7 @@ The Sharing tab also lists the signed-in people who opened the link: what the li
 
 ### Link previews and search engines
 
-A share link pasted into a forum or a chat shows the board's name, a one-line description (board type, size, the kinds of parts) and a picture of its top side (`/api/boards/<link id>/preview.png`, 1200 × 630). The page itself carries the same text, the parts list and a link to the bench sheet without JavaScript. A link with a password shows a padlock and `Password-protected board`, nothing of the board; a private board's link is a `404`.
+A share link pasted into a forum or a chat shows the board's name, a one-line description (board type, size, the kinds of parts) and a layout drawing of it (`/api/boards/<link id>/preview.png`, 1200 × 630): seen from the parts side, with the strips and their cuts, the bottom side's wiring showing through, the parts drawn by kind with their references, and the board's name. The page itself carries the same text, the parts list and a link to the bench sheet without JavaScript. A link with a password shows a padlock and `Password-protected board`, nothing of the board; a private board's link is a `404`.
 
 **A board anyone can view may appear in search engines.** A new board starts as **View**, so this holds for every board until its owner changes it. The page of a View link without a password can be indexed, and `/sitemap.xml` (named in `/robots.txt`) lists those pages, newest change first: `<WIREBENDER_URL>/b/<link id>` with the time of the board's last change, for boards that have at least one part, are not in the trash and whose owner is neither suspended nor deleted. It holds at most 50,000 boards (past that, the ones changed longest ago are left out) and is made again every 5 minutes.
 
@@ -287,7 +287,7 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `GET /api/boards/:id/download` | the board as a `.wirebender.json` file |
 | `GET /api/boards/:id/bundle` | the board with its whole history as `<name>.wirebender.zip` (view; one at a time and 6 a minute with the other exports, per account or per address, then `429`) |
 | `GET /api/boards/:id/thumbnail` | an SVG of the top side, for the board lists |
-| `GET /api/boards/:id/preview.png` | the top side as a 1200 × 630 PNG, for link previews (a padlock for a link whose password is not entered); the `x-wirebender-preview` header says which picture it is: `board`, `locked`, or `plain` (a board too large to draw) |
+| `GET /api/boards/:id/preview.png` | the board as a layout drawing, a 1200 × 630 PNG, for link previews (a padlock for a link whose password is not entered); the `x-wirebender-preview` header says which picture it is: `board`, `locked`, or `plain` (a board too large to draw) |
 | `GET /api/boards/:id/revisions` | history |
 | `GET /api/boards/:id/revisions/:n` | the board as it was at revision `n` |
 | `POST /api/boards/:id/revisions/:n/restore` | makes revision `n` the board again, as a new revision |

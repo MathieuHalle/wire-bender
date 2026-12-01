@@ -1,0 +1,141 @@
+// Reads the advance width of every character of a TrueType font, and writes them as the table
+// the preview drawing measures its text with (`export/previewFontMetrics.ts`). Run after the
+// font file changes:
+//
+//   pnpm exec tsx tools/fontMetrics.ts
+//
+// `tests/export/previewSvg.test.ts` runs `metricsSource` on the font file and compares it with
+// the table in the repository, so the two cannot drift apart.
+import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export interface FontMetrics {
+  family: string
+  unitsPerEm: number
+  /** Font units above and below the baseline (hhea). */
+  ascent: number
+  descent: number
+  /** Height of a capital letter, font units (OS/2), or 0 when the font does not say. */
+  capHeight: number
+  /** Code point -> advance width, font units, in code point order. */
+  widths: Map<number, number>
+}
+
+/** The highest code point kept: Latin, Greek, Cyrillic, punctuation, arrows and maths. */
+const LAST = 0x2fff
+
+export function fontMetrics(bytes: Uint8Array): FontMetrics {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const tables = new Map<string, number>()
+  for (let i = 0; i < v.getUint16(4); i++) {
+    const at = 12 + i * 16
+    tables.set(String.fromCharCode(v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2), v.getUint8(at + 3)), v.getUint32(at + 8))
+  }
+  const table = (tag: string): number => {
+    const at = tables.get(tag)
+    if (at === undefined) throw new Error(`font has no ${tag} table`)
+    return at
+  }
+  const unitsPerEm = v.getUint16(table('head') + 18)
+  const hhea = table('hhea')
+  const long = v.getUint16(hhea + 34)
+  const hmtx = table('hmtx')
+  const advance = (glyph: number) => v.getUint16(hmtx + Math.min(glyph, long - 1) * 4)
+
+  // The Unicode character map: format 12 (all code points) when there is one, else format 4.
+  const cmap = table('cmap')
+  const subs: { format: number, at: number }[] = []
+  for (let i = 0; i < v.getUint16(cmap + 2); i++) {
+    const rec = cmap + 4 + i * 8
+    const platform = v.getUint16(rec)
+    const encoding = v.getUint16(rec + 2)
+    if (platform === 0 || (platform === 3 && (encoding === 1 || encoding === 10))) {
+      const at = cmap + v.getUint32(rec + 4)
+      subs.push({ format: v.getUint16(at), at })
+    }
+  }
+  const sub = subs.find(s => s.format === 12) ?? subs.find(s => s.format === 4)
+  if (!sub) throw new Error('font has no Unicode character map this reader knows (format 4 or 12)')
+  const glyphOf = new Map<number, number>()
+  if (sub.format === 12) {
+    for (let i = 0; i < v.getUint32(sub.at + 12); i++) {
+      const g = sub.at + 16 + i * 12
+      for (let c = v.getUint32(g); c <= v.getUint32(g + 4); c++) glyphOf.set(c, v.getUint32(g + 8) + c - v.getUint32(g))
+    }
+  } else {
+    const n = v.getUint16(sub.at + 6) / 2
+    const ends = sub.at + 14
+    const starts = ends + n * 2 + 2
+    const deltas = starts + n * 2
+    const offsets = deltas + n * 2
+    for (let i = 0; i < n; i++) {
+      const start = v.getUint16(starts + i * 2)
+      const end = v.getUint16(ends + i * 2)
+      const offset = v.getUint16(offsets + i * 2)
+      for (let c = start; c <= end && c !== 0xffff; c++) {
+        const raw = offset === 0 ? c : v.getUint16(offsets + i * 2 + offset + (c - start) * 2)
+        const glyph = raw === 0 ? 0 : (raw + v.getInt16(deltas + i * 2)) & 0xffff
+        if (glyph) glyphOf.set(c, glyph)
+      }
+    }
+  }
+  const widths = new Map([...glyphOf].filter(([c]) => c >= 0x20 && c <= LAST).sort((a, b) => a[0] - b[0]).map(([c, g]) => [c, advance(g)]))
+
+  // The family name: the typographic family (16) when the font has one, else the family (1).
+  const name = table('name')
+  const strings = name + v.getUint16(name + 4)
+  const names = new Map<number, string>()
+  for (let i = 0; i < v.getUint16(name + 2); i++) {
+    const rec = name + 6 + i * 12
+    if (v.getUint16(rec) !== 3) continue
+    let s = ''
+    for (let k = 0; k < v.getUint16(rec + 8); k += 2) s += String.fromCharCode(v.getUint16(strings + v.getUint16(rec + 10) + k))
+    if (!names.has(v.getUint16(rec + 6))) names.set(v.getUint16(rec + 6), s)
+  }
+  const os2 = tables.get('OS/2')
+  return {
+    family: names.get(16) ?? names.get(1) ?? '',
+    unitsPerEm,
+    ascent: v.getInt16(hhea + 4),
+    descent: -v.getInt16(hhea + 6),
+    capHeight: os2 !== undefined && v.getUint16(os2) >= 2 ? v.getInt16(os2 + 88) : 0,
+    widths
+  }
+}
+
+/** The table as TypeScript: runs of neighbouring code points, `[first, width, width, …]`. */
+export function metricsSource(bytes: Uint8Array, file: string): string {
+  const m = fontMetrics(bytes)
+  const runs: number[][] = []
+  for (const [c, w] of m.widths) {
+    const last = runs[runs.length - 1]
+    if (last && last[0]! + last.length - 1 === c) last.push(w)
+    else runs.push([c, w])
+  }
+  return [
+    `// Generated by tools/fontMetrics.ts from ${file}: do not edit.`,
+    '// The advance width of each character, so the preview drawing can tell whether a label fits',
+    '// without the font at hand (export/previewSvg.ts).',
+    '',
+    '/** The family name the renderer asks for; the font file must be loaded under it. */',
+    `export const FONT_FAMILY = ${JSON.stringify(m.family).replace(/"/g, '\'')}`,
+    `export const UNITS_PER_EM = ${m.unitsPerEm}`,
+    '/** A capital letter\'s height, in em. */',
+    `export const CAP_HEIGHT = ${m.capHeight / m.unitsPerEm}`,
+    '/** Runs of neighbouring code points: `[first, width, width, …]`, widths in font units. */',
+    'export const WIDTH_RUNS: number[][] = [',
+    ...runs.map((r, i) => `  [${r.join(', ')}]${i + 1 < runs.length ? ',' : ''}`),
+    ']',
+    ''
+  ].join('\n')
+}
+
+export const FONT_FILE = 'server/assets/fonts/IBMPlexSansCondensed-SemiBold.ttf'
+export const METRICS_FILE = 'export/previewFontMetrics.ts'
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  writeFileSync(path.join(root, METRICS_FILE), metricsSource(readFileSync(path.join(root, FONT_FILE)), FONT_FILE))
+  console.log(`wrote ${METRICS_FILE}`)
+}
