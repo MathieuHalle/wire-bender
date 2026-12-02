@@ -15,8 +15,12 @@ export const SECTIONS = {
 /** Name-keyed records. */
 export const RECORDS = ['nets', 'netClasses'] as const
 
-/** One-off values. */
-export const SINGLES = ['name', 'board', 'rules', 'bench'] as const
+/**
+ * One-off values. `cuts` (a stripboard's cut strips) is optional in the board file: a board
+ * without cuts has no `cuts` entry in the doc, and removing the last cut deletes the entry.
+ * Until 0.3.1 `cuts` was missing here, so the live document never carried the cuts.
+ */
+export const SINGLES = ['name', 'board', 'rules', 'bench', 'cuts'] as const
 
 export type SectionName = keyof typeof SECTIONS
 export const SECTION_NAMES = Object.keys(SECTIONS) as SectionName[]
@@ -122,7 +126,7 @@ export function boardToDoc(doc: Y.Doc, board: BoardFile): void {
       for (const [key, v] of Object.entries(board[name])) map.set(key, plain(v))
     }
     const singles = doc.getMap('singles')
-    for (const name of SINGLES) singles.set(name, plain(board[name]))
+    for (const name of SINGLES) if (board[name] !== undefined) singles.set(name, plain(board[name]))
   })
 }
 
@@ -190,7 +194,9 @@ export function writeBoard(doc: Y.Doc, before: BoardFile, after: BoardFile, orig
     }
     const singles = doc.getMap('singles')
     for (const name of SINGLES) {
-      if (stable(before[name]) !== stable(after[name])) singles.set(name, plain(after[name]))
+      if (stable(before[name]) === stable(after[name])) continue
+      if (after[name] === undefined) singles.delete(name)
+      else singles.set(name, plain(after[name]))
     }
   }, origin)
 }
