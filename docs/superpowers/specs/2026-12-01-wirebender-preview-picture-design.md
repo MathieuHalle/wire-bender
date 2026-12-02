@@ -114,6 +114,35 @@ element; `renderPng` also refuses any SVG holding `image`, `feImage`, `use`, `fo
 
 **The look version** goes from `v2` to `v3`: every cached picture and every ETag changes.
 
+### 2026-12-02 (0.3.1): labels keep off wires and each other
+
+From the first real board: the label "R3 470R" was drawn across a wire link. What 0.3.0 did:
+a label *beside* a body stayed clear of a top-side wire's run (as a box 0.8 mm round it, a
+little less than the dot drawn at each end), a label *inside* a body looked only at the part's
+own pins, the cuts and other labels, never at a wire laid over the body, and a part with no
+free spot got its reference on the body's centre whatever lay there. Now:
+
+- **What is in a label's way**: bodies and pins of every part, cuts, cutouts, each top-side
+  wire's run (a line with its real half-width, so a slanted flying wire blocks only where it
+  runs), the dot at each wire end and joint (1 mm), and the labels already placed. A label
+  inside a body minds what is drawn over the body too: cuts and top-side wires.
+- **The spots are the same, in the same order**: inside the body (centre, then off-centre),
+  then beside it (the long sides first, then the ends and the corners), with the value first
+  and the reference alone after. The first spot that covers nothing wins, so a board that drew
+  well before draws the same.
+- **With no free spot, the least-bad one**: every spot tried is weighed by what it covers
+  (area × 1 for a body or cutout, 2 for a pin, 3 for a cut or a wire, 4 for another label) and
+  the lightest wins; a spot outside the frame is never taken. The centre of the body is only
+  the last resort when no spot at all lies inside the frame.
+- **Cost**: unchanged in kind. Still the 150 largest parts, still only the obstacles near the
+  part (one pass per part), now at most 1,000 of them weighed per label (`NEAR_MAX`), and a
+  spot is dropped as soon as it is no better than the best so far. Measured in the hostile
+  tests: 500 overlapping parts 64 ms, 500 forty-pin chips with 2,500 wires 97 ms (limit 500).
+- Bottom-side wires (dashed, seen through the board) and trails are not obstacles: asked for
+  the top side only.
+
+The look version goes from `v3` to `v4`.
+
 ## Claude's calls (the owner can overrule any)
 
 - **The bottom side is drawn through the board, unmirrored.** Layout pictures on the forums

@@ -19,7 +19,7 @@ import { access } from './boardAccess'
 import { getBoard, getBoardRow } from './boards'
 
 /** Part of every cache key and ETag: change it when the drawing changes. */
-const LOOK = 'v3'
+const LOOK = 'v4'
 const BACKGROUND = PREVIEW_BACKGROUND
 /** A board with more holes gets the plain picture: the route is open to anyone with the link. */
 export const MAX_PREVIEW_HOLES = 20_000

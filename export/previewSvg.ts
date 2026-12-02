@@ -398,19 +398,67 @@ function shortValue(value: string | undefined): string {
 interface Label { box: Box, svg: string }
 
 /**
- * Labels for every part, largest body first: inside the body when the text fits there clear of
- * the part's own pins, else on the first free spot beside it; the value only where there is room.
- * Each label is placed once and becomes an obstacle for the next.
+ * Something a label should not sit on, by its bounding box. `k` says how bad covering it is (a
+ * part's body or a cutout 1, a pin 2, a cut or a wire 3; another label counts 4). `over` marks
+ * what is drawn over the parts (cuts, top-side wires), which a label inside a body minds too.
+ * A wire's run is a line of half-width `r`, so a slanted wire is in the way only where it runs.
  */
-function placeLabels(parts: Drawn[], obstacles: Box[], cuts: Box[], limit: Box, size: number, values: boolean): string {
+interface Obstacle extends Box { k: number, over?: boolean, wire?: { a: Pt, b: Pt, r: number } }
+const LABEL_K = 4
+/**
+ * The most obstacles weighed for one label. A part with more than this within reach of its label
+ * is buried anyway, and the work for one label stays bounded whatever the board holds.
+ */
+const NEAR_MAX = 1000
+
+/** How much of the line a–b lies inside `box` (Liang–Barsky), as a length. */
+function lengthInside(a: Pt, b: Pt, box: Box): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  let t0 = 0
+  let t1 = 1
+  for (const [p, q] of [[-dx, a.x - box.x0], [dx, box.x1 - a.x], [-dy, a.y - box.y0], [dy, box.y1 - a.y]] as [number, number][]) {
+    if (p === 0) {
+      if (q < 0) return 0
+    } else if (p < 0) {
+      t0 = Math.max(t0, q / p)
+    } else {
+      t1 = Math.min(t1, q / p)
+    }
+    if (t0 >= t1) return 0
+  }
+  return (t1 - t0) * Math.hypot(dx, dy)
+}
+
+/** How much of `o` the box `b` covers, as an area times `o.k`; 0 when it is clear of it. */
+function covered(o: Obstacle, b: Box): number {
+  if (!hits(o, b)) return 0
+  if (o.wire) return lengthInside(o.wire.a, o.wire.b, grown(b, o.wire.r)) * 2 * o.wire.r * o.k
+  return (Math.min(o.x1, b.x1) - Math.max(o.x0, b.x0)) * (Math.min(o.y1, b.y1) - Math.max(o.y0, b.y0)) * o.k
+}
+
+type Lines = { ref?: string, value?: string }[]
+interface Spot { lines: Lines, x: number, y: number, on: string | null }
+
+/**
+ * Labels for every part, largest body first. Each part tries its spots in order: inside the body
+ * (clear of the part's own pins, the cuts and any wire laid over it), then beside it on each
+ * side (clear of every body, pin, cut and top-side wire near it); the value only where there is
+ * room. The first spot that covers nothing wins; when there is none, the spot that covers least
+ * does. Each label is placed once and becomes an obstacle for the next.
+ */
+function placeLabels(parts: Drawn[], obstacles: Obstacle[], limit: Box, size: number, values: boolean): string {
   const cap = CAP_HEIGHT * size
   const lineH = size * 1.08
   const placed: Label[] = []
   const out: string[] = []
 
-  const draw = (d: Drawn, lines: { ref?: string, value?: string }[], cx: number, cy: number, on: string | null): Label => {
-    const w = Math.max(...lines.map(l => textWidth([l.ref, l.value].filter(Boolean).join(' '), size)))
-    const h = cap + (lines.length - 1) * lineH
+  const extent = (lines: Lines) => ({
+    w: Math.max(...lines.map(l => textWidth([l.ref, l.value].filter(Boolean).join(' '), size))),
+    h: cap + (lines.length - 1) * lineH
+  })
+  const draw = (d: Drawn, { lines, x: cx, y: cy, on }: Spot): Label => {
+    const { w, h } = extent(lines)
     const dark = on !== null && isDark(on)
     const halo = `paint-order="stroke" stroke="${on ?? '#ffffff'}" stroke-opacity="${on ? 0.85 : 0.9}" stroke-width="${n(size * 0.24)}" stroke-linejoin="round"`
     const svg = lines.map((l, i) => {
@@ -426,7 +474,6 @@ function placeLabels(parts: Drawn[], obstacles: Box[], cuts: Box[], limit: Box, 
     const ref = [...printable(d.pp.part.ref)].slice(0, REF_MAX).join('')
     if (!ref) continue
     const value = values ? shortValue(d.pp.part.value) : ''
-    const own = d.keep
     const c = { x: (d.box.x0 + d.box.x1) / 2, y: (d.box.y0 + d.box.y1) / 2 }
     const bw = d.box.x1 - d.box.x0
     const bh = d.box.y1 - d.box.y0
@@ -435,25 +482,47 @@ function placeLabels(parts: Drawn[], obstacles: Box[], cuts: Box[], limit: Box, 
       ? { x0: c.x - bw * 0.42, y0: c.y - bh * 0.3, x1: c.x + bw * 0.42, y1: c.y + bh * 0.3 }
       : grown(d.box, -0.25)
     // Only what lies near the part can be in a label's way: one pass over the obstacles per part.
-    const near = obstacles.filter(o => hits(o, grown(d.box, size * LABEL_REACH)))
-    const free = (b: Box) => inside(b, limit) && !near.some(o => hits(o, b)) && !placed.some(l => hits(grown(l.box, 0.2), b))
+    const reach = grown(d.box, size * LABEL_REACH)
+    const near = obstacles.filter(o => hits(o, reach)).slice(0, NEAR_MAX)
+    // Inside its own body a label minds the part's pins, and what is drawn over the body.
+    const over: Obstacle[] = [...d.keep.map(o => ({ ...o, k: 2 })), ...near.filter(o => o.over)]
+
+    const state: { best: Spot | null, least: number } = { best: null, least: Infinity }
+    /**
+     * Weighs one spot: what its box (with `pad` of air round it) covers of `against` and of the
+     * labels already placed. Gives up as soon as it is no better than the best so far. True when
+     * it covers nothing.
+     */
+    const tryAt = (spot: Spot, against: Obstacle[], pad: number): boolean => {
+      const { w, h } = extent(spot.lines)
+      const b = grown({ x0: spot.x - w / 2, y0: spot.y - h / 2, x1: spot.x + w / 2, y1: spot.y + h / 2 }, pad)
+      if (!inside(b, limit)) return false
+      let bad = 0
+      for (const o of against) {
+        bad += covered(o, b)
+        if (bad >= state.least) return false
+      }
+      for (const l of placed) {
+        bad += covered({ ...grown(l.box, spot.on === null ? 0.2 : 0), k: LABEL_K }, b)
+        if (bad >= state.least) return false
+      }
+      state.least = bad
+      state.best = spot
+      return bad === 0
+    }
 
     /** Inside the body: the centre, then the spots clear of the part's own pins. */
-    const within = (lines: { ref?: string, value?: string }[]): Label | null => {
-      const w = Math.max(...lines.map(l => textWidth([l.ref, l.value].filter(Boolean).join(' '), size)))
-      const h = cap + (lines.length - 1) * lineH
-      if (w > inner.x1 - inner.x0 || h > inner.y1 - inner.y0) return null
+    const within = (lines: Lines): boolean => {
+      const { w, h } = extent(lines)
+      if (w > inner.x1 - inner.x0 || h > inner.y1 - inner.y0) return false
       const dx = (inner.x1 - inner.x0 - w) / 2
       const dy = (inner.y1 - inner.y0 - h) / 2
-      for (const [kx, ky] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0], [0, -0.5], [0, 0.5], [-0.5, 0], [0.5, 0]] as [number, number][]) {
-        const l = draw(d, lines, c.x + kx * dx, c.y + ky * dy, d.fill)
-        if (!own.some(o => hits(o, l.box)) && !cuts.some(o => hits(o, l.box)) && !placed.some(p => hits(p.box, l.box))) return l
-      }
-      return null
+      return ([[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0], [0, -0.5], [0, 0.5], [-0.5, 0], [0.5, 0]] as [number, number][])
+        .some(([kx, ky]) => tryAt({ lines, x: c.x + kx * dx, y: c.y + ky * dy, on: d.fill }, over, 0))
     }
     /** Beside the body: along its long sides first. */
-    const beside = (lines: { ref?: string, value?: string }[]): Label | null => {
-      const w = textWidth([lines[0]!.ref, lines[0]!.value].filter(Boolean).join(' '), size)
+    const beside = (lines: Lines): boolean => {
+      const { w } = extent(lines)
       const g = size * 0.28
       const above = { x: c.x, y: d.box.y0 - g - cap / 2 }
       const below = { x: c.x, y: d.box.y1 + g + cap / 2 }
@@ -462,19 +531,20 @@ function placeLabels(parts: Drawn[], obstacles: Box[], cuts: Box[], limit: Box, 
       const spots = bw >= bh
         ? [above, below, right, left, { x: d.box.x0 + w / 2, y: above.y }, { x: d.box.x1 - w / 2, y: above.y }, { x: d.box.x0 + w / 2, y: below.y }, { x: d.box.x1 - w / 2, y: below.y }]
         : [right, left, above, below, { x: right.x, y: d.box.y0 + cap / 2 }, { x: right.x, y: d.box.y1 - cap / 2 }, { x: left.x, y: d.box.y0 + cap / 2 }, { x: left.x, y: d.box.y1 - cap / 2 }]
-      for (const s of spots) {
-        const l = draw(d, lines, s.x, s.y, null)
-        if (free(grown(l.box, size * 0.1))) return l
-      }
-      return null
+      return spots.some(s => tryAt({ lines, x: s.x, y: s.y, on: null }, near, size * 0.1))
     }
 
-    const both = value ? [{ ref, value }] : null
-    const label
-      = (value && !d.marked ? within([{ ref }, { value }]) ?? within(both!) : null)
-        ?? (both && beside(both))
-        ?? (d.marked ? beside([{ ref }]) ?? within([{ ref }]) : within([{ ref }]) ?? beside([{ ref }]))
-        ?? draw(d, [{ ref }], c.x, c.y, d.fill)
+    const both: Lines | null = value ? [{ ref, value }] : null
+    const alone: Lines = [{ ref }]
+    // In order of preference. The first clear spot ends the search; else the best is the one that covers least.
+    const tries: (() => boolean)[] = [
+      ...(both && !d.marked ? [() => within([{ ref }, { value }]), () => within(both)] : []),
+      ...(both ? [() => beside(both)] : []),
+      ...(d.marked ? [() => beside(alone), () => within(alone)] : [() => within(alone), () => beside(alone)])
+    ]
+    tries.some(t => t())
+    // No spot inside the frame at all: on the body's centre, as a last resort.
+    const label = draw(d, state.best ?? { lines: alone, x: c.x, y: c.y, on: d.fill })
     placed.push(label)
     out.push(label.svg)
   }
@@ -681,28 +751,34 @@ export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1
 
   // ---- labels ----
   const labelSize = Math.min(LABEL_MAX, Math.max(LABEL_MIN, p * scale * 0.5)) / scale
-  const obstacles: Box[] = [...cutBoxes]
-  for (const d of parts) obstacles.push(...d.keep, d.box)
+  const obstacles: Obstacle[] = cutBoxes.map(o => ({ ...o, k: 3, over: true }))
+  for (const d of parts) obstacles.push(...d.keep.map(o => ({ ...o, k: 2 })), { ...d.box, k: 1 })
+  // Top-side wires lie over everything: each run, and the dot at each end and joint.
   for (const w of board.wires) {
     if (w.side !== 'top') continue
     try {
       const pts = w.points.map(at)
-      const run = w.kind === 'flying' ? [pts[0]!, pts[pts.length - 1]!] : pts
-      for (let i = 0; i + 1 < run.length; i++)
-        obstacles.push({ x0: Math.min(run[i]!.x, run[i + 1]!.x) - 0.8, y0: Math.min(run[i]!.y, run[i + 1]!.y) - 0.8, x1: Math.max(run[i]!.x, run[i + 1]!.x) + 0.8, y1: Math.max(run[i]!.y, run[i + 1]!.y) + 0.8 })
+      const flying = w.kind === 'flying'
+      const run = flying ? [pts[0]!, pts[pts.length - 1]!] : pts
+      const r = flying ? 0.45 : 0.8
+      for (let i = 0; i + 1 < run.length; i++) {
+        const [a, z] = [run[i]!, run[i + 1]!]
+        obstacles.push({ x0: Math.min(a.x, z.x) - r, y0: Math.min(a.y, z.y) - r, x1: Math.max(a.x, z.x) + r, y1: Math.max(a.y, z.y) + r, k: 3, over: true, wire: { a, b: z, r } })
+      }
+      for (const c of [run[0]!, run[run.length - 1]!, ...(flying ? [] : w.joints.map(at))]) obstacles.push({ x0: c.x - 1, y0: c.y - 1, x1: c.x + 1, y1: c.y + 1, k: 3, over: true })
     } catch {
       // a bad hole name: the format reports it
     }
   }
   for (const c of b.cutouts ?? []) {
     try {
-      obstacles.push(featureBox(cutoutShape(b, c)))
+      obstacles.push({ ...featureBox(cutoutShape(b, c)), k: 1 })
     } catch {
       // a bad hole name: the format reports it
     }
   }
   // With the parts list beside the board the values are there: the board keeps the references.
-  o.push(placeLabels(parts, obstacles, cutBoxes, limit, labelSize, !list))
+  o.push(placeLabels(parts, obstacles, limit, labelSize, !list))
 
   // ---- the caption: the board's name, and what it is ----
   const cy = size.height - CAPTION / 2
