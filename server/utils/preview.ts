@@ -17,6 +17,7 @@ import type { Db } from '../db'
 import { notFound, type ApiResult, type BoardRequest } from './api'
 import { access } from './boardAccess'
 import { getBoard, getBoardRow } from './boards'
+import { previewMarkFor } from './previewMark'
 
 /** Part of every cache key and ETag: change it when the drawing changes. */
 const LOOK = 'v4'
@@ -138,10 +139,13 @@ const frame = (inner: string): string =>
 export const drawable = (board: BoardFile): boolean =>
   board.board.cols * board.board.rows <= MAX_PREVIEW_HOLES && previewDrawable(board)
 
-/** The board as a layout drawing: copper, parts by kind, labels, its name; the plain picture when it is too large. */
-export function previewSvg(board: BoardFile): string {
+/**
+ * The board as a layout drawing: copper, parts by kind, labels, its name, and `mark` in the
+ * caption when there is one; the plain picture when it is too large (it has no caption, so no mark).
+ */
+export function previewSvg(board: BoardFile, mark: string | null = null): string {
   if (!drawable(board)) return PLAIN_SVG
-  return boardPreviewSvg(board, { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT })
+  return boardPreviewSvg(board, { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT }, { mark })
 }
 
 const CX = PREVIEW_WIDTH / 2
@@ -236,8 +240,14 @@ async function answer(key: string, tagOf: string, svg: () => string, cache: stri
  *
  * Only a link without a password may be kept by shared caches; the ETag is made from the key
  * asked with, so a link's never matches the board id's.
+ *
+ * The caption carries the server's mark when the board's owner is not premium (`previewMarkFor`).
+ * The mark's text is part of the cache key and of the ETag, so the picture with it and the one
+ * without are two pictures: an owner who becomes premium, or stops being, gets the other one at
+ * the next request, and a `304` is never answered across that change. The padlock and the plain
+ * picture show nothing of a board and carry no mark.
  */
-export async function previewBoard(db: Db, req: BoardRequest, ifNoneMatch?: string): Promise<ApiResult> {
+export async function previewBoard(db: Db, req: BoardRequest, ifNoneMatch?: string, env: Record<string, string | undefined> = process.env): Promise<ApiResult> {
   const a = access(db, req.who, req.key, req.unlocked ?? [])
   if (!a.ok) return a.status === 401 ? await answer('locked', `locked:${req.key}`, () => LOCKED_SVG, PRIVATE, ifNoneMatch) : notFound()
   const stored = getBoard(db, a.boardId)
@@ -246,5 +256,8 @@ export async function previewBoard(db: Db, req: BoardRequest, ifNoneMatch?: stri
   const cache = a.viaLink && row.passwordHash === null ? PUBLIC : PRIVATE
   if (!drawable(stored.board)) return await answer('plain', `plain:${req.key}`, () => PLAIN_SVG, cache, ifNoneMatch)
   const hash = sha(JSON.stringify(stored.board))
-  return await answer(`${LOOK}:${hash}`, `${req.key}:${hash}`, () => previewSvg(stored.board), cache, ifNoneMatch)
+  const mark = previewMarkFor(db, row.ownerId, env)
+  // No mark: the key and the tag are as they were. A mark cannot be taken for part of a hash (hex, no colon after it).
+  const marked = mark === null ? '' : `:mark:${mark}`
+  return await answer(`${LOOK}:${hash}${marked}`, `${req.key}:${hash}${marked}`, () => previewSvg(stored.board, mark), cache, ifNoneMatch)
 }

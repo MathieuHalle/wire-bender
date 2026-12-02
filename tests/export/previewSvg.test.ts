@@ -184,6 +184,43 @@ describe('the preview drawing', () => {
     expect(svg).not.toMatch(/safe|works|\bok\b/i)
   })
 
+  it('the caption\'s mark: after the board line, the name cut first; capped, printable, escaped; none unless given', () => {
+    const caption = (svg: string) => texts(/<g data-caption="">(.*?)<\/g>/.exec(svg)![1]!)
+    const board = mk({ name: 'Fuzz Face', board: { cols: 12, rows: 6, strips: rows(12, 6) } })
+    const svg = boardPreviewSvg(board, undefined, { mark: 'wire.example.org' })
+    expect(caption(svg)).toEqual(['Fuzz Face', 'Stripboard, 12 × 6 holes (30 × 15 mm)', 'wire.example.org'])
+    // The mark ends at the right margin; the board line ends before it, with room between.
+    const x = (re: RegExp) => Number(re.exec(svg)![1])
+    expect(x(/<text data-mark="" x="([\d.]+)"/)).toBe(1200 - 26)
+    const whatEnd = x(/<text x="([\d.]+)"[^>]*text-anchor="end" fill="#b9c7bf"/)
+    expect(whatEnd).toBeLessThan(1200 - 26 - textWidth('wire.example.org', 21) - 20)
+    // No mark: the caption as it always was, to the byte.
+    for (const none of [{}, { mark: null }, { mark: '' }, { mark: '  ' }, { mark: '電源' }]) expect(boardPreviewSvg(board, undefined, none)).toBe(boardPreviewSvg(board))
+    expect(boardPreviewSvg(board)).not.toContain('data-mark')
+    // A long name gives way first: all three fit in the picture, the board line and the mark whole.
+    const site = 'boards.a-long-site-name.example.org/b'
+    const long = caption(boardPreviewSvg(mk({ name: 'x'.repeat(300) }), undefined, { mark: site }))
+    expect(long[0]).toMatch(/^x+…$/)
+    expect(long.slice(1)).toEqual(['One-sided perfboard, 10 × 10 holes (25 × 25 mm)', site])
+    const used = (c: string[]) => textWidth(c[0]!, 30) + textWidth(c[1]!, 21) + textWidth(c[2]!, 21) + 40 + 30
+    expect(used(long)).toBeLessThanOrEqual(1200 - 2 * 26)
+    // The widest mark there can be (40 capital W): the name keeps a quarter of the strip, the board line is cut next.
+    const widest = caption(boardPreviewSvg(mk({ name: 'x'.repeat(300) }), undefined, { mark: 'W'.repeat(40) }))
+    expect(widest).toHaveLength(3)
+    expect(widest[0]).toMatch(/^x{10,}…$/)
+    expect(widest[1]).toMatch(/^One-sided.*…$/)
+    expect(widest[2]).toMatch(/^W+…$/)
+    expect(used(widest)).toBeLessThanOrEqual(1200 - 2 * 26)
+    // A short name takes only what it needs.
+    expect(caption(boardPreviewSvg(mk({ name: 'Amp' }), undefined, { mark: site }))).toEqual(['Amp', 'One-sided perfboard, 10 × 10 holes (25 × 25 mm)', site])
+    // Like any text: 40 characters at most, only what the font holds, escaped.
+    expect(caption(boardPreviewSvg(board, undefined, { mark: 'y'.repeat(90) })).at(-1)).toBe('y'.repeat(40))
+    expect(caption(boardPreviewSvg(board, undefined, { mark: 'wb\u0007 電 \n net' })).at(-1)).toBe('wb net')
+    const hostile = boardPreviewSvg(board, undefined, { mark: '</text><image href="/etc/passwd"/> & "q"' })
+    expect(hostile).not.toContain('<image')
+    expect(hostile).toContain('&lt;/text&gt;&lt;image href=&quot;/etc/passwd&quot;/&gt; &amp; &quot;q&quot;</text>')
+  })
+
   it('text and ids from the board are escaped', () => {
     const evil = '"><script>alert(1)</script>'
     const svg = boardPreviewSvg(mk({

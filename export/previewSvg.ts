@@ -40,6 +40,9 @@ const LIST_COLUMN = 300
 /** Part labels, px: never smaller than the first, never larger than the second. */
 const LABEL_MIN = 17
 const LABEL_MAX = 30
+/** The caption's smaller text (the board line, the mark), px; and the room between those two. */
+const CAPTION_SMALL = 21
+const MARK_GAP = 30
 /** A value longer than this is left to the parts list. */
 const VALUE_MAX = 10
 /** A reference on the board is cut to this many characters (the parts list has it whole). */
@@ -83,6 +86,8 @@ export const MAX_PREVIEW_POINTS = 5000
 export const MAX_PREVIEW_OPENINGS = 100
 /** Parts that get a label on the board, largest first; the rest are drawn without one. */
 export const MAX_LABELS = 150
+/** The most characters of a caption mark (`PreviewOptions.mark`) that are drawn. */
+export const MARK_MAX = 40
 
 const clip = (s: string | undefined): string => (s ?? '').slice(0, TEXT_MAX)
 
@@ -555,11 +560,20 @@ function placeLabels(parts: Drawn[], obstacles: Obstacle[], limit: Box, size: nu
 
 export interface PreviewSize { width: number, height: number }
 
+export interface PreviewOptions {
+  /**
+   * A short text drawn at the right end of the caption, after the board line: whoever serves the
+   * picture may sign it (a site's address). Treated like any text: its first `MARK_MAX`
+   * characters, only what the font holds, escaped. Nothing is drawn for an empty one.
+   */
+  mark?: string | null
+}
+
 /**
  * The board as a layout drawing, `width` × `height` px: copper of both sides seen from the parts
  * side, parts by kind, labels, a caption strip, and a parts list where the board leaves room.
  */
-export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1200, height: 630 }): string {
+export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1200, height: 630 }, options: PreviewOptions = {}): string {
   const b = board.board
   const p = b.pitchMm
   const pt = (h: Hole): Pt => holeMm(h, p)
@@ -780,14 +794,30 @@ export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1
   // With the parts list beside the board the values are there: the board keeps the references.
   o.push(placeLabels(parts, obstacles, limit, labelSize, !list))
 
-  // ---- the caption: the board's name, and what it is ----
+  // ---- the caption: the board's name on the left; on the right what it is, then the mark ----
+  // When room runs out the name is cut first, down to a quarter of the strip; then the board line.
+  // The mark takes half the strip at most. Without a mark the caption is laid out as it always was.
   const cy = size.height - CAPTION / 2
-  const what = printable(boardSummary(board).boardLine)
-  const whatW = textWidth(what, 21)
-  const name = fitText(printable(board.name), 30, size.width - 2 * MARGIN - whatW - 40)
+  const base = n(cy + (CAP_HEIGHT * CAPTION_SMALL) / 2)
+  const room = size.width - 2 * MARGIN
+  const mark = fitText([...printable(clip(options.mark ?? ''))].slice(0, MARK_MAX).join(''), CAPTION_SMALL, room / 2)
+  const markW = mark ? textWidth(mark, CAPTION_SMALL) + MARK_GAP : 0
+  const wholeName = printable(board.name)
+  const wholeWhat = printable(boardSummary(board).boardLine)
+  const nameFloor = wholeName ? Math.min(textWidth(wholeName, 30), room / 4) + 40 : 0
+  const what = mark ? fitText(wholeWhat, CAPTION_SMALL, room - markW - nameFloor) : wholeWhat
+  const whatW = textWidth(what, CAPTION_SMALL)
+  const name = fitText(wholeName, 30, room - markW - whatW - 40)
+  // The mark is quieter than the board line, and a thin rule keeps the two apart.
+  const ruleX = size.width - MARGIN - markW + MARK_GAP / 2
   const caption = `<g data-caption=""><rect x="0" y="${size.height - CAPTION}" width="${size.width}" height="${CAPTION}" fill="${INK}"/>`
     + (name ? `<text x="${MARGIN}" y="${n(cy + (CAP_HEIGHT * 30) / 2)}" font-size="30" fill="#ffffff">${esc(name)}</text>` : '')
-    + `<text x="${size.width - MARGIN}" y="${n(cy + (CAP_HEIGHT * 21) / 2)}" font-size="21" text-anchor="end" fill="#b9c7bf">${esc(what)}</text></g>`
+    + (what ? `<text x="${n(size.width - MARGIN - markW)}" y="${base}" font-size="${CAPTION_SMALL}" text-anchor="end" fill="#b9c7bf">${esc(what)}</text>` : '')
+    + (mark
+      ? (what ? `<line x1="${n(ruleX)}" y1="${n(cy - 11)}" x2="${n(ruleX)}" y2="${n(cy + 11)}" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.5"/>` : '')
+      + `<text data-mark="" x="${size.width - MARGIN}" y="${base}" font-size="${CAPTION_SMALL}" text-anchor="end" fill="#ffffff" fill-opacity="0.7">${esc(mark)}</text>`
+      : '')
+    + '</g>'
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size.width}" height="${size.height}" viewBox="0 0 ${size.width} ${size.height}" font-family="${FONT_FAMILY}" font-weight="600">`
     + `<rect width="${size.width}" height="${size.height}" fill="${PREVIEW_BACKGROUND}"/>`

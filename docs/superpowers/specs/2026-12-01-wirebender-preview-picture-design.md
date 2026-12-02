@@ -143,6 +143,60 @@ free spot got its reference on the body's centre whatever lay there. Now:
 
 The look version goes from `v3` to `v4`.
 
+### 2026-12-02 (0.3.1): an optional mark in the caption
+
+A general setting, `WIREBENDER_PREVIEW_MARK`: a short text (a server's address, say) drawn in
+the caption of the preview picture of a board **whose owner is not premium**. Unset, which is
+the default, no picture has one: a self-hosted copy is unmarked. This overrules, for a server
+that sets it, the line "No address" under Claude's calls above; the caption still makes no
+claim and names no owner.
+
+- **Read and checked** in `server/utils/previewMark.ts`, at start like the limit settings
+  (public mode only; local mode never draws it and does not read it): trimmed; blank is unset;
+  more than 40 characters, or any character the picture's font does not hold (a control
+  character, a line break, another script, two spaces in a row), stops the server with a
+  message naming the setting.
+- **Who gets it**: `previewMarkFor(db, ownerId, env)`: public mode, the setting present, and
+  the owner's `is_premium` not 1, read at each request. The built-in Local user counts as
+  premium, as in `canUsePremium`, so local mode never draws it. It goes by the board's owner,
+  never by who asks: the picture of a link is the same for everyone.
+- **Drawn** by `boardPreviewSvg(board, size, { mark })`, which treats it like any text again
+  (40 characters, printable, escaped), so the drawing is safe whoever calls it.
+- **The cache key and the ETag** carry the mark's text when one is drawn (`…:<board hash>:mark:<text>`)
+  and are exactly as before when none is. So the marked and the unmarked picture of one board
+  are two cache entries and two ETags: an owner who becomes premium, or stops being, gets the
+  other picture at the next request, and an `If-None-Match` from before the change is not a
+  `304`. A changed text (set, restart) changes the ETag too. A copy held elsewhere (a forum, a
+  shared cache, `max-age=300`) stays until it asks again.
+- **`get_board_picture`** calls the route, so it shows the same picture, mark included.
+
+Claude's calls (the owner can overrule any):
+
+- **Name**: `WIREBENDER_PREVIEW_MARK`, as suggested; it sits with `preview.png` and
+  `x-wirebender-preview`.
+- **Placement**: the far right of the caption, in the board line's size (21 px), white at 70 %
+  (quieter than the board line's grey-green), with a thin rule and 30 px between it and the
+  board line, which now ends before it. The font has one weight, so the difference is tone,
+  not weight. Looked at on the 555 blinker at 1200 and at 600 px wide: name, board line and
+  mark all read.
+- **When room runs out**: the name is cut first (ellipsis), but keeps at least a quarter of
+  the strip; then the board line is cut; the mark takes at most half the strip. With a
+  realistic mark (an address) at 1200 px only the name is ever cut. Without a mark the caption
+  is laid out byte for byte as before.
+- **Cap**: 40 characters, and a wrong value is refused at start rather than cut silently.
+- **Which pictures carry it**: the board's drawing only. The padlock and the plain picture
+  have no caption, no text and nothing of a board (an anti-goal above), and stay that way.
+- **Not validated in local mode**: a local server ignores the setting altogether, as it
+  ignores the limit settings.
+- **A board still owned by the built-in Local user on a public server** (before the first
+  admin is set up) has no mark.
+- **Not done**: no mark on the board page, the bench sheet or the thumbnail; no per-board or
+  per-account switch.
+
+Tests: `tests/server/previewMark.test.ts` (the setting, who gets it, the route's picture, the
+ETag across a premium change, padlock and plain), `tests/export/previewSvg.test.ts` (the
+caption's layout, cap, escaping), `tests/server/remoteMcp.test.ts` (the tool's picture).
+
 ## Claude's calls (the owner can overrule any)
 
 - **The bottom side is drawn through the board, unmirrored.** Layout pictures on the forums
