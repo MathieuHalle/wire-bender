@@ -24,7 +24,14 @@ const RULES = 'Edit a board by reading it with get_board first, then calling rep
   + 'A 409 means someone else changed the board in between: read it again with get_board, redo your change on the new board, and send it with the new head; never resend the old data. '
   + 'Check results are advisory: never claim a board is safe to power.'
 
-/** The whole workflow, for a client that has read nothing else. */
+/**
+ * The whole workflow, in order: the server's `instructions`, sent once in the initialize answer
+ * of both transports (stdio and /mcp build this one server). The order of work lives here and
+ * not at the start of each tool's description: a client lists tools by name with the first
+ * words of each description, where "Step 5. ..." before "Step 3. ..." reads as a muddle. Not
+ * every client shows the instructions to its model, so create_board and replace_board each keep
+ * one short pointer (`FIRST`).
+ */
 const INSTRUCTIONS = 'WireBender plans hand-soldered perfboard, stripboard and breadboard builds: where each part, wire, strip cut and solder joint goes. To draft or change a board: '
   + '1. list_parts: find each part\'s footprint id, its exact pin names, and where its pins land for a rotation. Never guess an id or a pin name. '
   + '2. get_format: the board file format with a small complete example (once per conversation). '
@@ -38,6 +45,9 @@ const INSTRUCTIONS = 'WireBender plans hand-soldered perfboard, stripboard and b
  * What each tool does to a board, for clients that ask before a change (and Claude's
  * connector directory, which requires it). Nothing reaches beyond this server (`openWorldHint`).
  */
+/** The pointer for a client whose model never sees the instructions. */
+const FIRST = 'Call list_parts and get_format first.'
+
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const
 /** Makes a new board; nothing existing changes. */
 const ADDS = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const
@@ -91,7 +101,7 @@ export function createMcpServer(call: Call): McpServer {
   server.registerTool('list_parts', {
     title: 'List parts',
     annotations: READ_ONLY,
-    description: 'Step 1 of drafting a board. The parts that can be placed: footprint ids, exact pin names in order, and the geometry needed to place one without trial and error. '
+    description: 'Look up the parts that can be placed on a board: footprint ids, exact pin names in order, and the geometry needed to place one without trial and error. Call it before drafting a board; never guess an id or a pin name. '
       + 'With no arguments: every family (resistor, LED, DIP chip, header, ...) with its footprint ids. '
       + 'With `footprint` (one id, such as dip8, axial, led-5mm, header-1x2): that footprint in full. With `search` (words: "8 pin dip", "resistor", "7805", "screw terminal") or `category`: up to four matches in full, more as families. '
       + 'In full means: `pinNames`; for each rotation the pin offsets `name:dx,dy` in holes from the part\'s `at` hole (dx toward higher columns, dy toward later rows, seen from the top), the holes `under` the body, and the `room` (columns and rows) it needs around `at`; for a two-lead part its `span` and the holes `under` its body; polarity and other `notes`; and an `example` part as it is written in a board, with the holes its pins land in. '
@@ -113,7 +123,7 @@ export function createMcpServer(call: Call): McpServer {
   server.registerTool('get_format', {
     title: 'Read the board format',
     annotations: READ_ONLY,
-    description: 'Step 2 of drafting a board. The board file format (wirebender/1) as a short reference, with one small complete example board (a stripboard with a header, a resistor, an LED, a wire and a cut) and what each line of it does. '
+    description: 'Read how a board file is written: the format (wirebender/1) as a short reference, with one small complete example board (a stripboard with a header, a resistor, an LED, a wire and a cut) and what each line of it does. '
       + 'Read it once before the first create_board or replace_board with `data`. It says how holes are named, which keys are required, how stripboard strips, cuts, wires and trails connect things, and how to give supply and ground a class and a rule so that the check can flag a short between them. '
       + '`schema: true` adds the JSON Schema (long; rarely needed).',
     inputSchema: { schema: z.boolean().optional().describe('Also return the JSON Schema') }
@@ -138,7 +148,7 @@ export function createMcpServer(call: Call): McpServer {
   server.registerTool('get_board', {
     title: 'Read a board',
     annotations: READ_ONLY,
-    description: 'Step 3. Read a board: { id, name, head, role, board }. `board` is the whole board file; `head` is the revision to pass as baseRevision to replace_board. Always read before you replace, and again after a 409.',
+    description: 'Read a board: { id, name, head, role, board }. `board` is the whole board file; `head` is the revision to pass as baseRevision to replace_board. Always read before you replace, and again after a 409.',
     inputSchema: { board: boardArg }
   }, ({ board: key }) => api('GET', board(key), undefined, (j) => {
     const { id, name, head, role, board: data } = j as Record<string, unknown>
@@ -148,7 +158,7 @@ export function createMcpServer(call: Call): McpServer {
   server.registerTool('replace_board', {
     title: 'Replace a board',
     annotations: CHANGES,
-    description: 'Step 4. Replace a board with new board data, as one revision (needs the edit role). `data` is the whole board, in the format get_format describes, with footprint ids and pin names from list_parts: every pin of every part named, each with a net name or null. '
+    description: 'Replace a board with new board data, as one revision (needs the edit role). ' + FIRST + ' `data` is the whole board, in the format get_format describes, with footprint ids and pin names from list_parts: every pin of every part named, each with a net name or null. '
       + 'baseRevision is required: the head from your last get_board. On a 409 the board changed since: get_board again, redo your change on the new board, and send it with the new head. '
       + 'A refused write (a wrong pin name, an unknown footprint, a pin or wire off the board, a class that does not exist) changes nothing and lists each problem with what is allowed: correct those and send again with the same baseRevision. '
       + 'Answers { revision }: the new head. Then run check_board. '
@@ -169,9 +179,9 @@ export function createMcpServer(call: Call): McpServer {
   server.registerTool('check_board', {
     title: 'Check a board',
     annotations: READ_ONLY,
-    description: 'Step 5. Run the board checks: the summary line first, then the findings (errors, warnings, cautions), each with its holes and a message that says what to change. Errors and warnings are faults to fix (a short, an open net, two leads in one hole, a body off the board, a strip that needs a cut). '
+    description: 'Run the checks on a board: the summary line first, then the findings (errors, warnings, cautions), each with its holes and a message that says what to change. Errors and warnings are faults to fix (a short, an open net, two leads in one hole, a body off the board, a strip that needs a cut). '
       + 'Cautions about different nets in neighbouring holes with no rule between them ("harmless") are counted but not listed, unless `harmless` is true: on a stripboard every pair of neighbouring strips gives one. '
-      + 'The result is advisory only: never claim a board is safe to power.',
+      + 'Run it after every replace_board. The result is advisory only: never claim a board is safe to power.',
     inputSchema: { board: boardArg, harmless: z.boolean().optional().describe('Also list the harmless adjacency cautions') }
   }, ({ board: key, harmless }) => api('GET', `${board(key)}/check`, undefined, (j) => {
     const r = (j ?? {}) as { findings?: { rule?: string, level?: string }[] } & Record<string, unknown>
@@ -190,7 +200,7 @@ export function createMcpServer(call: Call): McpServer {
   server.registerTool('get_board_picture', {
     title: 'Look at a board',
     annotations: READ_ONLY,
-    description: 'Step 6. The board as a picture (PNG, the top side as the app draws it), to see what you drew and catch a layout that passes the check but is crowded or confusing. For exact holes, pin by pin, use get_bench_sheet. A board behind a password that is not entered, or too large to draw, gives a sentence saying so and no picture.',
+    description: 'Show a board as a picture (PNG, the top side as the app draws it), to see what you drew and catch a layout that passes the check but is crowded or confusing. Look at it after check_board. For exact holes, pin by pin, use get_bench_sheet. A board behind a password that is not entered, or too large to draw, gives a sentence saying so and no picture.',
     inputSchema: { board: boardArg }
   }, async ({ board: key }) => {
     const r = await call('GET', `${board(key)}/preview.png`)
@@ -211,8 +221,8 @@ export function createMcpServer(call: Call): McpServer {
   server.registerTool('get_bench_sheet', {
     title: 'Read the bench sheet',
     annotations: READ_ONLY,
-    description: 'Step 7. The bench sheet as text: what the person follows at the bench. The strip cuts to make first, the parts in placing order with the hole of every pin (pin:hole) and which way round each goes, every wire with its path and cut length, and the meter tests (must beep, must not beep) to do before power. '
-      + 'Read it to confirm each pin landed where you meant. It ends with the advisory line: never claim a board is safe to power.',
+    description: 'Read a board\'s bench sheet as text: what the person follows at the bench. The strip cuts to make first, the parts in placing order with the hole of every pin (pin:hole) and which way round each goes, every wire with its path and cut length, and the meter tests (must beep, must not beep) to do before power. '
+      + 'Read it last, to confirm each pin landed where you meant. It ends with the advisory line: never claim a board is safe to power.',
     inputSchema: { board: boardArg }
   }, ({ board: key }) => api('GET', `${board(key)}/bench?format=json`, undefined, (j) => {
     const sheet = (j as { text?: unknown } | null)?.text
@@ -271,7 +281,7 @@ export function createMcpServer(call: Call): McpServer {
   server.registerTool('create_board', {
     title: 'Create a board',
     annotations: ADDS,
-    description: 'Step 3 for a new board. Create a board of the person\'s; answers { id, head }: pass `id` as `board` and `head` as baseRevision to replace_board. Send one of: '
+    description: 'Create a new board for the person; answers { id, head }: pass `id` as `board` and `head` as baseRevision to replace_board. ' + FIRST + ' Send one of: '
       + '`name`, `cols`, `rows`, `type` and optionally `copper` and `shape` (an empty board of any size: a small stripboard is cols 20, rows 8, type "one-sided", copper "strips"; a perfboard is copper "pads"); '
       + '`name` and `preset` (a ready-made board; the presets are full-size boards, and a breadboard only comes as a preset); '
       + 'or `data` (a whole board file, held to the same rules as replace_board). '

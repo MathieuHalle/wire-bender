@@ -49,7 +49,13 @@ export default defineNuxtConfig({
   nitro: {
     experimental: {
       websocket: true
-    }
+    },
+    // This app's server assets (the preview picture's font), under a name of their own and by
+    // an absolute path. Nitro bundles `server/assets` of the app being built only, as
+    // `assets:server`: an app that extends this one as a Nuxt layer would build without the
+    // font, and every preview picture would fail. Registered here they come along, and
+    // server/plugins/previewFont.ts reads them from `assets:wirebender` either way.
+    serverAssets: [{ baseName: 'wirebender', dir: fileURLToPath(new URL('./server/assets', import.meta.url)) }]
   },
 
   // `pnpm dev` listens on the network (--host) and Vite serves project files under

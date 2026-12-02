@@ -184,6 +184,43 @@ describe('the preview drawing', () => {
     expect(svg).not.toMatch(/safe|works|\bok\b/i)
   })
 
+  it('the caption\'s mark: after the board line, the name cut first; capped, printable, escaped; none unless given', () => {
+    const caption = (svg: string) => texts(/<g data-caption="">(.*?)<\/g>/.exec(svg)![1]!)
+    const board = mk({ name: 'Fuzz Face', board: { cols: 12, rows: 6, strips: rows(12, 6) } })
+    const svg = boardPreviewSvg(board, undefined, { mark: 'wire.example.org' })
+    expect(caption(svg)).toEqual(['Fuzz Face', 'Stripboard, 12 × 6 holes (30 × 15 mm)', 'wire.example.org'])
+    // The mark ends at the right margin; the board line ends before it, with room between.
+    const x = (re: RegExp) => Number(re.exec(svg)![1])
+    expect(x(/<text data-mark="" x="([\d.]+)"/)).toBe(1200 - 26)
+    const whatEnd = x(/<text x="([\d.]+)"[^>]*text-anchor="end" fill="#b9c7bf"/)
+    expect(whatEnd).toBeLessThan(1200 - 26 - textWidth('wire.example.org', 21) - 20)
+    // No mark: the caption as it always was, to the byte.
+    for (const none of [{}, { mark: null }, { mark: '' }, { mark: '  ' }, { mark: '電源' }]) expect(boardPreviewSvg(board, undefined, none)).toBe(boardPreviewSvg(board))
+    expect(boardPreviewSvg(board)).not.toContain('data-mark')
+    // A long name gives way first: all three fit in the picture, the board line and the mark whole.
+    const site = 'boards.a-long-site-name.example.org/b'
+    const long = caption(boardPreviewSvg(mk({ name: 'x'.repeat(300) }), undefined, { mark: site }))
+    expect(long[0]).toMatch(/^x+…$/)
+    expect(long.slice(1)).toEqual(['One-sided perfboard, 10 × 10 holes (25 × 25 mm)', site])
+    const used = (c: string[]) => textWidth(c[0]!, 30) + textWidth(c[1]!, 21) + textWidth(c[2]!, 21) + 40 + 30
+    expect(used(long)).toBeLessThanOrEqual(1200 - 2 * 26)
+    // The widest mark there can be (40 capital W): the name keeps a quarter of the strip, the board line is cut next.
+    const widest = caption(boardPreviewSvg(mk({ name: 'x'.repeat(300) }), undefined, { mark: 'W'.repeat(40) }))
+    expect(widest).toHaveLength(3)
+    expect(widest[0]).toMatch(/^x{10,}…$/)
+    expect(widest[1]).toMatch(/^One-sided.*…$/)
+    expect(widest[2]).toMatch(/^W+…$/)
+    expect(used(widest)).toBeLessThanOrEqual(1200 - 2 * 26)
+    // A short name takes only what it needs.
+    expect(caption(boardPreviewSvg(mk({ name: 'Amp' }), undefined, { mark: site }))).toEqual(['Amp', 'One-sided perfboard, 10 × 10 holes (25 × 25 mm)', site])
+    // Like any text: 40 characters at most, only what the font holds, escaped.
+    expect(caption(boardPreviewSvg(board, undefined, { mark: 'y'.repeat(90) })).at(-1)).toBe('y'.repeat(40))
+    expect(caption(boardPreviewSvg(board, undefined, { mark: 'wb\u0007 電 \n net' })).at(-1)).toBe('wb net')
+    const hostile = boardPreviewSvg(board, undefined, { mark: '</text><image href="/etc/passwd"/> & "q"' })
+    expect(hostile).not.toContain('<image')
+    expect(hostile).toContain('&lt;/text&gt;&lt;image href=&quot;/etc/passwd&quot;/&gt; &amp; &quot;q&quot;</text>')
+  })
+
   it('text and ids from the board are escaped', () => {
     const evil = '"><script>alert(1)</script>'
     const svg = boardPreviewSvg(mk({
@@ -279,6 +316,83 @@ describe('where things are drawn', () => {
     expect(d('data-trail="T1"')).toBe('M5.08 2.54L20.32 2.54L20.32 10.16')
     expect(d('data-wire="W1"')).toBe('M2.54 0L10.16 0')
     expect([xy('B3'), xy('B9'), xy('E9')]).toEqual([{ x: 5.08, y: 2.54 }, { x: 20.32, y: 2.54 }, { x: 20.32, y: 10.16 }])
+  })
+})
+
+describe('labels keep off wires and each other', () => {
+  const xy = (name: string) => holeMm(parseHole(name), 2.54)
+  type B = { x0: number, y0: number, x1: number, y1: number }
+  /** The box of each line of a part's label, in board mm: its text measured with the font's widths, its capitals' height. */
+  const labelBoxes = (svg: string, ref: string): (B & { text: string })[] => {
+    const g = new RegExp(`<g data-label="${ref}">(.*?)</g>`).exec(svg)![1]!
+    return [...g.matchAll(/<text\b[^>]* x="([-\d.]+)" y="([-\d.]+)" font-size="([-\d.]+)"[^>]*>(.*?)<\/text>/g)].map((m) => {
+      const [x, y, size] = [Number(m[1]), Number(m[2]), Number(m[3])]
+      const text = m[4]!.replace(/<[^>]+>/g, '')
+      const w = textWidth(text, size)
+      return { text, x0: x - w / 2, x1: x + w / 2, y0: y - 0.698 * size, y1: y }
+    })
+  }
+  const meet = (a: B, b: B) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0
+  /** A straight top-side link as it is drawn: the insulation (1.5 mm wide) and the dot at each end (0.85 mm and its edge). */
+  const wireShapes = ([a, z]: string[]): B[] => {
+    const [p, q] = [xy(a!), xy(z!)]
+    return [
+      { x0: Math.min(p.x, q.x) - 0.75, y0: Math.min(p.y, q.y) - 0.75, x1: Math.max(p.x, q.x) + 0.75, y1: Math.max(p.y, q.y) + 0.75 },
+      ...[p, q].map(c => ({ x0: c.x - 0.96, y0: c.y - 0.96, x1: c.x + 0.96, y1: c.y + 0.96 }))
+    ]
+  }
+  const strip = (parts: object[], links: string[][]) => mk({
+    board: { cols: 20, rows: 8, strips: rows(20, 8) },
+    parts: parts as BoardFile['parts'], wires: links.map((w, i) => wire(`W${i}`, 'top', w))
+  })
+  const onWire = (svg: string, ref: string, links: string[][]) => labelBoxes(svg, ref).some(b => links.flatMap(wireShapes).some(w => meet(b, w)))
+
+  it('a wire link beside a resistor: the label\'s box does not meet the wire or its end dots', () => {
+    const r3 = part('R3', 'axial', 'C5', { to: 'C9', value: '470R' })
+    // The link lies along the resistor in the next row: where the label would go first.
+    for (const links of [[['B5', 'B9']], [['D5', 'D9']], [['B5', 'B9'], ['D5', 'D9']], [['A7', 'B7']], [['B4', 'D4'], ['B10', 'D10'], ['B6', 'B8']]]) {
+      const svg = boardPreviewSvg(strip([r3], links))
+      expect(label(svg, 'R3'), JSON.stringify(links)).toMatch(/^R3/)
+      expect(onWire(svg, 'R3', links), JSON.stringify(links)).toBe(false)
+    }
+    // With nothing in the way it is where it always was: above the body, with its value.
+    const alone = labelBoxes(boardPreviewSvg(strip([r3], [])), 'R3')
+    expect(alone.map(b => b.text)).toEqual(['R3 470R'])
+    expect(alone[0]!.y1).toBeLessThan(xy('C5').y)
+    // The link above it sends the label below.
+    const below = labelBoxes(boardPreviewSvg(strip([r3], [['B5', 'B9']])), 'R3')
+    expect(below.map(b => b.text)).toEqual(['R3 470R'])
+    expect(below[0]!.y0).toBeGreaterThan(xy('C5').y)
+  })
+
+  it('a wire laid over a body: the label inside the body moves off it, or goes beside', () => {
+    // A link across a chip, and one across a part whose label sat inside it (0.3.0 drew both labels over the wire).
+    const chip = [part('U1', 'dip8', 'C5', { value: 'NE555' })]
+    const fuse = [part('F1', 'axial', 'C5', { to: 'C10', value: 'fuse' })]
+    for (const [parts, ref, links] of [[chip, 'U1', [['B7', 'G7']]], [chip, 'U1', [['B6', 'G6'], ['B7', 'G7']]], [fuse, 'F1', [['B7', 'D7']]]] as [object[], string, string[][]][]) {
+      const svg = boardPreviewSvg(strip(parts, links))
+      expect(label(svg, ref)).toMatch(new RegExp(`^${ref}`))
+      expect(onWire(svg, ref, links), `${ref} ${JSON.stringify(links)}`).toBe(false)
+    }
+  })
+
+  it('no two labels meet, and with no free spot a label goes where it covers least, inside the picture', () => {
+    // Resistors in every other row, links between them: little room, and none for some.
+    const parts = Array.from({ length: 8 }, (_, i) => part(`R${i + 1}`, 'axial', `${'ACEG'[i % 4]}${i < 4 ? 2 : 11}`, { to: `${'ACEG'[i % 4]}${i < 4 ? 6 : 15}`, value: '470R' }))
+    const links = [['B2', 'B6'], ['D2', 'D6'], ['F2', 'F6'], ['B11', 'B15'], ['D11', 'D15'], ['F11', 'F15'], ['A8', 'H8'], ['A9', 'H9']]
+    const svg = boardPreviewSvg(strip(parts, links))
+    const all = parts.map(x => labelBoxes(svg, x.ref))
+    expect(all.every(l => l.length === 1)).toBe(true)
+    const boxes = all.map(l => l[0]!)
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) expect(meet(boxes[i]!, boxes[j]!), `${boxes[i]!.text} / ${boxes[j]!.text}`).toBe(false)
+    for (const x of parts) expect(onWire(svg, x.ref, links), x.ref).toBe(false)
+    // Hemmed in on every side by links, with a link over the body too: still labelled, on the board.
+    const boxed = strip([part('R1', 'axial', 'D8', { to: 'D12', value: '470R' })], [['C7', 'C13'], ['E7', 'E13'], ['B6', 'F6'], ['B14', 'F14'], ['B10', 'F10']])
+    const hemmed = labelBoxes(boardPreviewSvg(boxed), 'R1')
+    expect(hemmed).toHaveLength(1)
+    expect(hemmed[0]!.text).toMatch(/^R1/)
+    expect(hemmed[0]!.x0).toBeGreaterThan(xy('A1').x - 1.27)
+    expect(hemmed[0]!.x1).toBeLessThan(xy('A20').x + 1.27)
   })
 })
 

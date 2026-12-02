@@ -54,6 +54,7 @@ Set these before you start:
 | `WIREBENDER_MAX_BOARDS` | optional: the most boards a non-premium account may own, not counting the trash (default `200`). See Limits |
 | `WIREBENDER_MAX_STORAGE_MB` | optional: the most one account may store, in MB (default: no ceiling). See Limits |
 | `WIREBENDER_MAX_STORAGE_MB_PREMIUM` | optional: a larger storage ceiling for premium accounts, in MB (default: the same as `WIREBENDER_MAX_STORAGE_MB`). See Limits |
+| `WIREBENDER_PREVIEW_MARK` | optional: a short text, such as this server's address, drawn in the caption of the preview picture of boards whose owner is not premium (default: none). See Link previews and search engines |
 | `WIREBENDER_RATE_LIMIT`, `WIREBENDER_RATE_LIMIT_WRITES`, `WIREBENDER_RATE_LIMIT_SIGN_IN` | optional: API requests a minute per visitor address and per account (defaults `600`, `120`, `20`; `0` is off). See Limits |
 | `NUXT_OAUTH_GITHUB_CLIENT_ID`, `NUXT_OAUTH_GITHUB_CLIENT_SECRET` | the GitHub sign-in |
 | `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` | the Google sign-in |
@@ -120,7 +121,9 @@ The Sharing tab also lists the signed-in people who opened the link: what the li
 
 A share link pasted into a forum or a chat shows the board's name, a one-line description (board type, size, the kinds of parts) and a layout drawing of it (`/api/boards/<link id>/preview.png`, 1200 × 630): seen from the parts side, with the strips and their cuts, the bottom side's wiring showing through, the parts drawn by kind with their references, and the board's name. The page itself carries the same text, the parts list and a link to the bench sheet without JavaScript. A link with a password shows a padlock and `Password-protected board`, nothing of the board; a private board's link is a `404`.
 
-**A board anyone can view may appear in search engines.** A new board starts as **View**, so this holds for every board until its owner changes it. The page of a View link without a password can be indexed, and `/sitemap.xml` (named in `/robots.txt`) lists those pages, newest change first: `<WIREBENDER_URL>/b/<link id>` with the time of the board's last change, for boards that have at least one part, are not in the trash and whose owner is neither suspended nor deleted. It holds at most 50,000 boards (past that, the ones changed longest ago are left out) and is made again every 5 minutes.
+**A mark in the caption (optional).** With `WIREBENDER_PREVIEW_MARK` set to a short text, for example the server's address (`WIREBENDER_PREVIEW_MARK=wire.example.org`), that text is drawn at the right end of the picture's caption, after the board line, on the picture of every board whose owner is not a premium account. A premium account's boards have none, and neither have the padlock and the blank picture of a board too large to draw. Unset, which is the default, no picture has a mark. Local mode never draws it. The text may be 40 characters at most and may only hold characters the picture's font has (Latin letters, digits, punctuation, single spaces); anything else stops a public server at start, naming the setting. When an account becomes premium or stops being premium, its boards' pictures change at the next request (the mark is part of the picture's `ETag`); a copy a forum or a cache already holds stays until it asks again.
+
+**A board anyone can view may appear in search engines.** A new board starts as **View**, so this holds for every board until its owner changes it. The page of a View link without a password can be indexed, and `/sitemap.xml` (named in `/robots.txt`) lists those pages, newest change first: `<WIREBENDER_URL>/b/<link id>` with the time of the board's last change, for boards that have at least one part, are not in the trash, whose owner is neither suspended nor deleted, and whose last change is at least 24 hours old: a board still being worked on, or a draft given up after a few minutes, is not listed, and every change starts the 24 hours again. The last change is the board's newest revision (an edit, an undo, a restore, a rename); opening a board, looking at it or changing its sharing is not one. Only the sitemap waits; the page itself can be indexed from the start by a search engine that is given its link. It holds at most 50,000 boards (past that, the ones changed longest ago are left out) and is made again every 5 minutes.
 
 A private board and a link with a password do not appear: a private board's page is a `404`, and a password link's page is marked `noindex` and is not in the sitemap. An Edit link's page is `noindex` too, and never in the sitemap, so a search result never hands out a link that edits. Making a board private, giving its link a password or trashing it takes it out of the sitemap within 5 minutes and its page stops being indexable at once; a search engine drops its copy when it next visits, which can take days. **New link** makes the address a search engine knows a `404`. There is no gallery or search in WireBender itself. `/robots.txt` keeps crawlers out of the API and the app's own pages; in local mode it keeps them out of everything, and there is no sitemap (`404`).
 
@@ -392,7 +395,7 @@ Check results are advisory only. Check the board with a meter before powering it
 
 ## MCP server for Claude Code (stdio)
 
-`pnpm wirebender mcp` is the same MCP server on stdio. Its tools follow the editing rules under API (`get_board`, then `replace_board` with `baseRevision`):
+`pnpm wirebender mcp` is the same MCP server on stdio. Its tools follow the editing rules under API (`get_board`, then `replace_board` with `baseRevision`). The order of work (list the parts, read the format, read or create the board, replace it with the base revision, check, look at the picture, read the bench sheet) is in the server's `instructions`, which a client gets when it connects, here and on `/mcp`; each tool's description says what that tool does:
 
 | Tool | Does | API call |
 | --- | --- | --- |
@@ -400,7 +403,7 @@ Check results are advisory only. Check the board with a meter before powering it
 | `get_format` | the board format in short, with an example board; `schema: true` adds the JSON Schema (read-only) | `GET /api/format` |
 | `list_boards`, `get_board`, `list_revisions`, `get_revision` | read boards and their history (read-only) | the `GET` routes |
 | `check_board` | the check: the summary, then the findings; harmless adjacency cautions are counted, and listed with `harmless: true` (read-only) | `GET .../check` |
-| `get_board_picture` | the board's top side as a PNG image; a sentence, not a picture, for a link whose password is not entered or a board too large to draw (read-only) | `GET .../preview.png` |
+| `get_board_picture` | the board's top side as a PNG image, the same picture as `preview.png` (caption mark included, when the server draws one); a sentence, not a picture, for a link whose password is not entered or a board too large to draw (read-only) | `GET .../preview.png` |
 | `get_bench_sheet` | the bench sheet as text (read-only) | `GET .../bench?format=json` |
 | `create_board` | a new board, `{ id, head }`: a whole board file (`data`), a `name` and a `preset`, or a `name` with `cols`, `rows`, `type` and an optional `shape` and `copper` | `POST /api/boards` |
 | `replace_board` | the whole board as one revision, with `baseRevision` | `PUT /api/boards/:id` |

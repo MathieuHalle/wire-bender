@@ -143,7 +143,16 @@ describe('mcp server', () => {
     expect(instructions).toMatch(/never claim a board is safe to power/)
     const { tools } = await client.listTools()
     const d = (name: string) => tools.find(t => t.name === name)!.description!
-    order.forEach((name, i) => expect(d(name), name).toMatch(new RegExp(`^Step ${name === 'get_board' ? 3 : i + 1}\\b`)))
+    // The order of work is in the instructions alone: a client lists tools by name with the start of
+    // each description, so every description starts with what the tool does, in plain words.
+    expect(instructions).toMatch(/1\. list_parts.*2\. get_format.*3\. get_board.*create_board.*4\. replace_board.*5\. check_board.*6\. get_board_picture.*get_bench_sheet/s)
+    for (const t of tools) {
+      expect(t.description, t.name).not.toMatch(/\bStep \d/)
+      expect(t.description, t.name).toMatch(/^(Look up|Read|List|Replace|Run|Show|Undo|Redo|Make|Give|Move|Create) /)
+    }
+    // Not every client shows the instructions to its model: the two tools that write a draft point back.
+    expect(tools.filter(t => t.description!.includes('Call list_parts and get_format first.')).map(t => t.name).sort()).toEqual(['create_board', 'replace_board'])
+    expect(d('replace_board').indexOf('Call list_parts')).toBeLessThan(d('replace_board').indexOf('baseRevision is required'))
     expect(d('list_parts')).toMatch(/clockwise seen from the top, about the `at` hole/)
     expect(d('replace_board')).toMatch(/every pin of every part named/)
     expect(d('check_board')).toMatch(/advisory only: never claim a board is safe to power/)

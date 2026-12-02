@@ -5,6 +5,7 @@ import { schedulePurge } from '../utils/lifecycle'
 import { parseTrustProxy } from '../utils/clientAddress'
 import { limitSettings } from '../utils/limits'
 import { checkMode, publicBase, startupSecretProblem } from '../utils/mode'
+import { previewMarkSetting } from '../utils/previewMark'
 
 // The mode is checked before the database is opened: a wrong mode creates nothing.
 // Closing it on shutdown releases the data folder's lock.
@@ -22,6 +23,8 @@ export default defineNitroPlugin((nitroApp) => {
     if (mode === 'public') parseTrustProxy(process.env.WIREBENDER_TRUST_PROXY)
     // So does a wrong limit setting (WIREBENDER_MAX_BOARDS, _MAX_STORAGE_MB, _MAX_STORAGE_MB_PREMIUM, _RATE_LIMIT*). Local mode has no limits.
     if (mode === 'public') limitSettings(process.env)
+    // And a wrong WIREBENDER_PREVIEW_MARK. Local mode never draws the mark.
+    if (mode === 'public') previewMarkSetting(process.env)
     useDb()
     const problem = startupSecretProblem(mode, useRuntimeConfig().appSecret, dataDir(), process.env)
     if (problem) throw new Error(problem)

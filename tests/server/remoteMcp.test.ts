@@ -278,6 +278,8 @@ describe('an assistant connects by URL', () => {
 
     const client = new Client({ name: 'claude-test', version: '0' })
     await client.connect(transportFor(assistant))
+    // The order of work comes with the connection (the initialize answer), as on stdio.
+    expect(client.getInstructions()).toMatch(/1\. list_parts.*4\. replace_board/s)
     const { tools } = await client.listTools()
     expect(tools).toHaveLength(16)
     for (const t of tools) {
@@ -306,6 +308,13 @@ describe('an assistant connects by URL', () => {
     // The route named the picture: the board itself.
     expect((await dispatch('GET', `/api/boards/${id}/preview.png`, { headers: { authorization: `Bearer ${assistant.kept!.access_token}` } })).headers['x-wirebender-preview']).toBe('board')
     expect(Buffer.from(picture.content[0]!.data!, 'base64').subarray(1, 4).toString()).toBe('PNG')
+    // The tool shows the route's picture: with a caption mark set (this account is not premium) it is the marked one.
+    vi.stubEnv('WIREBENDER_PREVIEW_MARK', 'wire.example.org')
+    const marked = await client.callTool({ name: 'get_board_picture', arguments: { board: id } }) as typeof picture
+    expect(marked.content[0]).toMatchObject({ type: 'image', mimeType: 'image/png' })
+    expect(marked.content[0]!.data).not.toBe(picture.content[0]!.data)
+    vi.stubEnv('WIREBENDER_PREVIEW_MARK', '')
+    expect((await client.callTool({ name: 'get_board_picture', arguments: { board: id } }) as typeof picture).content[0]!.data).toBe(picture.content[0]!.data)
     const sheet = textOf(await client.callTool({ name: 'get_bench_sheet', arguments: { board: id } }))
     expect(sheet).toMatch(/^Bench sheet: Channel board 2 \(revision 2\)\n/)
     expect(sheet.trimEnd().endsWith(ADVISORY)).toBe(true)
