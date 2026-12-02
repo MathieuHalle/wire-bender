@@ -147,15 +147,22 @@ describe('GET /api/me body', () => {
       mode: 'local',
       user: { id: 'local', name: 'Local', avatar: null, isAdmin: true, isPremium: true, providers: [], deletedAt: null, isOnlyAdmin: false },
       limits: { boards: { count: 0, limit: null }, storage: null },
-      providers: []
+      providers: [],
+      explore: false,
+      reportEmail: null
     })
+    // Local mode has no browse page and no public pages, whatever the settings say.
+    expect(meBody(db, 'local', local, [], { WIREBENDER_EXPLORE: 'on', WIREBENDER_REPORT_EMAIL: 'abuse@wb.example' })).toMatchObject({ explore: false, reportEmail: null })
   })
 
   it('public mode: the signed-in user, or null, and the configured providers', () => {
     const a = userId(signIn(db, 'github', { id: '42', name: 'Ada' }))
     const signedIn = { who: { kind: 'user' as const, userId: a, author: 'Ada', isAdmin: false, isPremium: false }, account: null, pendingDeletion: false }
     expect(meBody(db, 'public', signedIn, ['github', 'google'])).toMatchObject({ mode: 'public', user: { id: a, name: 'Ada', providers: ['github'] }, providers: ['github', 'google'] })
-    expect(meBody(db, 'public', anonymous, ['google'])).toEqual({ mode: 'public', user: null, limits: null, providers: ['google'] })
+    expect(meBody(db, 'public', anonymous, ['google'], {})).toEqual({ mode: 'public', user: null, limits: null, providers: ['google'], explore: false, reportEmail: null })
+    // The browse page and the report address are settings, both off by default.
+    expect(meBody(db, 'public', anonymous, ['google'], { WIREBENDER_EXPLORE: 'on', WIREBENDER_REPORT_EMAIL: 'abuse@wb.example' }))
+      .toMatchObject({ explore: true, reportEmail: 'abuse@wb.example' })
   })
 
   it('isOnlyAdmin is true for the one active admin only (R13)', () => {

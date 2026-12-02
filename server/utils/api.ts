@@ -19,6 +19,7 @@ import { access, allows, ownerName, recordVisit, type Access, type Role } from '
 import { boardOverviewSvg } from '../../export/svg'
 import { MAX_BOARD_BYTES, MAX_BODY_BYTES, boardBytes, createBoard, getBoard, getBoardRow, getRevision, listBoards, listRevisions, listShared } from './boards'
 import { openRoom, type Room } from './rooms'
+import { judgeTags, tagsOf, writeTags } from './tags'
 import { authorIdOf, type Who } from './who'
 
 /** The largest request body, in bytes, that the API accepts (also the live board's cap). */
@@ -97,9 +98,13 @@ const PRESET_ERROR = `preset: must be one of ${PRESET_IDS.join(', ')}`
  * name its footprint has, on the board; classes that exist), unless the body says
  * `"lenient": true`: the app's Import button and `wirebender import` do, so a file a person
  * kept from before the rules imports as it did. Answers `{ id, head }`.
+ *
+ * `tags` (optional) are the new board's tags, held to the rules of `PUT .../tags` for `who`
+ * (utils/tags.ts); a refused list makes no board.
  */
 export function createOrImport(
-  db: Db, text: string, author = AUTHOR, ownerId = 'local', tokenId: string | null = null, fits: (bytes: number) => ApiResult | null = () => null
+  db: Db, text: string, author = AUTHOR, ownerId = 'local', tokenId: string | null = null, fits: (bytes: number) => ApiResult | null = () => null,
+  who: Who = { kind: 'anonymous' }
 ): ApiResult {
   const p = parseBody(text)
   if (!p.ok) return p.result
@@ -124,10 +129,13 @@ export function createOrImport(
   }
   const big = boardTooLarge(parsed.board)
   if (big) return big
+  const tags = 'tags' in json ? judgeTags(who, json.tags, []) : null
+  if (tags && !tags.ok) return { status: tags.status, body: tags.body }
   // Stored twice: the board and its first revision (the account's storage ceiling, utils/limits.ts).
   const full = fits(2 * boardBytes(parsed.board))
   if (full) return full
   const made = createBoard(db, parsed.board, importing ? 'import' : 'create', author, ownerId, ownerId, undefined, tokenId)
+  if (tags?.ok && tags.tags.length > 0) writeTags(db, made.id, tags.tags)
   // From a preset not yet checked against a real board: the answer says so, for a script or an assistant to pass on.
   const preset = fromPreset ? BOARD_PRESETS.find(x => x.id === json.preset) : undefined
   const note = preset ? unverifiedNote(preset) : null
@@ -215,6 +223,7 @@ export function getBoardResponse(db: Db, req: BoardRequest): ApiResult {
       role: a.role,
       signInToEdit: a.signInToEdit,
       owner: { name: ownerName(db, a.boardId) },
+      tags: tagsOf(db, a.boardId),
       forkedFrom: a.role === 'owner' ? forkedFrom(db, req, a.boardId) : null
     })
   })
@@ -297,6 +306,27 @@ export function renameBoard(db: Db, req: BoardRequest, text: string): ApiResult 
       const current = getBoard(db, a.boardId)!.board
       return ok({ revision: written(room, req.who, room.serverWrite({ ...current, name }, { author: authorOf(req.who), how: HOW, authorId: authorIdOf(req.who), tokenId: tokenIdOf(req.who) })) })
     })
+  })
+}
+
+/** Before a tags write's body is read: its refusal, or null. `setBoardTags` checks again. */
+export const tagsRefusal = ownerRefusal
+
+/**
+ * `PUT /api/boards/:id/tags` `{ tags }`: the board's whole tag list, replaced; the owner's
+ * only, by board id, like renaming. It makes no revision and is not a change of the board.
+ * Reserved tags are the admin's (utils/tags.ts `judgeTags`). Answers `{ tags }`: the list now
+ * on the board.
+ */
+export function setBoardTags(db: Db, req: BoardRequest, text: string): ApiResult {
+  return withOwner(db, req, (a) => {
+    const p = parseBody(text)
+    if (!p.ok) return p.result
+    if (!('tags' in p.json)) return invalid('tags: must be a list of tags')
+    const judged = judgeTags(req.who, p.json.tags, tagsOf(db, a.boardId))
+    if (!judged.ok) return { status: judged.status, body: judged.body }
+    writeTags(db, a.boardId, judged.tags)
+    return ok({ tags: tagsOf(db, a.boardId) })
   })
 }
 

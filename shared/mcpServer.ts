@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { ADVISORY } from '~core/advisory'
 import { PRESET_IDS, UNVERIFIED_PRESETS_HINT } from '~core/boardPresets'
 import { CATEGORIES } from '~core/catalogue'
+import { MAX_TAGS, TAG_RULE } from '~core/tags'
 
 /** A board id or share link id: nothing that could leave `/api/boards/`. */
 export const BOARD_KEY = /^[A-Za-z0-9_-]+$/
@@ -53,6 +54,12 @@ const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const
 const ADDS = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const
 /** Changes a board's current state. History keeps the earlier one, but the person should be asked. */
 const CHANGES = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as const
+
+/** Changes what a board is listed under, not the board: nothing is lost, and sending the same list again changes nothing. */
+const LABELS = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const
+
+const tagsArg = z.array(z.string().max(60)).max(MAX_TAGS + 4)
+  .describe(`Up to ${MAX_TAGS} tags; ${TAG_RULE} (spaces and capitals are tidied). Examples: fuzz, audio, arduino, power-supply`)
 
 const boardArg = z.string().regex(BOARD_KEY, 'A board key is letters, digits, - and _ only').describe('A board id (owner only) or a share link id')
 const revisionArg = z.number().int().positive().describe('A revision number')
@@ -141,18 +148,18 @@ export function createMcpServer(call: Call): McpServer {
   server.registerTool('list_boards', {
     title: 'List boards',
     annotations: READ_ONLY,
-    description: 'List the person\'s boards: mine (default), shared with them, or in the trash. Each has the `id` (or `key`) the other tools take as `board`.',
+    description: 'List the person\'s boards: mine (default), shared with them, or in the trash. Each has the `id` (or `key`) the other tools take as `board`; their own boards also have their `tags`.',
     inputSchema: { list: z.enum(['mine', 'shared', 'trash']).optional() }
   }, ({ list }) => api('GET', `/api/boards?list=${list ?? 'mine'}`))
 
   server.registerTool('get_board', {
     title: 'Read a board',
     annotations: READ_ONLY,
-    description: 'Read a board: { id, name, head, role, board }. `board` is the whole board file; `head` is the revision to pass as baseRevision to replace_board. Always read before you replace, and again after a 409.',
+    description: 'Read a board: { id, name, head, role, tags, board }. `board` is the whole board file; `head` is the revision to pass as baseRevision to replace_board; `tags` is what the board is listed under (set_board_tags changes them; they are not part of the board file). Always read before you replace, and again after a 409.',
     inputSchema: { board: boardArg }
   }, ({ board: key }) => api('GET', board(key), undefined, (j) => {
-    const { id, name, head, role, board: data } = j as Record<string, unknown>
-    return json({ id, name, head, role, board: data })
+    const { id, name, head, role, tags, board: data } = j as Record<string, unknown>
+    return json({ id, name, head, role, tags, board: data })
   }))
 
   server.registerTool('replace_board', {
@@ -271,6 +278,16 @@ export function createMcpServer(call: Call): McpServer {
     inputSchema: { board: boardArg, name: z.string().min(1).max(200).describe('The new name') }
   }, ({ board: key, name }) => api('PATCH', board(key), { name }))
 
+  server.registerTool('set_board_tags', {
+    title: 'Tag a board',
+    annotations: LABELS,
+    description: `Give a board its tags: the whole list of what it is listed under, replaced (the owner's boards only). Tags classify a board for its owner's list and, on a server with a public browse page, for the people who look for boards like it: say what the circuit is or does (fuzz, audio, timer, power-supply), not how it was made. `
+      + `Up to ${MAX_TAGS} tags; ${TAG_RULE}. Tags are not part of the board file: this makes no revision and needs no baseRevision. `
+      + 'The tag "featured" is set by the server\'s admin in the app and never through this tool: leave it out; if the board already has it, it stays. '
+      + 'Answers { tags }: the list now on the board. An empty list removes the board\'s own tags.',
+    inputSchema: { board: boardArg, tags: tagsArg }
+  }, ({ board: key, tags }) => api('PUT', `${board(key)}/tags`, { tags }))
+
   server.registerTool('trash_board', {
     title: 'Trash a board',
     annotations: CHANGES,
@@ -286,9 +303,11 @@ export function createMcpServer(call: Call): McpServer {
       + '`name` and `preset` (a ready-made board; the presets are full-size boards, and a breadboard only comes as a preset); '
       + 'or `data` (a whole board file, held to the same rules as replace_board). '
       + `Some presets have not yet been checked against a real board: ${UNVERIFIED_PRESETS_HINT}. For one of these the answer carries a \`note\`: tell the person to compare with their board before placing parts. `
+      + 'With any of them, optionally `tags`: what the board is listed under (see set_board_tags). '
       + 'The usual way: create an empty board, then get_board and replace_board with the parts and wires.',
     inputSchema: {
       data: dataArg.optional(),
+      tags: tagsArg.optional(),
       name: z.string().optional().describe('The new board\'s name (with preset, or with the size fields)'),
       preset: z.string().optional().describe(`A board preset id: ${PRESET_IDS.join(', ')}`),
       cols: z.number().int().optional().describe('Columns, for an empty board'),
@@ -298,11 +317,11 @@ export function createMcpServer(call: Call): McpServer {
       shape: z.record(z.string(), z.unknown()).optional()
         .describe('The board\'s `shape`, for an empty board: { "kind": "round" } or { "kind": "corners", "corners": { ... } } (see get_format)')
     }
-  }, ({ data, ...fields }) => {
+  }, ({ data, tags, ...fields }) => {
     const rest = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined))
     if (data && Object.keys(rest).length) return text('Send either data, or name with a preset or the size fields, not both.', true)
     if (!data && rest.name === undefined) return text('Send data (a whole board file), or a name with a preset or the size fields.', true)
-    return api('POST', '/api/boards', data ? { board: data } : rest)
+    return api('POST', '/api/boards', { ...(data ? { board: data } : rest), ...(tags ? { tags } : {}) })
   })
 
   return server

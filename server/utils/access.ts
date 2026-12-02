@@ -271,7 +271,8 @@ export function tokenRefusal(path: string, method: string): boolean {
 
 /** What anonymous may read in public mode, besides pages: the board routes decide per board. */
 function anonymousRead(pathname: string): boolean {
-  return pathname === '/api/me' || pathname === '/api/_auth/session' || pathname === HEALTH
+  // `/api/explore`: the public browse page's data (404 unless the server has it on).
+  return pathname === '/api/me' || pathname === '/api/_auth/session' || pathname === HEALTH || pathname === '/api/explore'
     || pathname.startsWith('/api/boards/') || pathname.startsWith('/auth/')
     || OPEN_PREFIXES.some(p => pathname.startsWith(p))
     || !(pathname === '/api' || pathname.startsWith('/api/') || pathname.startsWith('/_'))

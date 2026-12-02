@@ -4,10 +4,13 @@
 // never appears in any of it.
 import { boardSummary } from '~core/boardSummary'
 import type { BoardPageInfo } from '#shared/boardPage'
+import { reportHref } from '#shared/explore'
 import type { Db } from '../db'
 import type { BoardRequest } from './api'
 import { access } from './boardAccess'
 import { getBoard, getBoardRow } from './boards'
+import { exploreOn, reportEmail } from './exploreSettings'
+import { tagsOf } from './tags'
 
 /** Parts listed in the page's HTML; the rest are counted. */
 export const MAX_PAGE_PARTS = 200
@@ -21,7 +24,7 @@ const imageUrl = (base: string, linkId: string, v?: number): string =>
  * `base` is `WIREBENDER_URL` without a trailing slash, or null in local mode (no sharing, so
  * no link metadata).
  */
-export function boardPageInfo(db: Db, req: BoardRequest, base: string | null): BoardPageInfo {
+export function boardPageInfo(db: Db, req: BoardRequest, base: string | null, env: Record<string, string | undefined> = process.env): BoardPageInfo {
   const a = access(db, req.who, req.key, req.unlocked ?? [])
   if (!a.ok) {
     if (a.status !== 401) return { kind: 'missing' }
@@ -32,6 +35,7 @@ export function boardPageInfo(db: Db, req: BoardRequest, base: string | null): B
   if (!stored || !row) return { kind: 'missing' }
   if (!a.viaLink || base === null || row.passwordHash !== null) return { kind: 'named', name: stored.name }
   const s = boardSummary(stored.board)
+  const address = reportEmail(env)
   return {
     kind: 'shared',
     name: stored.name,
@@ -45,7 +49,10 @@ export function boardPageInfo(db: Db, req: BoardRequest, base: string | null): B
     boardLine: s.boardLine,
     parts: s.parts.slice(0, MAX_PAGE_PARTS),
     moreParts: Math.max(0, s.parts.length - MAX_PAGE_PARTS),
-    bench: `/api/boards/${encodeURIComponent(req.key)}/bench`
+    bench: `/api/boards/${encodeURIComponent(req.key)}/bench`,
+    tags: tagsOf(db, a.boardId),
+    explore: exploreOn(env),
+    report: address === null ? null : reportHref(address, pageUrl(base, req.key))
   }
 }
 
