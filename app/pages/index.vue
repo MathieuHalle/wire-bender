@@ -64,6 +64,18 @@ onMounted(async () => {
         others. Someone sent you a link? Open it: you don't need an account to look.
       </p>
       <SignInButtons :providers="me.providers" />
+      <p
+        v-if="me?.explore"
+        class="text-sm text-muted"
+      >
+        Just looking?
+        <NuxtLink
+          to="/explore"
+          class="text-primary underline"
+        >
+          Explore boards people have shared
+        </NuxtLink>
+      </p>
     </section>
   </div>
 </template>

@@ -48,6 +48,8 @@ export interface BoardMeta {
   /** An edit link opened signed out: view now, edit after signing in. */
   signInToEdit: boolean
   forkedFrom: { key: string, name: string } | null
+  /** The board's tags (core/tags.ts): what it is listed under. */
+  tags?: string[]
 }
 
 /** A role read: the board's meta, or why there is none (`error`: try again later). */

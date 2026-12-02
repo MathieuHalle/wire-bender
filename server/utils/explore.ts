@@ -30,9 +30,10 @@ export const EXPLORE_TTL_MS = 60_000
 /** Answers kept; past it they are all dropped (addresses are cheap to invent). */
 export const MAX_KEPT = 500
 
-export type Asked = { ok: true, ask: ExploreAsk } | { ok: false, redirect: string } | { ok: false, redirect?: undefined }
+/** A page to show, an address to go to instead (`redirect`), or neither: no such page. */
+export type Asked = { ok: true, ask: ExploreAsk } | { ok: false, redirect?: string }
 
-const MISSING = { ok: false } as const
+const MISSING: Asked = { ok: false }
 
 /** A query value as text; the first one when it was given several times. */
 function one(v: unknown): string | undefined {

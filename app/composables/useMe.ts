@@ -5,7 +5,8 @@ import type { MeLimits } from '~/utils/limits'
 export type Provider = 'github' | 'google'
 export interface MeUser { id: string, name: string, avatar: string | null, isAdmin: boolean, isPremium: boolean, providers: Provider[], deletedAt: number | null, isOnlyAdmin: boolean }
 /** `limits`: where the account stands against the server's board and storage limits; null signed out. */
-export interface Me { mode: 'local' | 'public', user: MeUser | null, providers: Provider[], limits?: MeLimits | null }
+/** `explore`: this server has the public browse page (`/explore`). `reportEmail`: where "Report this board" writes to, if anywhere. */
+export interface Me { mode: 'local' | 'public', user: MeUser | null, providers: Provider[], limits?: MeLimits | null, explore?: boolean, reportEmail?: string | null }
 
 /** Hosts the sign-in providers serve avatars from; any other avatar URL (a peer can claim one) is not loaded. */
 const AVATAR_HOSTS = new Set(['avatars.githubusercontent.com', 'lh3.googleusercontent.com'])
