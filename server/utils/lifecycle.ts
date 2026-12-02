@@ -12,7 +12,7 @@
 // memory; a restart drops them.
 import { and, eq, inArray, isNotNull, isNull, lt, ne } from 'drizzle-orm'
 import type { Db } from '../db'
-import { boards, identities, linkVisits, revisions, tokens, users } from '../db/schema'
+import { boardTags, boards, identities, linkVisits, revisions, tokens, users } from '../db/schema'
 import { invalid, notFound, parseBody, withAccess, withOwner, type ApiResult, type BoardRequest } from './api'
 import { boardBytes, createBoard, getBoard, getBoardRow } from './boards'
 import { boardCount, boardLimitOf, storageRefusal } from './limits'
@@ -152,11 +152,12 @@ function chunks<T>(list: readonly T[]): T[][] {
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 
-/** Delete boards' rows: revisions, link visits, the boards. Inside the caller's transaction; their rooms must be closed first. */
+/** Delete boards' rows: revisions, link visits, tags, the boards. Inside the caller's transaction; their rooms must be closed first. */
 function deleteBoardRows(tx: Tx, ids: readonly string[]): void {
   for (const part of chunks(ids)) {
     tx.delete(revisions).where(inArray(revisions.boardId, part)).run()
     tx.delete(linkVisits).where(inArray(linkVisits.boardId, part)).run()
+    tx.delete(boardTags).where(inArray(boardTags.boardId, part)).run()
     tx.delete(boards).where(inArray(boards.id, part)).run()
   }
 }

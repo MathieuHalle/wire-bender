@@ -5,6 +5,7 @@ import Database from 'better-sqlite3'
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { spaceProblem } from '../utils/backups'
+import { backfillListing } from '../utils/listable'
 import { lockDataDir } from './lock'
 import * as schema from './schema'
 
@@ -67,6 +68,8 @@ export function openDb(dataDir: string, migrationsDir: string = defaultMigration
     }
     const db = drizzle(sqlite, { schema })
     migrate(db, { migrationsFolder: migrationsDir })
+    // Rows from before migration 0007 get the columns a listing reads (utils/listable.ts).
+    backfillListing(db)
     return db
   } catch (e) {
     sqlite.close()

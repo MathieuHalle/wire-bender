@@ -4,7 +4,8 @@ import type { BoardFile } from '~core/schema'
 import { summarize } from '#shared/summary'
 import { sameItems } from '#shared/yboard'
 import type { Db } from '../db'
-import { boards, linkVisits, revisions, users, type BoardVisibility, type RevisionHow } from '../db/schema'
+import { boardTags, boards, linkVisits, revisions, users, type BoardVisibility, type RevisionHow } from '../db/schema'
+import { listingFacts } from './listable'
 
 /** The largest board, as stored (compact JSON, defaults filled in), in bytes (spec §13); the live socket keeps to it too. */
 export const MAX_BOARD_BYTES = 2_000_000
@@ -29,11 +30,19 @@ export interface BoardInfo {
   visibility: BoardVisibility
   hasPassword: boolean
   trashedAt: number | null
+  /** The board's tags (core/tags.ts), sorted. */
+  tags: string[]
 }
 
 /** A board in "Shared with me": reached by its link only, so it carries the link id, never the board id. */
 export interface SharedInfo { key: string, name: string, owner: string, role: 'view' | 'edit', lastOpened: number }
 export interface RevisionInfo { n: number, createdAt: number, author: string, how: RevisionHow, target: number | null, summary: string, imported: boolean }
+
+/** A row's tags as one text, for a list query: `group_concat` of its `board_tags` rows (by `board_tags_board_idx`). */
+export const TAGS_TEXT = sql<string | null>`(select group_concat(${boardTags.tag}, ' ') from ${boardTags} where ${boardTags.boardId} = ${boards.id})`
+
+/** `TAGS_TEXT` as a sorted list. */
+export const tagsFromText = (text: string | null): string[] => (text ? text.split(' ').sort() : [])
 
 function withRevision(board: BoardFile, revision: number): BoardFile {
   return { ...board, revision }
@@ -57,7 +66,7 @@ export function createBoard(db: Db, board: BoardFile, how: 'create' | 'import' |
   const now = Date.now()
   const stored = JSON.stringify(withRevision(board, 1))
   db.transaction((tx) => {
-    tx.insert(boards).values({ id, name: board.name, createdAt: now, updatedAt: now, current: stored, head: 1, ownerId, linkId: randomUUID(), forkedFrom: fork?.forkedFrom ?? null, forkedFromLink: fork?.forkedFromLink ?? null }).run()
+    tx.insert(boards).values({ id, name: board.name, createdAt: now, updatedAt: now, current: stored, head: 1, ownerId, linkId: randomUUID(), forkedFrom: fork?.forkedFrom ?? null, forkedFromLink: fork?.forkedFromLink ?? null, changedAt: now, ...listingFacts(board) }).run()
     tx.insert(revisions).values({ boardId: id, n: 1, createdAt: now, author, how, target: null, summary: fork?.summary ?? summarize(null, board), board: stored, authorId: authorId ?? null, tokenId: tokenId ?? null }).run()
   })
   return { id, head: 1 }
@@ -71,7 +80,7 @@ export function getBoard(db: Db, id: string): { id: string, name: string, head: 
 
 /** Store the current state only; makes no revision. */
 export function saveCurrent(db: Db, id: string, board: BoardFile): void {
-  db.update(boards).set({ current: JSON.stringify(board), updatedAt: Date.now() }).where(eq(boards.id, id)).run()
+  db.update(boards).set({ current: JSON.stringify(board), updatedAt: Date.now(), ...listingFacts(board) }).where(eq(boards.id, id)).run()
 }
 
 /** Append revision `head + 1` and make it the board's current state, in one transaction. */
@@ -87,7 +96,7 @@ export function commitRevision(db: Db, id: string, r: { board: BoardFile, author
       boardId: id, n, createdAt: now, author: r.author, how: r.how as RevisionHow, target: r.target ?? null,
       summary: summarize(previous, r.board), board: stored, authorId: r.authorId ?? null, tokenId: r.tokenId ?? null
     }).run()
-    tx.update(boards).set({ current: stored, head: n, name: r.board.name, updatedAt: now }).where(eq(boards.id, id)).run()
+    tx.update(boards).set({ current: stored, head: n, name: r.board.name, updatedAt: now, changedAt: now, ...listingFacts(r.board) }).where(eq(boards.id, id)).run()
     return n
   })
 }
@@ -107,13 +116,13 @@ export function getBoardByLink(db: Db, linkId: string) {
 export function listBoards(db: Db, ownerId: string, which: 'mine' | 'trash'): BoardInfo[] {
   return db.select({
     id: boards.id, name: boards.name, head: boards.head, createdAt: boards.createdAt, updatedAt: boards.updatedAt, author: revisions.author,
-    visibility: boards.visibility, hasPassword: sql<number>`${boards.passwordHash} is not null`, trashedAt: boards.trashedAt
+    visibility: boards.visibility, hasPassword: sql<number>`${boards.passwordHash} is not null`, trashedAt: boards.trashedAt, tags: TAGS_TEXT
   })
     .from(boards)
     .innerJoin(revisions, and(eq(revisions.boardId, boards.id), eq(revisions.n, boards.head)))
     .where(and(eq(boards.ownerId, ownerId), which === 'mine' ? isNull(boards.trashedAt) : isNotNull(boards.trashedAt)))
     .orderBy(desc(boards.updatedAt)).all()
-    .map(b => ({ ...b, hasPassword: b.hasPassword === 1 }))
+    .map(b => ({ ...b, hasPassword: b.hasPassword === 1, tags: tagsFromText(b.tags) }))
 }
 
 /**

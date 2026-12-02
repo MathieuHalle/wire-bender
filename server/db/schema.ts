@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 export const REVISION_HOW = ['create', 'import', 'edit', 'api', 'undo', 'redo', 'restore', 'recovered', 'fork'] as const
@@ -5,6 +6,9 @@ export type RevisionHow = typeof REVISION_HOW[number]
 
 export const BOARD_VISIBILITY = ['view', 'edit', 'private'] as const
 export type BoardVisibility = typeof BOARD_VISIBILITY[number]
+
+/** What a board is, for a listing (core/boardSummary.ts `boardKind`). */
+export const BOARD_KIND = ['perfboard', 'stripboard', 'breadboard'] as const
 
 export const boards = sqliteTable('boards', {
   id: text('id').primaryKey(),
@@ -27,9 +31,38 @@ export const boards = sqliteTable('boards', {
    * The source's link id the fork was made through (null for a duplicate of one's own
    * board). `forkedFrom` shows it only while the source's link is still this one (R12).
    */
-  forkedFromLink: text('forked_from_link')
+  forkedFromLink: text('forked_from_link'),
+  /**
+   * When the admin hid the board from every public listing (the browse page, tag pages, the
+   * sitemap); null when it is not hidden. Its own page and link are untouched, and its owner
+   * is never shown this.
+   */
+  hiddenAt: integer('hidden_at'),
+  // What a listing reads instead of a board body (server/utils/listable.ts). Null only on a
+  // row from before these columns that the start-up backfill has not reached: not listable.
+  /** When the head revision was made: the board's last change. Written with every revision, by nothing else. */
+  changedAt: integer('changed_at'),
+  /** Parts in the stored board. */
+  partCount: integer('part_count'),
+  kind: text('kind', { enum: BOARD_KIND }),
+  /** `Stripboard, 20 × 8 holes (51 × 20 mm)`, as core/boardSummary.ts writes it. */
+  boardLine: text('board_line')
 }, t => [
-  uniqueIndex('boards_link_id_unique').on(t.linkId)
+  uniqueIndex('boards_link_id_unique').on(t.linkId),
+  // The boards a listing may show by the row's own terms, in listing order. Its WHERE is the
+  // text of LISTABLE_ROW in server/utils/listable.ts: SQLite uses the index only for a query
+  // that repeats these terms.
+  index('boards_listing_idx').on(t.changedAt, t.id)
+    .where(sql`visibility = 'view' and password_hash is null and trashed_at is null and hidden_at is null and part_count > 0`)
+])
+
+/** A board's tags (core/tags.ts): listing metadata, like visibility; never in the board file. */
+export const boardTags = sqliteTable('board_tags', {
+  tag: text('tag').notNull(),
+  boardId: text('board_id').notNull()
+}, t => [
+  primaryKey({ columns: [t.tag, t.boardId] }),
+  index('board_tags_board_idx').on(t.boardId)
 ])
 
 export const revisions = sqliteTable('revisions', {

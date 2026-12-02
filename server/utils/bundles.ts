@@ -10,6 +10,7 @@ import { boards, revisions, users, REVISION_HOW, type RevisionHow } from '../db/
 import { withAccess, type ApiResult, type BoardRequest } from './api'
 import { fileStem } from './bench'
 import { MAX_BOARD_BYTES, boardBytes, getBoard, listBoards } from './boards'
+import { listingFacts } from './listable'
 import { authorIdOf, type Who } from './who'
 
 const downloadHeaders = (filename: string): Record<string, string> => ({
@@ -83,7 +84,7 @@ export function importBundle(db: Db, bytes: Uint8Array, who: Exclude<Who, { kind
   const full = fits(bundle.revisions.reduce((sum, r) => sum + boardBytes(r.board), 2 * boardBytes(bundle.board)))
   if (full) return full
   db.transaction((tx) => {
-    tx.insert(boards).values({ id, name: bundle.board.name, createdAt: now, updatedAt: now, current: stored(bundle.board, head), head, ownerId, linkId: randomUUID() }).run()
+    tx.insert(boards).values({ id, name: bundle.board.name, createdAt: now, updatedAt: now, current: stored(bundle.board, head), head, ownerId, linkId: randomUUID(), changedAt: now, ...listingFacts(bundle.board) }).run()
     bundle.revisions.forEach((r, i) => {
       const n = i + 1
       const target = r.target === null ? null : renumbered.get(r.target) ?? null

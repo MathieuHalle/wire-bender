@@ -69,10 +69,20 @@ function list(items: string[]): string {
   return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
 }
 
-function boardLine(b: BoardFile['board']): string {
-  const type = b.type === 'breadboard'
+export const BOARD_KINDS = ['perfboard', 'stripboard', 'breadboard'] as const
+/** What a board is, for a listing's filter: derived from the board, never typed by anyone. */
+export type BoardKind = typeof BOARD_KINDS[number]
+
+export function boardKind(b: BoardFile['board']): BoardKind {
+  return b.type === 'breadboard' ? 'breadboard' : isStripboard(b) ? 'stripboard' : 'perfboard'
+}
+
+/** `Two-sided perfboard, 24 × 18 holes (61 × 46 mm)`. */
+export function boardLine(b: BoardFile['board']): string {
+  const kind = boardKind(b)
+  const type = kind === 'breadboard'
     ? 'Breadboard'
-    : isStripboard(b) ? 'Stripboard' : b.type === 'two-sided' ? 'Two-sided perfboard' : 'One-sided perfboard'
+    : kind === 'stripboard' ? 'Stripboard' : b.type === 'two-sided' ? 'Two-sided perfboard' : 'One-sided perfboard'
   return `${type}, ${b.cols} × ${b.rows} holes (${Math.round(b.cols * b.pitchMm)} × ${Math.round(b.rows * b.pitchMm)} mm)`
 }
 
