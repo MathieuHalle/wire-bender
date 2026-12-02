@@ -58,6 +58,15 @@ describe('scene3d board', () => {
     expect(s.holes).toContainEqual({ x: 2.54, z: 2.54 }) // blocked B2 still drilled
   })
 
+  it('a stripboard: no pad ring on a strip hole (the strip is its copper), pads only off the strips', () => {
+    const strips = [...'ABCDEFG'].map(r => ({ from: `${r}1`, to: `${r}10` }))
+    const s = buildScene(mk({ board: { cols: 10, rows: 8, type: 'one-sided', strips } as never, cuts: ['C5'] } as never))
+    // Row H has no strip: its ten holes keep their pads. The 70 strip holes, the cut one among them, have none.
+    expect(s.holes).toHaveLength(80)
+    expect(s.pads.bottom).toHaveLength(10)
+    expect(new Set(s.pads.bottom.map(p => p.z)).size).toBe(1)
+  })
+
   it('one-sided board has no top pads', () => {
     const s = buildScene(mk())
     expect(s.pads.top).toHaveLength(0)

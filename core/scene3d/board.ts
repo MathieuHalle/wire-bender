@@ -1,8 +1,9 @@
 import { edgeLabels } from '../edgeLabels'
-import { holeMm } from '../holes'
+import { holeKey, holeMm } from '../holes'
 import { boardRectMm, existingHoles, outlinePoints, rectGrown } from '../boardShape'
 import { cutoutShape, mountingShapes, type FeatureShape } from '../features'
 import type { BoardFile } from '../schema'
+import { stripIndex } from '../strips'
 import { BOARD_THICKNESS_MM, BREADBOARD_THICKNESS_MM, COLORS, EDGE_MARGIN_PITCH, LABEL_OFFSET_PITCH } from './dims'
 import type { EdgeLabel, Scene3D, XZ } from './types'
 
@@ -14,10 +15,15 @@ import type { EdgeLabel, Scene3D, XZ } from './types'
 export function boardGeometry(board: BoardFile): Pick<Scene3D, 'board' | 'holes' | 'pads' | 'labels'> {
   const { pitchMm, type } = board.board
   // Only the holes the board has (a round or cut board has fewer).
-  const holes: XZ[] = existingHoles(board.board).map((h) => {
+  const existing = existingHoles(board.board)
+  const holes: XZ[] = existing.map((h) => {
     const m = holeMm(h, pitchMm)
     return { x: m.x, z: m.y }
   })
+  // A hole on a built-in strip has no pad of its own: the strip is its copper (a ring drawn in
+  // the same plane as the band flickered through it), and at a cut the copper is gone.
+  const onStrip = stripIndex(board.board)
+  const bottomPads = holes.filter((_, i) => !onStrip.has(holeKey(existing[i]!)))
   // A margin of EDGE_MARGIN_PITCH past the outer holes on every side, wide enough for the
   // printed numbers on a rectangle. It is the same on all four sides, so the centre (and every
   // hole) stays put.
@@ -46,7 +52,7 @@ export function boardGeometry(board: BoardFile): Pick<Scene3D, 'board' | 'holes'
     },
     holes,
     labels: edgeLabelsMm(board.board),
-    pads: { top: type === 'two-sided' ? holes.map(h => ({ ...h })) : [], bottom: breadboard ? [] : holes.map(h => ({ ...h })) }
+    pads: { top: type === 'two-sided' ? holes.map(h => ({ ...h })) : [], bottom: breadboard ? [] : bottomPads.map(h => ({ ...h })) }
   }
 }
 
