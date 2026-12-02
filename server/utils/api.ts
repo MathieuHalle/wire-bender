@@ -134,8 +134,8 @@ export function createOrImport(
   // Stored twice: the board and its first revision (the account's storage ceiling, utils/limits.ts).
   const full = fits(2 * boardBytes(parsed.board))
   if (full) return full
-  const made = createBoard(db, parsed.board, importing ? 'import' : 'create', author, ownerId, ownerId, undefined, tokenId)
-  if (tags?.ok && tags.tags.length > 0) writeTags(db, made.id, tags.tags)
+  // The tags go in with the board, in one transaction: never a board without the tags it was made with.
+  const made = createBoard(db, parsed.board, importing ? 'import' : 'create', author, ownerId, ownerId, undefined, tokenId, tags?.ok ? tags.tags : [])
   // From a preset not yet checked against a real board: the answer says so, for a script or an assistant to pass on.
   const preset = fromPreset ? BOARD_PRESETS.find(x => x.id === json.preset) : undefined
   const note = preset ? unverifiedNote(preset) : null

@@ -56,7 +56,8 @@ export function exploreAsk(tag: string | null, query: Record<string, unknown>): 
   const asked = tag ?? one(query.tag) ?? null
   if (asked === null || asked === '') return { ok: true, ask: { tag: null, type, page } }
   const clean = cleanTag(asked)
-  if (clean === null) return MISSING
+  // A reserved tag has no page: the featured boards are the first section of `/explore`.
+  if (clean === null || isReservedTag(clean)) return MISSING
   if (tag === null || clean !== tag) return { ok: false, redirect: explorePath({ tag: clean, type, page }) }
   return { ok: true, ask: { tag: clean, type, page } }
 }
@@ -103,7 +104,9 @@ type Row = ReturnType<ReturnType<typeof listedBoards>['all']>[number]
 
 function card(r: Row): ExploreCard {
   const key = encodeURIComponent(r.linkId)
-  const tags = tagsFromText(r.tags)
+  const all = tagsFromText(r.tags)
+  // A reserved tag is said by `featured`, never shown as a tag: it has no page to link to.
+  const tags = all.filter(t => !isReservedTag(t))
   return {
     path: `/b/${key}`,
     name: r.name,
@@ -113,12 +116,14 @@ function card(r: Row): ExploreCard {
     tags,
     // `v` only makes a changed board a new address for whoever cached the old picture.
     image: `/api/boards/${key}/preview.png?v=${r.head}`,
-    featured: tags.includes(FEATURED_TAG)
+    featured: all.includes(FEATURED_TAG)
   }
 }
 
 /** The page `ask` names, read from the database. */
 export function explorePage(db: Db, ask: ExploreAsk, base: string, report: string | null, now = Date.now()): ExploreData {
+  // A reserved tag has no page (exploreAsk says so first; held here too).
+  if (ask.tag !== null && isReservedTag(ask.tag)) return { kind: 'missing' }
   const offset = (ask.page - 1) * PAGE_SIZE
   // One more than a page shows: whether there is a next page, without counting.
   const rows = listedBoards(db, now, ask.tag === null
@@ -138,7 +143,7 @@ export function explorePage(db: Db, ask: ExploreAsk, base: string, report: strin
     featured: featured.map(card),
     boards: rows.slice(0, PAGE_SIZE).map(card),
     next: rows.length > PAGE_SIZE,
-    tags: uses.filter(u => !isReservedTag(u.tag)).slice(0, POPULAR_TAGS).map(u => ({ tag: u.tag, count: u.count })),
+    tags: uses.slice(0, POPULAR_TAGS).map(u => ({ tag: u.tag, count: u.count })),
     base,
     report
   }

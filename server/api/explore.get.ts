@@ -15,11 +15,13 @@ export default defineEventHandler((event) => {
   const tag = typeof q.tag === 'string' && q.tag !== '' ? q.tag : null
   const asked = exploreOn() && base !== null ? exploreAsk(tag, { type: q.type, page: q.page }) : null
   const data = asked?.ok ? explore(useDb(), asked.ask, base!, reportEmail()) : null
+  // Never kept by a browser or a proxy: a board made private must not stay in a copy of the
+  // list somewhere. The server's own kept answer (utils/explore.ts) already makes this cheap,
+  // and it is forgotten the moment a board leaves the listings.
+  setResponseHeader(event, 'cache-control', 'no-store')
   if (!data || data.kind === 'missing') {
-    setResponseHeader(event, 'cache-control', 'no-store')
     setResponseStatus(event, 404)
     return { error: 'not found' }
   }
-  setResponseHeader(event, 'cache-control', 'public, max-age=60')
   return data
 })

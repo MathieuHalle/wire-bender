@@ -7,6 +7,9 @@
 // link password. Losing premium keeps what exists; lowering visibility or removing the
 // password is always allowed.
 //
+// Any change forgets the kept public listings (resetListings: the browse page, the sitemap), so a
+// board made private, set to Edit or given a password is out of them at once.
+//
 // Any change closes the board's link peers (kickLinkPeers), and a new password or link id
 // voids every session's unlock of the old one (ruling R5: unlockEntry).
 import { randomUUID } from 'node:crypto'
@@ -15,6 +18,7 @@ import type { Db } from '../db'
 import { BOARD_VISIBILITY, boards, linkVisits, users, type BoardVisibility } from '../db/schema'
 import { invalid, notFound, ownerRefusal, parseBody, withOwner, type ApiResult, type BoardRequest } from './api'
 import { getBoardRow } from './boards'
+import { resetListings } from './listable'
 import { accountsHere, kickLinkPeers } from './rooms'
 import type { Who } from './who'
 
@@ -125,6 +129,8 @@ export async function patchSharing(db: Db, req: BoardRequest, text: string, deps
     if (Object.keys(set).length > 0) {
       db.update(boards).set(set).where(eq(boards.id, a.boardId)).run()
       kickLinkPeers(a.boardId)
+      // Edit, Private or a password takes the board out of every public listing: at once, not when a kept answer runs out.
+      resetListings()
     }
     return sharingOf(db, a.boardId, req.who, base)
   })
@@ -152,6 +158,8 @@ export function regenerateLink(db: Db, req: BoardRequest, base: string | null): 
     const linkId = randomUUID()
     db.update(boards).set({ linkId }).where(eq(boards.id, a.boardId)).run()
     kickLinkPeers(a.boardId)
+    // No kept listing goes on naming the dead link.
+    resetListings()
     return { status: 200, body: { link: linkOf(base, linkId) } }
   })
 }

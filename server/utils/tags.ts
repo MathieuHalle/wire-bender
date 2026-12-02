@@ -145,7 +145,7 @@ onListingsReset(() => {
 })
 
 /**
- * Every tag with at least one listable board: how many, and the newest last change among
+ * Every tag (reserved ones aside) with at least one listable board: how many, and the newest last change among
  * them. Most used first. One grouped query, kept for TAG_COUNTS_TTL_MS.
  */
 export function tagUses(db: Db, now = Date.now()): TagUse[] {
@@ -157,6 +157,8 @@ export function tagUses(db: Db, now = Date.now()): TagUse[] {
     .where(listable(now))
     .groupBy(boardTags.tag)
     .all()
+    // A reserved tag is not one to browse by: it has no page, no count and no sitemap entry.
+    .filter(u => !isReservedTag(u.tag))
     .map(u => ({ tag: u.tag, count: u.count, changedAt: u.changedAt ?? 0 }))
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
   kept = { at: now, uses }

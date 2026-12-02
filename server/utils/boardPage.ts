@@ -3,6 +3,7 @@
 // may view without a password gets the board's description, parts and picture; a board id
 // never appears in any of it.
 import { boardSummary } from '~core/boardSummary'
+import { isReservedTag } from '~core/tags'
 import type { BoardPageInfo } from '#shared/boardPage'
 import { reportHref } from '#shared/explore'
 import type { Db } from '../db'
@@ -50,7 +51,8 @@ export function boardPageInfo(db: Db, req: BoardRequest, base: string | null, en
     parts: s.parts.slice(0, MAX_PAGE_PARTS),
     moreParts: Math.max(0, s.parts.length - MAX_PAGE_PARTS),
     bench: `/api/boards/${encodeURIComponent(req.key)}/bench`,
-    tags: tagsOf(db, a.boardId),
+    // Reserved tags are the admin's marks, not something to browse by: they have no page.
+    tags: tagsOf(db, a.boardId).filter(t => !isReservedTag(t)),
     explore: exploreOn(env),
     report: address === null ? null : reportHref(address, pageUrl(base, req.key))
   }

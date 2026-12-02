@@ -191,6 +191,10 @@ result leads to a page where a signed-in visitor can edit. "New link" ends that 
 trashing it, or its owner being suspended or deleted: the page answers as it did before this
 change (404 or `noindex`) from the next request, and the board leaves the sitemap at the
 next refresh (5 minutes at most, plus 5 for a cache that kept the file).
+*(Changed 2026-12-02, review of pull request 10: the server's kept sitemap is forgotten by
+every change that takes a board out of the listable set (`resetListings()`), so the board is
+out of the next answer at once; only a cache that kept the file, `max-age=300`, can still
+hold it.)*
 
 **Every board starts indexable.** A new board's visibility is `view` (the schema's default)
 and Private and passwords need premium, so a free account's boards with a part are all in

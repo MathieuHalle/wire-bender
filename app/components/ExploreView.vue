@@ -17,14 +17,12 @@ const one = (v: unknown): string | undefined => {
 }
 const query = computed(() => ({ tag: one(route.params.tag), type: one(route.query.type), page: one(route.query.page) }))
 
-/** After an admin's change: ask the server again, past the browser's kept copy. */
-let fresh = false
 const { data, refresh } = await useAsyncData<ExploreData>(
   () => `explore:${route.fullPath}`,
   async () => {
     if (import.meta.server) return (useRequestEvent()?.context.explore as ExploreData | undefined) ?? { kind: 'missing' }
     try {
-      return await $fetch<ExploreData>('/api/explore', { query: query.value, cache: fresh ? 'reload' : 'default' })
+      return await $fetch<ExploreData>('/api/explore', { query: query.value })
     } catch {
       return { kind: 'missing' }
     }
@@ -68,12 +66,10 @@ async function adminChange(c: ExploreCard, body: { hidden?: boolean, tags?: stri
   try {
     await $fetch(`/api/admin/boards/${c.path.slice('/b/'.length)}`, { method: 'PATCH', body })
     toast.add({ title: done, color: 'success', icon: 'i-lucide-check' })
-    fresh = true
     await refresh()
   } catch (e) {
     toast.add({ title: errorsOf(e).join(' '), color: 'error', icon: 'i-lucide-ban' })
   } finally {
-    fresh = false
     busy.value = null
   }
 }

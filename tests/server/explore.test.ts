@@ -10,21 +10,22 @@ import type { BoardFile } from '../../core/schema'
 import { exploreHead, explorePath, reportHref, type ExploreCard, type ExplorePage } from '../../shared/explore'
 import { boardHead } from '../../shared/boardPage'
 import { openDb, type Db } from '../../server/db'
-import { boards, revisions, users } from '../../server/db/schema'
+import { boards, revisions, users, boardTags } from '../../server/db/schema'
 import { gate, publicGate } from '../../server/utils/access'
-import { signIn } from '../../server/utils/accounts'
+import { signIn, patchAccount } from '../../server/utils/accounts'
 import * as api from '../../server/utils/api'
 import { boardPageInfo } from '../../server/utils/boardPage'
-import { getBoardRow } from '../../server/utils/boards'
+import { getBoardRow, createBoard, saveCurrent } from '../../server/utils/boards'
 import { EXPLORE_TTL_MS, FEATURED_MAX, MAX_KEPT, MAX_PAGE, PAGE_SIZE, explore, exploreAsk, explorePage, explorePageTag, keptPages, listedBoards } from '../../server/utils/explore'
+import { deleteAccount, deleteBoardForGood, purge, trashBoard } from '../../server/utils/lifecycle'
+import { patchSharing, regenerateLink } from '../../server/utils/sharing'
+import { suggestTags, tagsOf, patchAdminBoard, tagUses, writeTags } from '../../server/utils/tags'
 import { exploreOn, exploreSetting, reportEmail, reportEmailSetting } from '../../server/utils/exploreSettings'
-import { deleteAccount } from '../../server/utils/lifecycle'
-import { backfillListing, listingFacts, resetListings } from '../../server/utils/listable'
+import { STALE_LISTING, backfillListing, listingFacts, resetListings } from '../../server/utils/listable'
 import { previewBoard, resetPreviews } from '../../server/utils/preview'
 import { rateClass } from '../../server/utils/rateLimit'
 import { ROBOTS_DISALLOW, robotsTxt } from '../../server/utils/robots'
 import { MAX_SITEMAP_URLS, sitemap, sitemapEntries, sitemapPages } from '../../server/utils/sitemap'
-import { patchAdminBoard, tagUses, writeTags } from '../../server/utils/tags'
 import type { Who } from '../../server/utils/who'
 
 const fixture = JSON.parse(readFileSync(path.resolve(__dirname, '../fixtures/channel-board-2.json'), 'utf8')) as BoardFile
@@ -183,7 +184,7 @@ describe('the browse page', () => {
     expect(names(all.featured)).toEqual(['Open'])
     expect(names(all.boards)).toEqual([])
     expect(names(tagged.boards)).toEqual(['Open'])
-    expect(tagUses(db, NOW())).toMatchObject([{ tag: 'featured', count: 1 }, { tag: 'fuzz', count: 1 }])
+    expect(tagUses(db, NOW())).toMatchObject([{ tag: 'fuzz', count: 1 }])
     const xml = sitemap(db, BASE, NOW(), ON)
     const text = JSON.stringify([all, tagged]) + xml
     for (const [what, b] of Object.entries(out)) {
@@ -260,7 +261,6 @@ describe('a tag\'s page', () => {
     const p = page({ tag: 'fuzz' })
     expect(p.featured).toEqual([])
     expect(names(p.boards)).toEqual(['New fuzz', 'Featured fuzz', 'Old fuzz'])
-    expect(names(page({ tag: 'featured' }).boards)).toEqual(['Featured fuzz'])
   })
 
   it('a tag no listable board carries has no page; with a type picked, "none of this type" still is one', () => {
@@ -346,6 +346,175 @@ describe('the hidden switch', () => {
 
     expect(patchAdminBoard(db, b.linkId, { hidden: false }).status).toBe(200)
     expect(names((explore(db, ask, BASE, null, now) as ExplorePage).featured)).toEqual(['Hide me'])
+  })
+})
+
+describe('a reserved tag is not a tag to browse by', () => {
+  it('no page, no link on a card or a board\'s page, no count, no suggestion, no sitemap entry; the boards are the first section', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada, 'Star', { tags: ['featured', 'fuzz'] })
+    expect(exploreAsk('featured', {})).toEqual({ ok: false })
+    expect(exploreAsk('Featured', {})).toEqual({ ok: false })
+    expect(exploreAsk(null, { tag: 'featured' })).toEqual({ ok: false })
+    expect(explorePage(db, { tag: 'featured', type: null, page: 1 }, BASE, null, NOW())).toEqual({ kind: 'missing' })
+    const p = page()
+    expect(p.featured).toMatchObject([{ name: 'Star', featured: true, tags: ['fuzz'] }])
+    expect(page({ tag: 'fuzz' }).boards).toMatchObject([{ name: 'Star', featured: true, tags: ['fuzz'] }])
+    expect(p.tags).toEqual([{ tag: 'fuzz', count: 1 }])
+    expect(tagUses(db, NOW()).map(u => u.tag)).toEqual(['fuzz'])
+    expect(suggestTags(db, ada.userId, 'fe', NOW()).tags).toEqual([])
+    expect(boardPageInfo(db, { key: b.linkId, who: ANON }, BASE, ON)).toMatchObject({ kind: 'shared', tags: ['fuzz'] })
+    const xml = sitemap(db, BASE, NOW(), ON)
+    expect(xml).toContain(`${BASE}/explore/tag/fuzz`)
+    expect(JSON.stringify([p, page({ tag: 'fuzz' })]) + xml).not.toContain('tag/featured')
+    // The tag is still on the board, for its owner and the admin to read.
+    expect(tagsOf(db, b.id)).toEqual(['featured', 'fuzz'])
+  })
+})
+
+describe('a board that leaves the listable set is out of every kept listing at once', () => {
+  const deps = { base: BASE, hash: async (x: string) => `h:${x}`, seal: (x: string) => `s:${x}` }
+  const ask = { tag: null, type: null, page: 1 }
+
+  /** A premium owner's listed board tagged `fuzz`, beside another that stays; every kept answer filled. */
+  function warm() {
+    const pam = { ...user(`Pam${clock}`), isPremium: true }
+    db.update(users).set({ isPremium: 1 }).where(eq(users.id, pam.userId)).run()
+    const b = boardOf(pam, 'Leaving', { tags: ['fuzz', 'featured'] })
+    const stays = boardOf(user(`Sam${clock}`), 'Staying', { tags: ['fuzz'] })
+    const now = NOW()
+    const seen = () => {
+      const all = explore(db, ask, BASE, null, now)
+      const tagged = explore(db, { ...ask, tag: 'fuzz' }, BASE, null, now)
+      return { text: JSON.stringify([all, tagged]) + sitemap(db, BASE, now, ON), fuzz: tagUses(db, now).find(u => u.tag === 'fuzz')?.count ?? 0 }
+    }
+    const before = seen()
+    expect(before.text).toContain(b.linkId)
+    expect(before.fuzz).toBe(2)
+    return { pam, b, stays, seen }
+  }
+  /** Asked again at the same moment, so nothing has run out: only a reset can have changed the answers. */
+  function gone(w: ReturnType<typeof warm>) {
+    const after = w.seen()
+    expect(after.text).not.toContain(w.b.linkId)
+    expect(after.text).not.toContain('Leaving')
+    expect(after.text).toContain(w.stays.linkId)
+    expect(after.fuzz).toBe(1)
+  }
+
+  it('the link set to Edit: never listed as a link that edits', async () => {
+    const w = warm()
+    expect((await patchSharing(db, { key: w.b.id, who: w.pam }, JSON.stringify({ visibility: 'edit' }), deps)).status).toBe(200)
+    gone(w)
+  })
+
+  it('made private', async () => {
+    const w = warm()
+    expect((await patchSharing(db, { key: w.b.id, who: w.pam }, JSON.stringify({ visibility: 'private' }), deps)).status).toBe(200)
+    gone(w)
+  })
+
+  it('a link password set', async () => {
+    const w = warm()
+    expect((await patchSharing(db, { key: w.b.id, who: w.pam }, JSON.stringify({ password: 'hunter2' }), deps)).status).toBe(200)
+    gone(w)
+  })
+
+  it('a new link: the old one is in no kept answer, the new one is', () => {
+    const w = warm()
+    expect(regenerateLink(db, { key: w.b.id, who: w.pam }, BASE).status).toBe(200)
+    const after = w.seen()
+    expect(after.text).not.toContain(w.b.linkId)
+    expect(after.text).toContain(getBoardRow(db, w.b.id)!.linkId)
+  })
+
+  it('trashed, then deleted for good', () => {
+    const w = warm()
+    expect(trashBoard(db, { key: w.b.id, who: w.pam }).status).toBe(200)
+    gone(w)
+    expect(deleteBoardForGood(db, { key: w.b.id, who: w.pam }, JSON.stringify({ confirm: 'Leaving' })).status).toBe(200)
+    gone(w)
+  })
+
+  it('purged from the trash while still in a kept answer', () => {
+    const w = warm()
+    // In the trash for longer than it is kept there, without a reset (as a kept answer from before would be).
+    db.update(boards).set({ trashedAt: 1 }).where(eq(boards.id, w.b.id)).run()
+    expect(purge(db).boards).toBe(1)
+    gone(w)
+  })
+
+  it('hidden by the admin', () => {
+    const w = warm()
+    expect(patchAdminBoard(db, w.b.linkId, { hidden: true }).status).toBe(200)
+    gone(w)
+  })
+
+  it('its owner suspended', () => {
+    const w = warm()
+    const admin = user('Admin')
+    db.update(users).set({ isAdmin: 1 }).where(eq(users.id, admin.userId)).run()
+    expect(patchAccount(db, admin.userId, w.pam.userId, { suspended: true }).status).toBe(200)
+    gone(w)
+  })
+
+  it('its owner\'s account deleted (the 30 days starting), and later purged', () => {
+    const w = warm()
+    expect(deleteAccount(db, w.pam.userId)).toBe(true)
+    gone(w)
+    db.update(users).set({ deletedAt: 1 }).where(eq(users.id, w.pam.userId)).run()
+    expect(purge(db).users).toBe(1)
+    gone(w)
+  })
+
+  it('changed: any new revision starts its quiet day again', () => {
+    const w = warm()
+    expect(api.putBoard(db, { key: w.b.id, who: w.pam }, JSON.stringify({ board: { ...fixture, name: 'Leaving', parts: fixture.parts.slice(1), legFolds: [] }, baseRevision: 1 })).status).toBe(200)
+    gone(w)
+  })
+
+  it('renamed: a revision too', () => {
+    const w = warm()
+    expect(api.renameBoard(db, { key: w.b.id, who: w.pam }, JSON.stringify({ name: 'Leaving, renamed' })).status).toBe(200)
+    gone(w)
+  })
+
+  it('left without a part by a save that makes no revision', () => {
+    const w = warm()
+    saveCurrent(db, w.b.id, { ...empty, name: 'Leaving' })
+    gone(w)
+  })
+
+  it('losing premium takes nothing out: what is set stays, so nothing is forgotten', () => {
+    const w = warm()
+    const admin = user('Admin')
+    db.update(users).set({ isAdmin: 1 }).where(eq(users.id, admin.userId)).run()
+    expect(patchAccount(db, admin.userId, w.pam.userId, { premium: false }).status).toBe(200)
+    expect(w.seen().text).toContain(w.b.linkId)
+  })
+
+  it('a change to a board still inside its quiet day forgets nothing: an edit is not a way to empty the kept answers', () => {
+    const w = warm()
+    const draft = boardOf(w.pam, 'Draft', { set: { changedAt: NOW() } })
+    const first = explore(db, ask, BASE, null, NOW())
+    expect(api.renameBoard(db, { key: draft.id, who: w.pam }, JSON.stringify({ name: 'Draft 2' })).status).toBe(200)
+    expect(keptPages()).toBeGreaterThan(0)
+    expect(explore(db, ask, BASE, null, NOW())).toEqual(first)
+  })
+})
+
+describe('tags given when a board is made', () => {
+  it('are written in the board\'s own transaction: both, or neither', () => {
+    const ada = user('Ada')
+    const made = createBoard(db, fixture, 'create', 'Ada', ada.userId, ada.userId, undefined, null, ['audio', 'fuzz'])
+    expect(tagsOf(db, made.id)).toEqual(['audio', 'fuzz'])
+    const count = () => db.select().from(boards).all().length
+    const before = count()
+    // A tag row that cannot be written (the same tag twice) takes the board with it.
+    expect(() => createBoard(db, fixture, 'create', 'Ada', ada.userId, ada.userId, undefined, null, ['fuzz', 'fuzz'])).toThrow()
+    expect(count()).toBe(before)
+    expect(db.select().from(revisions).all()).toHaveLength(before)
+    expect(db.select().from(boardTags).all()).toHaveLength(2)
   })
 })
 
@@ -539,6 +708,41 @@ describe('boards from before the listing columns', () => {
     expect(getBoardRow(db, strip.id)).toEqual(strip)
     expect(names(page().boards)).toEqual(['Old board'])
     expect(backfillListing(db)).toBe(0)
+  })
+
+  it('a row an older version of the server changed (a new head revision, the listing columns untouched) is repaired at the next open; a second open does nothing', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada, 'Rolled back', { tags: ['fuzz'] })
+    const other = boardOf(ada, 'Untouched')
+    const untouched = getBoardRow(db, other.id)!
+    expect(names(page().boards)).toEqual(['Untouched', 'Rolled back'])
+    // As the previous version commits a revision: `current`, `head`, `name` and `updated_at`, and nothing of the listing.
+    const at = NOW() - 60_000
+    const emptied = JSON.stringify({ ...empty, name: 'Rolled back', revision: 2 })
+    db.$client.prepare('insert into revisions (board_id, n, created_at, author, how, summary, board) values (?, 2, ?, \'Ada\', \'edit\', \'emptied\', ?)').run(b.id, at, emptied)
+    db.$client.prepare('update boards set current = ?, head = 2, updated_at = ? where id = ?').run(emptied, at, b.id)
+    expect(getBoardRow(db, b.id)).toMatchObject({ partCount: 30, changedAt: clock - 1000 })
+
+    db.$client.close()
+    db = openDb(dir)
+    expect(getBoardRow(db, b.id)).toMatchObject({ partCount: 0, changedAt: at, kind: 'perfboard', boardLine: 'One-sided perfboard, 18 × 24 holes (46 × 61 mm)' })
+    expect(getBoardRow(db, other.id)).toEqual(untouched)
+    resetListings()
+    expect(names(page().boards)).toEqual(['Untouched'])
+    expect(sitemapEntries(db, MAX_SITEMAP_URLS, NOW()).map(e => e.linkId)).toEqual([other.linkId])
+    // Nothing stale now: it writes nothing, at this open or the next.
+    expect(backfillListing(db)).toBe(0)
+    const stamp = db.$client.prepare('select total_changes() as n').get() as { n: number }
+    expect(backfillListing(db)).toBe(0)
+    expect(db.$client.prepare('select total_changes() as n').get()).toEqual(stamp)
+  })
+
+  it('the check for stale rows reads each head revision by key: no scan of the revisions, and no row when nothing is stale', () => {
+    boardOf(user('Ada'), 'Fine')
+    expect(db.$client.prepare(STALE_LISTING).all()).toEqual([])
+    const plan = (db.$client.prepare(`explain query plan ${STALE_LISTING}`).all() as { detail: string }[]).map(x => x.detail).join('\n')
+    expect(plan).toMatch(/SEARCH r USING (INDEX sqlite_autoindex_revisions_1|PRIMARY KEY) \(board_id=\? AND n=\?\)/)
+    expect(plan).not.toMatch(/SCAN r\b/)
   })
 
   it('opening the database does it', () => {

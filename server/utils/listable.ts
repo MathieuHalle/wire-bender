@@ -54,23 +54,37 @@ function storedFacts(current: string): ListingFacts | { partCount: 0 } {
 }
 
 /**
- * Fill the listing columns of every board that has none (rows from before migration 0007),
- * from the stored board and its head revision, with the functions a save uses. Run at every
- * start, after the migrations; with nothing to fill it is one read. Returns how many it filled.
+ * The boards whose listing columns are not those of their head revision: never filled (rows
+ * from before migration 0007), or written by a version of the server that does not know the
+ * columns (rolled back, then forward again: its revisions moved the head and left the columns
+ * as they were). `changed_at` is the head revision's time whenever this version wrote the row,
+ * so a row whose two times differ is stale.
+ */
+export const STALE_LISTING = `select b.id as id from boards b
+  left join revisions r on r.board_id = b.id and r.n = b.head
+  where b.part_count is null or b.changed_at is null or (r.created_at is not null and r.created_at <> b.changed_at)`
+
+/**
+ * Make the listing columns of every stale board (STALE_LISTING) those of its stored board and
+ * its head revision, with the functions a save uses, in one transaction. Run at every start,
+ * after the migrations: it heals what an older version left behind, and can be run again at
+ * any time. With nothing stale it is one read that returns no row. Returns how many it wrote.
  */
 export function backfillListing(db: Db): number {
   // A database opened with an older set of migrations (the tests do) has no such columns yet.
   if (!db.$client.prepare('select 1 from pragma_table_info(\'boards\') where name = \'part_count\'').get()) return 0
-  const todo = db.select({ id: boards.id }).from(boards).where(isNull(boards.partCount)).all()
+  const todo = db.$client.prepare(STALE_LISTING).all() as { id: string }[]
   if (todo.length === 0) return 0
   db.transaction((tx) => {
     for (const { id } of todo) {
       const row = tx.select({ current: boards.current, head: boards.head, createdAt: boards.createdAt }).from(boards).where(eq(boards.id, id)).get()
       if (!row) continue
       const head = tx.select({ createdAt: revisions.createdAt }).from(revisions).where(and(eq(revisions.boardId, id), eq(revisions.n, row.head))).get()
-      tx.update(boards).set({ changedAt: head?.createdAt ?? row.createdAt, ...storedFacts(row.current) }).where(eq(boards.id, id)).run()
+      // Every column, also those a text that is no board gives nothing for.
+      tx.update(boards).set({ kind: null, boardLine: null, changedAt: head?.createdAt ?? row.createdAt, ...storedFacts(row.current) }).where(eq(boards.id, id)).run()
     }
   })
+  resetListings()
   return todo.length
 }
 

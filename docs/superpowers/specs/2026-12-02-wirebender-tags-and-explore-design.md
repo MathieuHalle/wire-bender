@@ -159,7 +159,9 @@ board is written:
 `changed_at` is the head revision's time and nothing else: opening, viewing, sharing, tagging,
 hiding and a save without a revision do not move it (the 2026-12-02 correction of the sitemap
 stands; the column is a copy made in the revision's own transaction). **Backfill**: after the
-migration, `openDb` fills the four columns of every row that has none, from the stored board
+migration, and at every later start, `openDb` writes the four columns of every stale row
+(none yet, or a `changed_at` that is not its head revision's time: a row an older version of
+the server changed after a roll back), from the stored board
 and its head revision, with the same functions a save uses (`backfillListing`). A row not yet
 filled has no part count and is therefore not listable: it fails closed.
 
@@ -190,7 +192,7 @@ its own page; `?tag=x` redirects there. `?page=N`, 1 to 50; a page past the last
 50, is `404`. Order: last change, newest first, then board id (never shown) so the order is
 stable. No count query: a page asks for one row more than it shows to know if there is a next.
 
-**`GET /explore/tag/:tag`**: the same grid for one tag (featured boards included, in their
+**`GET /explore/tag/:tag`** (never a reserved tag: 404): the same grid for one tag (featured boards included, in their
 place by date), with its own title, description and canonical URL. A tag that is not written
 in its clean form redirects to it (capitals; the app's access step already refuses an address
 with a space, `+` or `%` in it before any page, as it does everywhere); a tag that cannot be
@@ -222,7 +224,11 @@ visitor may call.
 **Cost and abuse**
 
 - Data for one (tag, type, page) is kept 60 seconds in memory (at most 500 answers; past that
-  the store is emptied). An admin's change empties it.
+  the store is emptied). Every change that takes a board out of the listable set empties it,
+  with the tag counts and the kept sitemap (see "Leaving the listings").
+- Nothing outside the server keeps a listing: `GET /api/explore` answers
+  `Cache-Control: no-store`, the pages `private, no-cache`. The kept answer already makes the
+  route cheap, and a copy in a proxy could not be taken back.
 - At most 30 pictures a page (6 + 24), under the picture route's cache of 64; each is fetched
   by the browser through `/api`, so the rate limit counts it, and lazily.
 - `page` is capped at 50, so `OFFSET` never passes 1 200 rows.
@@ -230,6 +236,32 @@ visitor may call.
 **Links to it** (only when on): the sign-in page and the signed-out home page, a board page's
 header for a visitor, and the signed-in sidebar. `GET /api/me` says `explore: true|false` and
 `reportEmail`.
+
+## Leaving the listings (added 2026-12-02, review of pull request 10)
+
+A kept answer must never go on showing a board that has left the listable set, least of all
+a link that now edits. For each term of `listable()`, every place it can become false calls
+`resetListings()` (`server/utils/listable.ts`), which forgets the kept browse pages, the tag
+counts and the kept sitemap together:
+
+| Term | Becomes false when | Where |
+|---|---|---|
+| the link gives View | set to Edit or Private | `patchSharing` |
+| no password | a password is set | `patchSharing` |
+| (the link id itself) | a new link is made | `regenerateLink` |
+| not in the trash | trashed; deleted for good; purged | `trashBoard`, `removeBoards` |
+| not hidden | the admin hides it | `patchAdminBoard` |
+| at least one part | a save leaves it without one | `saveCurrent`, `commitRevision` |
+| quiet for a day | any new revision of a board that was quiet | `commitRevision` |
+| owner not suspended | the admin suspends the account | `patchAccount` |
+| owner not deleted | the account is deleted; purged | `deleteAccount`, `purge` |
+
+Losing premium takes nothing out (what is set stays, service spec §5), so it forgets nothing.
+A revision of a board still inside its quiet day forgets nothing either, so editing is not a
+way to empty the kept answers: a board can do it once a day. The start-up repair of stale
+rows forgets them too.
+
+Tags given when a board is made are written in the transaction that makes the board.
 
 ## Report this board
 
@@ -277,8 +309,13 @@ that is not an address stops a public server at start. It is independent of
 - **`WIREBENDER_EXPLORE` defaults to off; local mode is always off.**
 - **`WIREBENDER_REPORT_EMAIL` defaults to unset** (no link), and works without the browse page.
 - **Type-filtered pages are `noindex`; paged pages are indexable** with their own canonical.
-- **An admin's change shows at once** (the kept answers are emptied); an owner's tag change
-  shows within a minute, like any other change waits for the caches.
+- **Whatever takes a board out of the listings shows at once** (see "Leaving the listings");
+  an owner's tag change, and a board joining the listings, show within a minute.
+- **A reserved tag has no page**: `/explore/tag/featured` is 404, is not in the sitemap, is
+  not counted, suggested or linked, and is not among a card's tags (a card says `featured`
+  by its section and a flag). The featured boards are the first section of `/explore`.
+- **No shared cache keeps a listing** (`no-store` on the data, `private, no-cache` on the
+  pages); the sitemap file keeps its `max-age=300`, as on main.
 - **The admin route takes a link id or a board id.** The admin can already download every
   board; the answer still echoes only the key it was given.
 - **Reporting is a `mailto:`**: no form, no storage, no email sent by the server (service spec

@@ -15,6 +15,7 @@ import type { Db } from '../db'
 import { boardTags, boards, identities, linkVisits, revisions, tokens, users } from '../db/schema'
 import { invalid, notFound, parseBody, withAccess, withOwner, type ApiResult, type BoardRequest } from './api'
 import { boardBytes, createBoard, getBoard, getBoardRow } from './boards'
+import { resetListings } from './listable'
 import { boardCount, boardLimitOf, storageRefusal } from './limits'
 import { closeRoom, kickAccount, kickNonOwnerPeers } from './rooms'
 import { tokensRevoked } from './tokenEvents'
@@ -124,6 +125,8 @@ export function trashBoard(db: Db, req: BoardRequest, now = Date.now()): ApiResu
     // Trashed again: the 30 days still count from the first time.
     db.update(boards).set({ trashedAt: now }).where(and(eq(boards.id, a.boardId), isNull(boards.trashedAt))).run()
     kickNonOwnerPeers(a.boardId)
+    // Out of every public listing at once.
+    resetListings()
     return { status: 200, body: { trashedAt: getBoardRow(db, a.boardId)!.trashedAt } }
   })
 }
@@ -166,6 +169,7 @@ function deleteBoardRows(tx: Tx, ids: readonly string[]): void {
 function removeBoards(db: Db, ids: readonly string[]): void {
   for (const id of ids) closeRoom(id)
   db.transaction(tx => deleteBoardRows(tx, ids))
+  resetListings()
 }
 
 /**
@@ -203,6 +207,8 @@ export function deleteAccount(db: Db, userId: string, now = Date.now()): boolean
     tokensRevoked(userTokenIds(db, userId))
     const owned = db.select({ id: boards.id }).from(boards).where(eq(boards.ownerId, userId)).all()
     kickAccount(userId, new Set(owned.map(b => b.id)))
+    // Its boards leave every public listing at once.
+    resetListings()
   }
   return changed || db.select({ id: users.id }).from(users).where(eq(users.id, userId)).get() !== undefined
 }
@@ -255,6 +261,7 @@ export function purge(db: Db, now = Date.now()): { boards: number, users: number
       deleteUserOAuth(tx, userId)
       tx.delete(users).where(eq(users.id, userId)).run()
     })
+    resetListings()
     boardCount += owned.length
   }
   return { boards: boardCount, users: dueUsers.length }

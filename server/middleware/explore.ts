@@ -16,5 +16,8 @@ export default defineEventHandler((event) => {
   if (asked && !asked.ok && asked.redirect) return sendRedirect(event, asked.redirect, 301)
   const data = asked?.ok ? explore(useDb(), asked.ask, base!, reportEmail()) : { kind: 'missing' as const }
   event.context.explore = data
+  // No shared cache keeps the page, and a browser asks again before showing its copy: a board
+  // that left the listings is not shown from a copy.
+  setResponseHeader(event, 'cache-control', 'private, no-cache')
   if (data.kind === 'missing') setResponseStatus(event, 404)
 })
