@@ -73,7 +73,8 @@ part's body when it fits there, else on a free spot beside it; the value is adde
 there is room. Characters the font does not hold are left out of the caption.
 
 **The font** lives in `server/assets/fonts/`, which Nitro bundles into the built server
-(`assets:server`); a server plugin reads it from there. Outside Nitro (tests, scripts) the file
+(`assets:server`); a server plugin reads it from there. *(Changed 2026-12-02, 0.3.1: read from
+`assets:wirebender`; see "The font when the app is a Nuxt layer" below.)* Outside Nitro (tests, scripts) the file
 is read from the repository. resvg's Node build takes a font by path only (`fontFiles`; an
 option it does not know, such as the browser build's `fontBuffers`, makes it drop every option
 and read the system's fonts, which is how that was found out), so the bytes are written to a
@@ -192,6 +193,23 @@ Claude's calls (the owner can overrule any):
   admin is set up) has no mark.
 - **Not done**: no mark on the board page, the bench sheet or the thumbnail; no per-board or
   per-account switch.
+
+### 2026-12-02 (0.3.1): the font when the app is a Nuxt layer
+
+An app that extends this one as a Nuxt layer (`extends: ['./node_modules/wirebender']`) built
+without the font: Nitro bundles as `assets:server` the `server/assets` folder of the app being
+built, not a layer's. The plugin found no font and every preview picture answered 500, until
+the extending app registered the layer's folder itself. Fixed here: `nuxt.config.ts` registers
+this repo's `server/assets` under a base name of its own, by an absolute path made from the
+config file's own location (`nitro.serverAssets: [{ baseName: 'wirebender', dir: … }]`), and
+the plugin reads `assets:wirebender`. Layer configs are merged, arrays joined, so an extending
+app gets the entry without knowing about it, and one that still registers the folder as
+`server` itself loses nothing.
+
+Built on its own the app behaves as before; the font is in the bundle under both names (108 kB
+more), because Nitro still bundles `server/assets` as `assets:server` by itself. There is no
+test in the suite for this (it is a property of the build): checked by hand both ways, this
+repo built and a minimal app outside it that extends it by path, each serving a `preview.png`.
 
 Tests: `tests/server/previewMark.test.ts` (the setting, who gets it, the route's picture, the
 ETag across a premium change, padlock and plain), `tests/export/previewSvg.test.ts` (the

@@ -29,6 +29,8 @@ export const PREVIEW_CACHE = 64
 
 /** The font file, under `server/assets/` (Nitro bundles that folder into the built server). */
 export const PREVIEW_FONT = 'fonts/IBMPlexSansCondensed-SemiBold.ttf'
+/** The storage that folder is bundled as: the `baseName` of `nitro.serverAssets` in nuxt.config.ts. */
+export const PREVIEW_ASSETS = 'assets:wirebender'
 
 /** Outside Nitro (tests, scripts run from the repository): the file itself. */
 let loadFont: () => Promise<Uint8Array> | Uint8Array = () => readFileSync(path.resolve('server/assets', PREVIEW_FONT))
