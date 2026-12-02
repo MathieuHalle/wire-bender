@@ -206,8 +206,12 @@ the plugin reads `assets:wirebender`. Layer configs are merged, arrays joined, s
 app gets the entry without knowing about it, and one that still registers the folder as
 `server` itself loses nothing.
 
-Built on its own the app behaves as before; the font is in the bundle under both names (108 kB
-more), because Nitro still bundles `server/assets` as `assets:server` by itself. There is no
+Built on its own the app behaves as before. Nitro still registers `server/assets` as
+`assets:server` by itself, so this app's own build names the font twice in the asset table
+(`server:fonts:…` and `wirebender:fonts:…`), but both entries import the one chunk
+(`.output/server/chunks/raw/IBMPlexSansCondensed-SemiBold.mjs`, 145 kB, the font in base64):
+the bytes are in the build once, so the font was not moved (checked in the build output,
+2026-12-02, after a review asked). An extending app's build has the `wirebender` entry only. There is no
 test in the suite for this (it is a property of the build): checked by hand both ways, this
 repo built and a minimal app outside it that extends it by path, each serving a `preview.png`.
 
