@@ -192,8 +192,9 @@ stable. No count query: a page asks for one row more than it shows to know if th
 
 **`GET /explore/tag/:tag`**: the same grid for one tag (featured boards included, in their
 place by date), with its own title, description and canonical URL. A tag that is not written
-in its clean form redirects to it; a tag that cannot be one, and a tag with no listable board,
-is `404` (so an empty tag page is never indexable). With a type filter that matches nothing,
+in its clean form redirects to it (capitals; the app's access step already refuses an address
+with a space, `+` or `%` in it before any page, as it does everywhere); a tag that cannot be
+one, and a tag with no listable board, is `404` (so an empty tag page is never indexable). With a type filter that matches nothing,
 a tag that has boards answers 200 with an empty state.
 
 **A card**: the preview picture (`/api/boards/<link id>/preview.png?v=<head>`, the existing
@@ -285,11 +286,42 @@ that is not an address stops a public server at start. It is independent of
 
 ## Tested, and not
 
-Tests: the tag rule; who may set what (owner, admin, token, connection, share link, stranger,
-local user); reserved tags kept and refused; the hidden switch; the listable rule and its
-query plans; `changed_at` against the head revision; the backfill; paging and filters; the
-setting off and local mode; the sitemap's browse entries; `robots.txt`; the privacy cases (no
-owner, no board id, no edit link, no private, password, trashed, hidden, suspended or deleted
-owner's board). The pages were read as HTML from a built server with `curl`; **they were not
-opened in a browser** (none on the build machine): layout, the tag editor and the admin's
-switches are untested by eye.
+Tests (`tests/core/tags.test.ts`, `tests/server/tags.test.ts`, `tests/server/explore.test.ts`,
+and additions to the sitemap, admin, accounts and MCP tests): the tag rule; who may set what
+(owner, admin, token, connection, share link, stranger, local user); reserved tags kept and
+refused; the hidden switch; the listable rule and its query plans; `changed_at` against the
+head revision; the backfill; paging and filters; the setting off and local mode; the
+sitemap's browse entries; `robots.txt`; the privacy cases (no owner, no board id, no edit
+link, no private, password, trashed, hidden, suspended or deleted owner's board).
+
+**Read as a crawler (2026-12-02).** A production build was run in public mode with the
+setting on, on a data folder seeded before the start with the server's own functions (an
+owner and an admin account; nine boards from three example boards, their last change set
+days back; tags through `setBoardTags`; one featured and one hidden through
+`patchAdminBoard`; a private, a password, an edit-link, a trashed and a just-made board), and
+fetched with `curl`:
+
+- `/explore`: 200, title `Explore boards · WireBender`, description, canonical, Open Graph
+  with the first card's picture, no `robots` tag. In the HTML: `Featured` with the featured
+  board, `Recent` with the two others, each card with its picture (`loading="lazy"`,
+  `width="1200" height="630"`), name, board line, part count, tags as links and a
+  `mailto:` report link; the type and tag filters as links. None of the six boards that must
+  not show, no owner name, no board id.
+- `/explore?type=stripboard`: the two stripboards, `noindex`. `/explore?type=breadboard`: an
+  empty state. `/explore/tag/timer`: `Boards tagged timer`, its own canonical, one card (the
+  private, password, edit, trashed and fresh boards share that tag and are absent).
+- A tag only a private board carries, an unused tag, `?page=2`, `?type=pcb`: 404 `noindex`.
+  `/explore?tag=timer` and `/explore/tag/TIMER`: 301 to the tag's address.
+- `/sitemap.xml`: `/explore`, eight tag pages, three boards. `/robots.txt`: unchanged.
+- The hidden board's own page: 200, indexable, its summary and picture as before.
+- With the setting off: `/explore`, a tag's page and `/api/explore` are 404, the sitemap has
+  the three boards only, board pages show tags as plain text and no link to `/explore`.
+- With tokens: an owner's token sets tags and is refused `featured` (403, with the reason);
+  an admin's token is refused the admin route (403); `set_board_tags` and `create_board`
+  with `tags` through `/mcp`.
+
+**Not tested: any of it in a browser** (none on the build machine). The layout of the grid,
+the tag editor (typing, suggestions, removing), the admin's switches on the cards and in
+Settings, the links on the sign-in page and in the sidebar, and navigation between filters
+without a page load were only type-checked, linted and built. The signed-in session paths
+(owner, admin) are covered by tests with a stand-in session, not by a real sign-in.

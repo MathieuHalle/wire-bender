@@ -31,7 +31,10 @@ SVG); there is no `robots.txt`.
   still means "anyone with the link".
   *(Changed 2026-12-01: there is a sitemap, and view links are indexed. See "Indexing and the
   sitemap". A gallery or search inside WireBender stays a non-goal.)*
+  *(Changed 2026-12-02: a browse page, `/explore`, and tag pages exist on a server that sets
+  `WIREBENDER_EXPLORE=on`. See `2026-12-02-wirebender-tags-and-explore-design.md`. Search stays a non-goal.)*
 - A database column or migration (see "Later: a listed flag").
+  *(Changed 2026-12-02: migration 0007 adds columns for the listings; same note.)*
 - Text in the picture (board name, part refs): see Claude's calls.
   *(Changed 2026-12-01: the picture is a layout drawing with labels, the board's name and the
   bottom side's wiring, drawn with a bundled font. See
@@ -89,6 +92,12 @@ and disallows `/api/`, `/auth/`, `/_ws/`, `/settings`, `/account`, `/boards`, `/
 `/logout`, `/pair` and `/setup`. In local mode it disallows everything. No `Sitemap` line.
 *(Changed 2026-12-01: public mode ends with `Sitemap: <WIREBENDER_URL>/sitemap.xml`.)*
 
+*(Added 2026-12-02.)* The server-rendered summary of a board anyone may view also carries
+its **tags** (links to their pages when the server has the browse page) and, when
+`WIREBENDER_REPORT_EMAIL` is set, a **Report this board** `mailto:` link. Both are in
+`BoardPageInfo` (`tags`, `explore`, `report`), decided by the same access step; a locked,
+named or missing page has neither.
+
 ## Indexing and the sitemap (owner, 2026-12-01)
 
 The owner's decision: "Every public board will be indexed so they show up on search engines."
@@ -142,6 +151,28 @@ change does not move) for every board where all of this holds:
   sqlite_autoindex_revisions_1 (board_id=? AND n=?)`, pinned by a test. The sort is on the
   joined column, as it was on an unindexed one before.
 
+- *(Changed 2026-12-02, tags and explore.)* **The rule is now `listable()` in
+  `server/utils/listable.ts`**, shared with the browse page and the tag pages so they cannot
+  drift from the sitemap. It is the list above with three changes of how, and one of what:
+  - *what*: a board **the admin has hidden** (`boards.hidden_at`) is left out. Its page is
+    indexable as before; only listings drop it.
+  - "at least one part" reads `boards.part_count > 0`, a column written with every save, not
+    a search of the stored text.
+  - "the head revision's time" reads `boards.changed_at`, a copy of that time written in the
+    transaction that makes the revision (`createBoard`, `commitRevision`, bundle import).
+    Nothing else writes it: a save without a revision, a sharing change and a tag change leave
+    it alone, so everything said above about `updated_at` still holds. Rows from before
+    migration 0007 are filled at the next start.
+  - the query no longer joins `revisions`: it reads the boards in order from the partial index
+    `boards_listing_idx` (`SEARCH boards USING INDEX boards_listing_idx (changed_at<?)`, no
+    sort), each owner by primary key. A test pins that plan in place of the old one. Ties in
+    time are ordered by board id (never emitted) instead of link id.
+- *(Added 2026-12-02.)* With `WIREBENDER_EXPLORE=on` the sitemap lists, before the boards,
+  `<WIREBENDER_URL>/explore` (once any board is listable) and `/explore/tag/<tag>` for every
+  tag at least one listable board carries, each with the newest last change among its boards
+  as `<lastmod>`. They count toward the 50,000. `robots.txt` is unchanged: no `Disallow` is a
+  prefix of `/explore`.
+
 Newest change first, at most 50,000 (the protocol's limit for one file). **Past 50,000 the
 boards changed longest ago are left out** of the sitemap; their pages stay indexable. A
 sitemap index with several files is the next step when a server gets there. It is one query
@@ -176,6 +207,11 @@ board, and the owner decided for all public boards. No column, no migration.
 
 *(2026-12-01: not needed for the sitemap any more; see "Indexing and the sitemap". Kept as
 written, in case a gallery ever wants per-board consent.)*
+
+*(2026-12-02: the gallery came (`2026-12-02-wirebender-tags-and-explore-design.md`) and the owner did not ask for
+per-board consent: the browse page lists what the sitemap lists. What exists instead is the
+reverse switch, the admin's `hidden_at`, and the server-wide setting. This proposal stays
+unbuilt.)*
 
 A sitemap or a gallery needs the owner's consent per board, because "public" was promised as
 "anyone with the link". Proposal:
