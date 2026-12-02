@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BoardFile } from '../../core/schema'
 import { closeDb, useDb } from '../../server/db'
-import { boards, users } from '../../server/db/schema'
+import { boardTags, boards, users } from '../../server/db/schema'
 import { signIn } from '../../server/utils/accounts'
 import { access, recordVisit, type Access } from '../../server/utils/boardAccess'
 import { createBoard, listShared } from '../../server/utils/boards'
@@ -301,5 +301,68 @@ describe('admin routes', () => {
     const last = call('DELETE', '/api/me', bob)
     expect(await del(last)).toEqual({ error: 'You are the only admin. Make another account admin first.' })
     expect(last.status).toBe(409)
+  })
+})
+
+describe('admin: a board\'s hidden switch and reserved tags', () => {
+  let read: Handler
+  let change: Handler
+  beforeAll(async () => {
+    read = (await import('../../server/api/admin/boards/[key].get')).default as unknown as Handler
+    change = (await import('../../server/api/admin/boards/[key].patch')).default as unknown as Handler
+  })
+  const boardRow = (id: string) => useDb().select().from(boards).where(eq(boards.id, id)).get()!
+  const tagsOn = (id: string) => useDb().select().from(boardTags).where(eq(boardTags.boardId, id)).all().map(t => t.tag).sort()
+
+  it('the admin hides and features anyone\'s board by its link id', async () => {
+    const admin = account('Admin', 1, true)
+    const bob = account('Bob', 2)
+    const b = createBoard(useDb(), fixture, 'import', 'Bob', bob, bob)
+    const key = boardRow(b.id).linkId
+    const e = call('PATCH', `/api/admin/boards/${key}`, admin, { hidden: true, tags: ['featured'] }, { key })
+    expect(await change(e)).toEqual({ key, name: fixture.name, hidden: true, tags: ['featured'] })
+    expect(e.status).toBe(200)
+    expect(boardRow(b.id).hiddenAt).not.toBeNull()
+    expect(tagsOn(b.id)).toEqual(['featured'])
+    expect(await read(call('GET', `/api/admin/boards/${key}`, admin, undefined, { key }))).toEqual({ key, name: fixture.name, hidden: true, tags: ['featured'] })
+  })
+
+  it('anyone else gets the plain 404, the owner included, and nothing changes; a token is 403; local mode has no such route', async () => {
+    account('Admin', 1, true)
+    const bob = account('Bob', 2)
+    const b = createBoard(useDb(), fixture, 'import', 'Bob', bob, bob)
+    const key = boardRow(b.id).linkId
+    for (const asId of [bob, null]) {
+      for (const k of [key, b.id]) {
+        const p = call('PATCH', `/api/admin/boards/${k}`, asId, { hidden: true, tags: ['featured'] }, { key: k })
+        expect(await change(p)).toEqual({ error: 'not found' })
+        expect(p.status).toBe(404)
+        const g = call('GET', `/api/admin/boards/${k}`, asId, undefined, { key: k })
+        expect(await read(g)).toEqual({ error: 'not found' })
+        expect(g.status).toBe(404)
+      }
+    }
+    // The admin's own token (or assistant connection) is refused like any token.
+    const admin = account('Admin2', 3, true)
+    const withToken = call('PATCH', `/api/admin/boards/${key}`, admin, { hidden: true }, { key })
+    withToken.context.who = { kind: 'user', userId: admin, author: 'Claude · Admin2', isAdmin: true, isPremium: true, token: { id: 't1', name: 'Claude' } }
+    expect(await change(withToken)).toEqual({ error: 'Not allowed with a token.' })
+    expect(withToken.status).toBe(403)
+    vi.stubEnv('WIREBENDER_MODE', 'local')
+    const local = call('PATCH', `/api/admin/boards/${key}`, null, { hidden: true }, { key })
+    expect(await change(local)).toEqual({ error: 'not found' })
+    expect(boardRow(b.id).hiddenAt).toBeNull()
+    expect(tagsOn(b.id)).toEqual([])
+  })
+
+  it('an unknown board is 404 and a bad body 422, for the admin too', async () => {
+    const admin = account('Admin', 1, true)
+    const gone = call('PATCH', '/api/admin/boards/nope', admin, { hidden: true }, { key: 'nope' })
+    expect(await change(gone)).toEqual({ error: 'not found' })
+    expect(gone.status).toBe(404)
+    const b = createBoard(useDb(), fixture, 'import', 'Admin', admin, admin)
+    const bad = call('PATCH', `/api/admin/boards/${b.id}`, admin, { tags: ['fuzz'] }, { key: b.id })
+    expect(await change(bad)).toMatchObject({ errors: [expect.stringContaining('only the reserved tags')] })
+    expect(bad.status).toBe(422)
   })
 })

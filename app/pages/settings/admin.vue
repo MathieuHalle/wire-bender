@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // The Server Admin tab (spec §3): every account, with its premium and admin flags and
 // Suspend/Unsuspend. The last admin can't drop their own flag (the server says so, R13).
-// Nothing else: the admin sees how many boards an account has, never the boards. For anyone
+// Below the accounts: one board, named by its link or id, with the switch that hides it from
+// every public listing and the one that features it (GET/PATCH /api/admin/boards/:key).
+// Otherwise the admin sees how many boards an account has, never the boards. For anyone
 // but the admin the API answers 404, and so does this tab. Local mode has no accounts: it goes to Account.
 import type { Provider } from '~/composables/useMe'
 import { saveZip } from '~/utils/download'
@@ -59,6 +61,44 @@ async function change(a: Account, body: { premium?: boolean, suspended?: boolean
     toast.add({ title: 'Not changed', description: errorsOf(e).join(' '), color: 'error' })
   } finally {
     busy.value = null
+  }
+}
+
+// One board: its hidden switch and its `featured` tag.
+interface AdminBoard { key: string, name: string, hidden: boolean, tags: string[] }
+const boardInput = ref('')
+const board = ref<AdminBoard | null>(null)
+const boardError = ref<string | null>(null)
+const boardBusy = ref(false)
+/** The key in what was pasted: the last path segment of a board link (`…/b/<key>`), or the id itself. */
+function keyOf(pasted: string): string {
+  const text = pasted.trim()
+  const m = /\/b\/([^/?#\s]+)/.exec(text)
+  return m ? decodeURIComponent(m[1]!) : text
+}
+async function findBoard() {
+  const key = keyOf(boardInput.value)
+  if (key === '' || boardBusy.value) return
+  boardBusy.value = true
+  try {
+    board.value = await $fetch<AdminBoard>(`/api/admin/boards/${encodeURIComponent(key)}`)
+    boardError.value = null
+  } catch (e) {
+    board.value = null
+    boardError.value = (e as { statusCode?: number }).statusCode === 404 ? 'No board has this link or id.' : errorsOf(e).join(' ')
+  } finally {
+    boardBusy.value = false
+  }
+}
+async function changeBoard(body: { hidden?: boolean, tags?: string[] }) {
+  if (!board.value || boardBusy.value) return
+  boardBusy.value = true
+  try {
+    board.value = await $fetch<AdminBoard>(`/api/admin/boards/${encodeURIComponent(board.value.key)}`, { method: 'PATCH', body })
+  } catch (e) {
+    toast.add({ title: 'Not changed', description: errorsOf(e).join(' '), color: 'error' })
+  } finally {
+    boardBusy.value = false
   }
 }
 </script>
@@ -231,5 +271,69 @@ async function change(a: Account, body: { premium?: boolean, suspended?: boolean
         </tbody>
       </table>
     </div>
+
+    <section
+      v-if="accounts"
+      class="flex max-w-2xl flex-col gap-3"
+    >
+      <h2 class="text-base font-semibold">
+        A board in the public listings
+      </h2>
+      <p class="text-sm text-muted">
+        Paste a board's link or id to hide it from every public listing (the browse page, tag pages, the sitemap) or to feature it. A hidden board's own page and link keep working, and its owner is not told.
+      </p>
+      <form
+        class="flex gap-2"
+        @submit.prevent="findBoard"
+      >
+        <UInput
+          v-model="boardInput"
+          class="w-full font-mono"
+          placeholder="https://…/b/… or a board id"
+          aria-label="A board's link or id"
+          autocomplete="off"
+        />
+        <UButton
+          type="submit"
+          label="Find"
+          variant="outline"
+          :loading="boardBusy && !board"
+          :disabled="boardInput.trim() === ''"
+        />
+      </form>
+      <p
+        v-if="boardError"
+        class="text-sm text-error"
+        role="alert"
+      >
+        {{ boardError }}
+      </p>
+      <div
+        v-if="board"
+        class="flex flex-col gap-3 rounded-md border border-default p-3 text-sm"
+      >
+        <p class="font-medium">
+          {{ board.name }}
+          <span
+            v-if="board.tags.length"
+            class="font-normal text-muted"
+          >· {{ board.tags.join(', ') }}</span>
+        </p>
+        <USwitch
+          :model-value="board.hidden"
+          :disabled="boardBusy"
+          label="Hidden from public listings"
+          description="Out of the browse page, tag pages, tag counts and the sitemap."
+          @update:model-value="(v: boolean) => changeBoard({ hidden: v })"
+        />
+        <USwitch
+          :model-value="board.tags.includes('featured')"
+          :disabled="boardBusy"
+          label="Featured"
+          description="Carries the tag “featured”: shown first on the browse page, once it is listable."
+          @update:model-value="(v: boolean) => changeBoard({ tags: v ? ['featured'] : [] })"
+        />
+      </div>
+    </section>
   </div>
 </template>

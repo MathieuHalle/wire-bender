@@ -4,7 +4,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { and, eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { BoardFile } from '../../core/schema'
 import { boardHead } from '../../shared/boardPage'
@@ -13,7 +13,8 @@ import { boards, revisions, users } from '../../server/db/schema'
 import { signIn } from '../../server/utils/accounts'
 import * as api from '../../server/utils/api'
 import { boardPageInfo } from '../../server/utils/boardPage'
-import { getBoardRow } from '../../server/utils/boards'
+import { getBoardRow, saveCurrent } from '../../server/utils/boards'
+import { listable } from '../../server/utils/listable'
 import { deleteAccount, restoreAccount, trashBoard, untrashBoard } from '../../server/utils/lifecycle'
 import { openRoom } from '../../server/utils/rooms'
 import { patchSharing, regenerateLink } from '../../server/utils/sharing'
@@ -57,6 +58,8 @@ function boardOf(owner: Who & { kind: 'user' }, set: Partial<typeof boards.$infe
 function changedAt(id: string, at: number): void {
   const head = getBoardRow(db, id)!.head
   db.update(revisions).set({ createdAt: at }).where(and(eq(revisions.boardId, id), eq(revisions.n, head))).run()
+  // The row's copy of that time, which a revision writes in its own transaction.
+  db.update(boards).set({ changedAt: at }).where(eq(boards.id, id)).run()
 }
 /** A board of `owner` last changed at `at`. */
 function boardChanged(owner: Who & { kind: 'user' }, at: number) {
@@ -259,17 +262,42 @@ describe('the last change is the head revision, not the last time the board was 
     expect(sitemapEntries(db, MAX_SITEMAP_URLS, at + 25 * 60 * 60_000)).toEqual([{ linkId: b.linkId, changedAt: at }])
   })
 
-  it('finds each head revision by the revisions table\'s primary key: no scan of the revisions', () => {
-    const plan = db.$client.prepare(`explain query plan
-      select b.link_id, r.created_at from boards b
-      inner join users u on u.id = b.owner_id
-      inner join revisions r on r.board_id = b.id and r.n = b.head
-      where b.visibility = 'view' and b.password_hash is null and b.trashed_at is null and u.deleted_at is null and u.suspended_at is null
-        and instr(b.current, '"parts":[]') = 0 and r.created_at <= 0
-      order by r.created_at desc, b.link_id asc limit 50000`).all() as { detail: string }[]
-    const text = plan.map(p => p.detail).join('\n')
-    expect(text).toMatch(/SEARCH r USING (INDEX sqlite_autoindex_revisions_1|PRIMARY KEY) \(board_id=\? AND n=\?\)/)
-    expect(text).not.toMatch(/SCAN r\b/)
+  it('`changed_at` is the head revision\'s time after every kind of change, and a save without a revision does not move it', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada)
+    const req = { key: b.id, who: ada }
+    const agree = () => {
+      const row = getBoardRow(db, b.id)!
+      const head = db.select({ at: revisions.createdAt }).from(revisions).where(and(eq(revisions.boardId, b.id), eq(revisions.n, row.head))).get()!
+      expect(row.changedAt).toBe(head.at)
+      return row.changedAt!
+    }
+    agree()
+    const edited: BoardFile = { ...fixture, parts: fixture.parts.map((p, i) => i === 0 ? { ...p, value: 'changed' } : p) }
+    expect(api.putBoard(db, req, JSON.stringify({ board: edited, baseRevision: 1 })).status).toBe(200)
+    agree()
+    expect(api.undoBoard(db, req).status).toBe(200)
+    agree()
+    expect(api.redoBoard(db, req).status).toBe(200)
+    agree()
+    expect(api.restoreRevision(db, req, '1').status).toBe(200)
+    agree()
+    expect(api.renameBoard(db, req, JSON.stringify({ name: 'Another name' })).status).toBe(200)
+    const at = agree()
+    // A save that makes no revision (a room emptying) leaves it where it was.
+    changedAt(b.id, 5)
+    saveCurrent(db, b.id, fixture)
+    expect(getBoardRow(db, b.id)!.changedAt).toBe(5)
+    expect(at).toBeGreaterThan(5)
+  })
+
+  it('reads the boards in order from the listing index: no scan, no sort, no join to the revisions', () => {
+    const q = db.select({ linkId: boards.linkId, changedAt: boards.changedAt }).from(boards)
+      .innerJoin(users, eq(users.id, boards.ownerId)).where(listable(0)).orderBy(desc(boards.changedAt), desc(boards.id)).limit(50_000).toSQL()
+    const plan = (db.$client.prepare(`explain query plan ${q.sql}`).all(...q.params) as { detail: string }[]).map(p => p.detail).join('\n')
+    expect(plan).toMatch(/SEARCH boards USING INDEX boards_listing_idx \(changed_at<\?\)/)
+    expect(plan).toMatch(/SEARCH users USING (INDEX sqlite_autoindex_users_1|PRIMARY KEY) \(id=\?\)/)
+    expect(plan).not.toMatch(/SCAN|TEMP B-TREE/)
   })
 })
 

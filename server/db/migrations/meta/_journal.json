@@ -50,6 +50,13 @@
       "when": 1795983968657,
       "tag": "0006_little_mystique",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796246977389,
+      "tag": "0007_shallow_warhawk",
+      "breakpoints": true
     }
   ]
 }

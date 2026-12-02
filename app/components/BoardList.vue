@@ -315,6 +315,23 @@ const more = (b: BoardRow) => [[
             <p class="truncate text-sm text-muted">
               {{ when(b.updatedAt) }} · {{ b.author }} · rev {{ b.head }}
             </p>
+            <ul
+              v-if="b.tags?.length"
+              class="mt-0.5 flex flex-wrap gap-1"
+              :aria-label="`Tags of ${b.name}`"
+            >
+              <li
+                v-for="t in b.tags"
+                :key="t"
+              >
+                <UBadge
+                  size="sm"
+                  variant="subtle"
+                  color="neutral"
+                  :label="t"
+                />
+              </li>
+            </ul>
           </div>
           <div
             v-if="isPublic"

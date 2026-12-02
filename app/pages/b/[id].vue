@@ -25,6 +25,7 @@ import { placeHint } from '~/utils/place'
 import { moveBar as moveBarFor } from '~/utils/moveBar'
 import type { Flip, Mirror } from '~core/sideView'
 import { boardHead, PREVIEW_HEIGHT, PREVIEW_WIDTH, type BoardPageInfo } from '#shared/boardPage'
+import { explorePath, reportHref } from '#shared/explore'
 
 // `id` is the key the board was opened by: its board id (the owner) or its share link id
 // (everyone else, who never sees the board id).
@@ -46,6 +47,14 @@ const signedIn = computed(() => !!me.value?.user)
 /** Someone else's board, opened by its link. */
 const visiting = computed(() => meta.value !== null && role.value !== 'owner')
 const viewOnly = computed(() => role.value === 'view')
+/** This server has the public browse page: said by the server with the page, or by /api/me once loaded. */
+const exploreOn = computed(() => shared.value?.explore ?? me.value?.explore ?? false)
+/** "Report this board", for a visitor on a link: a mailto naming this page; null when the server has no address for it. */
+const reportLink = computed(() => {
+  if (shared.value) return shared.value.report
+  const address = me.value?.reportEmail
+  return address && visiting.value && import.meta.client ? reportHref(address, `${window.location.origin}/b/${encodeURIComponent(id.value)}`) : null
+})
 
 /**
  * A past revision on show (History tab): its row, and its board once fetched. While it is
@@ -578,6 +587,14 @@ const sideTitle = (s: Side) => (s === 'top'
       <PresenceBar :peers="peers" />
       <div class="ml-auto flex gap-1">
         <UButton
+          v-if="exploreOn && role !== 'owner'"
+          size="xs"
+          variant="ghost"
+          icon="i-lucide-compass"
+          label="Explore"
+          to="/explore"
+        />
+        <UButton
           v-if="canShare"
           size="xs"
           variant="ghost"
@@ -672,9 +689,19 @@ const sideTitle = (s: Side) => (s === 'top'
       :description="signedIn ? 'The owner can see that you opened this board.' : undefined"
     >
       <template
-        v-if="signedIn || meta.signInToEdit"
+        v-if="signedIn || meta.signInToEdit || reportLink"
         #actions
       >
+        <UButton
+          v-if="reportLink"
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          icon="i-lucide-flag"
+          label="Report"
+          :to="reportLink"
+          external
+        />
         <UButton
           v-if="meta.signInToEdit && !signedIn"
           size="xs"
@@ -750,6 +777,26 @@ const sideTitle = (s: Side) => (s === 'top'
               {{ shared.name }}
             </h1>
             <p>{{ shared.description }}</p>
+            <ul
+              v-if="shared.tags.length"
+              class="flex flex-wrap gap-1 text-sm"
+              aria-label="Tags"
+            >
+              <li
+                v-for="t in shared.tags"
+                :key="t"
+              >
+                <a
+                  v-if="shared.explore"
+                  :href="explorePath({ tag: t })"
+                  class="rounded-full bg-elevated px-2 py-0.5 hover:underline"
+                >{{ t }}</a>
+                <span
+                  v-else
+                  class="rounded-full bg-elevated px-2 py-0.5"
+                >{{ t }}</span>
+              </li>
+            </ul>
             <img
               :src="shared.image"
               :alt="`${shared.name}: the top side of the board`"
@@ -780,6 +827,22 @@ const sideTitle = (s: Side) => (s === 'top'
                 </li>
               </ul>
             </template>
+            <p
+              v-if="shared.explore || shared.report"
+              class="flex flex-wrap gap-x-4 text-sm text-muted"
+            >
+              <a
+                v-if="shared.explore"
+                href="/explore"
+                class="underline"
+              >Explore more boards</a>
+              <a
+                v-if="shared.report"
+                :href="shared.report"
+                rel="nofollow"
+                class="underline"
+              >Report this board</a>
+            </p>
           </article>
         </div>
         <ClientOnly v-else-if="view === '3d'">

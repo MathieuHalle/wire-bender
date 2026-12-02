@@ -36,11 +36,12 @@ describe('mcp server', () => {
   it('every tool has a title and says whether it only reads or changes a board', async () => {
     const { client } = await connect(() => ({ status: 200, json: {} }))
     const { tools } = await client.listTools()
-    const kind = Object.fromEntries(tools.map(t => [t.name, t.annotations?.readOnlyHint ? 'reads' : t.annotations?.destructiveHint ? 'changes' : 'adds']))
+    const kind = Object.fromEntries(tools.map(t => [t.name, t.annotations?.readOnlyHint ? 'reads' : t.annotations?.destructiveHint ? 'changes' : t.annotations?.idempotentHint ? 'labels' : 'adds']))
     expect(kind).toEqual({
       list_boards: 'reads', get_board: 'reads', check_board: 'reads', list_revisions: 'reads', get_revision: 'reads',
       list_parts: 'reads', get_format: 'reads', get_board_picture: 'reads', get_bench_sheet: 'reads',
       create_board: 'adds',
+      set_board_tags: 'labels',
       replace_board: 'changes', undo: 'changes', redo: 'changes', restore_revision: 'changes', rename_board: 'changes', trash_board: 'changes'
     })
     for (const t of tools) {
@@ -57,7 +58,7 @@ describe('mcp server', () => {
     const { tools } = await client.listTools()
     expect(tools.map(t => t.name).sort()).toEqual([
       'check_board', 'create_board', 'get_bench_sheet', 'get_board', 'get_board_picture', 'get_format', 'get_revision',
-      'list_boards', 'list_parts', 'list_revisions', 'redo', 'rename_board', 'replace_board', 'restore_revision', 'trash_board', 'undo'
+      'list_boards', 'list_parts', 'list_revisions', 'redo', 'rename_board', 'replace_board', 'restore_revision', 'set_board_tags', 'trash_board', 'undo'
     ])
     const replace = tools.find(t => t.name === 'replace_board')!
     expect(replace.inputSchema.required).toEqual(expect.arrayContaining(['board', 'baseRevision', 'data']))
@@ -251,6 +252,33 @@ describe('mcp server', () => {
     expect(call.mock.calls).toEqual([['PATCH', '/api/boards/b1', { name: 'Blinker' }], ['POST', '/api/boards/b1/trash', undefined]])
   })
 
+  it('set_board_tags replaces the list, create_board passes tags on, get_board shows them, and a refusal is passed on as said', async () => {
+    const { client, call } = await connect((method, path) => method === 'GET'
+      ? { status: 200, json: { id: 'b1', name: 'Fuzz', head: 3, role: 'owner', tags: ['fuzz'], owner: { name: 'Ada' }, board: {} } }
+      : path.endsWith('/tags') ? { status: 200, json: { tags: ['audio', 'fuzz'] } } : { status: 200, json: { id: 'b2', head: 1 } })
+    const set = await client.callTool({ name: 'set_board_tags', arguments: { board: 'b1', tags: ['fuzz', 'audio'] } })
+    expect(JSON.parse(textOf(set))).toEqual({ tags: ['audio', 'fuzz'] })
+    await client.callTool({ name: 'create_board', arguments: { name: 'Blinker', cols: 20, rows: 8, type: 'one-sided', copper: 'strips', tags: ['timer'] } })
+    await client.callTool({ name: 'create_board', arguments: { name: 'Plain', preset: 'custom' } })
+    const read = JSON.parse(textOf(await client.callTool({ name: 'get_board', arguments: { board: 'b1' } })))
+    expect(read).toEqual({ id: 'b1', name: 'Fuzz', head: 3, role: 'owner', tags: ['fuzz'], board: {} })
+    expect(call.mock.calls).toEqual([
+      ['PUT', '/api/boards/b1/tags', { tags: ['fuzz', 'audio'] }],
+      ['POST', '/api/boards', { name: 'Blinker', cols: 20, rows: 8, type: 'one-sided', copper: 'strips', tags: ['timer'] }],
+      ['POST', '/api/boards', { name: 'Plain', preset: 'custom' }],
+      ['GET', '/api/boards/b1', undefined]
+    ])
+    const refused = await connect(() => ({ status: 403, json: { error: 'The tag "featured" is set by an admin in the app, never with a token or an assistant connection. Send the list without it.' } }))
+    const no = await refused.client.callTool({ name: 'set_board_tags', arguments: { board: 'b1', tags: ['featured'] } })
+    expect(no.isError).toBe(true)
+    expect(textOf(no)).toContain('never with a token or an assistant connection')
+    // The tool says the same before anyone tries.
+    const tool = (await client.listTools()).tools.find(t => t.name === 'set_board_tags')!
+    expect(tool.title).toBe('Tag a board')
+    expect(tool.description).toContain('"featured" is set by the server\'s admin')
+    expect(tool.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false })
+  })
+
   it('server error messages pass through verbatim', async () => {
     const replies: Record<string, Reply> = {
       'GET /api/boards/gone': { status: 404, json: { error: 'Board not found.' } },
@@ -359,7 +387,7 @@ describe('mcp server', () => {
     const frames = lines.map(l => JSON.parse(l) as { jsonrpc: string, id?: number, result?: { serverInfo?: { name: string }, tools?: unknown[] } })
     for (const f of frames) expect(f.jsonrpc).toBe('2.0')
     expect(frames.find(f => f.id === 1)?.result?.serverInfo?.name).toBe('wirebender')
-    expect(frames.find(f => f.id === 2)?.result?.tools).toHaveLength(16)
+    expect(frames.find(f => f.id === 2)?.result?.tools).toHaveLength(17)
     expect(stdout).not.toContain(token)
     expect(stderr).not.toContain(token)
   }, 30_000)

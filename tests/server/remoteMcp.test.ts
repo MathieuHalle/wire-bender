@@ -281,7 +281,7 @@ describe('an assistant connects by URL', () => {
     // The order of work comes with the connection (the initialize answer), as on stdio.
     expect(client.getInstructions()).toMatch(/1\. list_parts.*4\. replace_board/s)
     const { tools } = await client.listTools()
-    expect(tools).toHaveLength(16)
+    expect(tools).toHaveLength(17)
     for (const t of tools) {
       expect(t.title, t.name).toBeTruthy()
       expect(t.annotations?.readOnlyHint === true || typeof t.annotations?.destructiveHint === 'boolean', t.name).toBe(true)
@@ -359,7 +359,7 @@ describe('an assistant connects by URL', () => {
     useDb().$client.prepare('update oauth_tokens set expires_at = 1 where kind = \'access\'').run()
     const again = new Client({ name: 'claude-test', version: '0' })
     await again.connect(transportFor(assistant))
-    expect((await again.listTools()).tools).toHaveLength(16)
+    expect((await again.listTools()).tools).toHaveLength(17)
     expect(assistant.kept!.access_token).not.toBe(old)
     await again.close()
   })

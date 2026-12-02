@@ -16,6 +16,8 @@ const links = computed<NavigationMenuItem[]>(() => [
     type: 'trigger',
     children: (me.value ? boardLists(me.value) : ['mine'] as BoardList[]).map(k => BOARD_LIST_LINKS[k])
   },
+  // The public browse page, on a server that has it (WIREBENDER_EXPLORE).
+  ...(me.value?.explore ? [{ label: 'Explore', icon: 'i-lucide-compass', to: '/explore' }] : []),
   { label: 'Settings', icon: 'i-lucide-settings', to: '/settings' }
 ])
 

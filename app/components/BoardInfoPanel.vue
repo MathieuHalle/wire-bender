@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The Board tab: the name (the owner renames it here), when it was made and last changed,
+// The Board tab: the name (the owner renames it here), its tags (the owner's editor), when it was made and last changed,
 // where it was forked from, its size, and the two downloads. Facts come from the revision
 // list, reloaded while the tab is on show whenever the head `revision` changes.
 import type { BoardFile } from '~core'
@@ -126,6 +126,29 @@ async function downloadBundle() {
         {{ renameError }}
       </p>
     </section>
+
+    <TagEditor
+      v-if="isOwner"
+      :board-id="boardId"
+      :tags="meta?.tags ?? []"
+      :active="active"
+    />
+    <ul
+      v-else-if="meta?.tags?.length"
+      class="flex flex-wrap gap-1"
+      aria-label="Tags"
+    >
+      <li
+        v-for="t in meta.tags"
+        :key="t"
+      >
+        <UBadge
+          variant="subtle"
+          color="neutral"
+          :label="t"
+        />
+      </li>
+    </ul>
 
     <p
       v-if="error"

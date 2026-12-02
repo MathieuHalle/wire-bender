@@ -63,6 +63,10 @@ using it like the owner does to see a board on screen and print build instructio
   up on search engines." View links without a password are indexable and listed in
   `/sitemap.xml`; see the public board pages spec, "Indexing and the sitemap". WireBender's
   own gallery or search stays a non-goal.)*
+  *(Overruled further, owner, 2026-12-02: there is a page where people browse public boards,
+  `/explore`, curated first (boards an admin featured), then recent, with flat tags to filter
+  by. It is a setting, `WIREBENDER_EXPLORE`, off by default, so a self-hosted copy has no
+  gallery unless it asks for one. Full-text search stays a non-goal. See `2026-12-02-wirebender-tags-and-explore-design.md`.)*
 - Comments, chat, or per-hole annotations.
 - Teams or organisations; sharing a board with named accounts (sharing is by link only).
 - A static, server-less build (the old milestone 4 plan; dropped).
@@ -125,6 +129,9 @@ the server.)
 
 The admin page lists accounts and lets the admin set or clear the **premium** flag and
 suspend an account. Nothing else for now.
+*(Added 2026-12-02: the admin also hides one board from every public listing, without
+touching its owner's account, and sets the reserved tag `featured` on a board. Both by the
+board's link or id; the admin still sees no list of anyone's boards. See `2026-12-02-wirebender-tags-and-explore-design.md`.)*
 
 ## 4. Accounts and boards
 
@@ -135,6 +142,9 @@ suspend an account. Nothing else for now.
   whom), visibility, and a thumbnail. New board (empty, with a size and one-/two-sided),
   import a `wirebender/1` file, open, rename, duplicate, fork (from someone else's board),
   move to trash.
+- **Tags** *(added 2026-12-02)*: a board has up to 5 tags its owner sets; they are listing
+  metadata like visibility (not in the board file, no revision), shown in the owner's list
+  and on the board's public page. See `2026-12-02-wirebender-tags-and-explore-design.md`.
 - **Fork:** anyone signed in can fork a board they can view. The fork is a new board in
   their account, starting at the source's current state, with a "forked from" link back
   (the link shows only if the source is still viewable by them). History is not copied.
@@ -296,6 +306,9 @@ a page in the app.
   account, emptying the trash or deleting a board for good, creating or revoking tokens,
   and changing who can see a board (visibility, link setting, password, regenerating the
   link). Moving a board to the trash is allowed (it is recoverable).
+  *(Added 2026-12-02: a token sets a board's own tags, like renaming, but never a reserved
+  tag (`featured`), not even an admin's token, and never the admin's hidden switch: those
+  decide what the public is shown first, or at all. See `2026-12-02-wirebender-tags-and-explore-design.md`.)*
 - Revisions made with a token show the token's name.
 - In local mode no token is needed from the machine itself; tokens still work.
 
@@ -374,6 +387,9 @@ Each step gets its own implementation plan in `docs/superpowers/plans/`.
   anyone view it without a password may appear in search engines and is in `/sitemap.xml`
   (public board pages spec, "Indexing and the sitemap"). Private boards, password links and
   edit links stay out.
+  **And listed, where the server says so (owner, 2026-12-02):** with `WIREBENDER_EXPLORE=on`
+  the same boards (one rule, shared with the sitemap) are shown on `/explore` and on tag
+  pages. Default off; never in local mode. See `2026-12-02-wirebender-tags-and-explore-design.md`.
 - **One share link per board**, regenerable.
 - **Token limits** as listed in §9 (the owner said: same as the user, except account
   deletion "or sensible actions"; this is the list of sensible ones).

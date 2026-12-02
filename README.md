@@ -55,6 +55,8 @@ Set these before you start:
 | `WIREBENDER_MAX_STORAGE_MB` | optional: the most one account may store, in MB (default: no ceiling). See Limits |
 | `WIREBENDER_MAX_STORAGE_MB_PREMIUM` | optional: a larger storage ceiling for premium accounts, in MB (default: the same as `WIREBENDER_MAX_STORAGE_MB`). See Limits |
 | `WIREBENDER_PREVIEW_MARK` | optional: a short text, such as this server's address, drawn in the caption of the preview picture of boards whose owner is not premium (default: none). See Link previews and search engines |
+| `WIREBENDER_EXPLORE` | optional: `on` gives this server a public browse page, `/explore`, where anyone can look through the boards that are public (default `off`: no such page). See The browse page |
+| `WIREBENDER_REPORT_EMAIL` | optional: an address; public board pages and the browse page's cards then carry a "Report this board" link that writes to it (default: no link). See The browse page |
 | `WIREBENDER_RATE_LIMIT`, `WIREBENDER_RATE_LIMIT_WRITES`, `WIREBENDER_RATE_LIMIT_SIGN_IN` | optional: API requests a minute per visitor address and per account (defaults `600`, `120`, `20`; `0` is off). See Limits |
 | `NUXT_OAUTH_GITHUB_CLIENT_ID`, `NUXT_OAUTH_GITHUB_CLIENT_SECRET` | the GitHub sign-in |
 | `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` | the Google sign-in |
@@ -101,6 +103,8 @@ A public server with no admin prints a setup code in its log, `[wirebender] setu
 
 `/settings/admin` (Settings › Server Admin) lists the accounts. Each has a premium switch, an admin switch and a suspend button. A suspended account cannot sign in, its share links stop working (`404`), and its open boards disconnect until it is unsuspended.
 
+Below the accounts, **A board in the public listings** takes a board's link or id and shows two switches. **Hidden from public listings** takes that one board out of the browse page, the tag pages, the tag counts and the sitemap, without touching its owner's account; the board's own page and link keep working exactly as before, and nothing tells its owner. **Featured** gives it the tag `featured` (see Tags). An admin signed in also has both on each card of `/explore`. Neither can be done with a token.
+
 The admin switch makes another account an admin, with the same powers as you. The server always keeps one active (not deleted, not suspended) admin: the only admin can neither turn off their own admin switch nor delete their account, and is told `You are the only admin. Make another account admin first.` Turn on someone else's admin switch first.
 
 ## Sharing
@@ -125,7 +129,23 @@ A share link pasted into a forum or a chat shows the board's name, a one-line de
 
 **A board anyone can view may appear in search engines.** A new board starts as **View**, so this holds for every board until its owner changes it. The page of a View link without a password can be indexed, and `/sitemap.xml` (named in `/robots.txt`) lists those pages, newest change first: `<WIREBENDER_URL>/b/<link id>` with the time of the board's last change, for boards that have at least one part, are not in the trash, whose owner is neither suspended nor deleted, and whose last change is at least 24 hours old: a board still being worked on, or a draft given up after a few minutes, is not listed, and every change starts the 24 hours again. The last change is the board's newest revision (an edit, an undo, a restore, a rename); opening a board, looking at it or changing its sharing is not one. Only the sitemap waits; the page itself can be indexed from the start by a search engine that is given its link. It holds at most 50,000 boards (past that, the ones changed longest ago are left out) and is made again every 5 minutes.
 
-A private board and a link with a password do not appear: a private board's page is a `404`, and a password link's page is marked `noindex` and is not in the sitemap. An Edit link's page is `noindex` too, and never in the sitemap, so a search result never hands out a link that edits. Making a board private, giving its link a password or trashing it takes it out of the sitemap within 5 minutes and its page stops being indexable at once; a search engine drops its copy when it next visits, which can take days. **New link** makes the address a search engine knows a `404`. There is no gallery or search in WireBender itself. `/robots.txt` keeps crawlers out of the API and the app's own pages; in local mode it keeps them out of everything, and there is no sitemap (`404`).
+A private board and a link with a password do not appear: a private board's page is a `404`, and a password link's page is marked `noindex` and is not in the sitemap. An Edit link's page is `noindex` too, and never in the sitemap, so a search result never hands out a link that edits. Making a board private, giving its link a password or trashing it takes it out of the sitemap the server makes at once (a copy of `/sitemap.xml` a cache kept can be up to 5 minutes old) and its page stops being indexable at once; a search engine drops its copy when it next visits, which can take days. **New link** makes the address a search engine knows a `404`. WireBender's own browse page is off unless the server turns it on (see The browse page). `/robots.txt` keeps crawlers out of the API and the app's own pages; in local mode it keeps them out of everything, and there is no sitemap (`404`).
+
+### Tags
+
+A board can carry up to 5 tags: short words that say what it is (`fuzz`, `audio`, `power-supply`). Its owner sets them in the board's **Board** tab, which suggests tags as you type; they show in your board list and on the board's public page. A tag is 2 to 24 characters: lowercase letters a-z, digits and single hyphens. What you type is tidied (capitals, spaces and underscores), and what cannot be made a tag is refused with the reason. Tags are not part of the board file: changing them makes no revision, a bundle does not carry them, and a fork or a duplicate starts with none.
+
+The tag `featured` is reserved: only an admin sets or removes it (in Settings › Server Admin or on `/explore`; in local mode you are the admin), never a token or a connected assistant. When you change your tags, a `featured` an admin put on the board stays.
+
+### The browse page
+
+Off by default: a server for one person or one team does not grow a public gallery by upgrading. With `WIREBENDER_EXPLORE=on`, `/explore` shows, to anyone, the boards an admin featured and then the most recent ones, as cards: the layout drawing, the name, the board's type and size, how many parts, and its tags. It can be filtered by board type (perfboard, stripboard, breadboard) and by tag; each tag has its own page, `/explore/tag/<tag>`. The pages read the same without JavaScript, can be indexed, and are in the sitemap (a tag's page only while a board carries the tag). Links to `/explore` appear on the sign-in page, on a visitor's view of a board and in the sidebar.
+
+A board is listed there exactly when it is in the sitemap: anyone with its link can view it without a password, it has at least one part, it is not in the trash, its last change is at least 24 hours old, and its owner is neither suspended nor deleted; and an admin has not hidden it (see Admin page). A card shows what the board's own page shows and nothing more: never the owner's name. Making a board private, giving its link a password, setting it to Edit, trashing it or changing it takes it out at once, and out of the sitemap the server hands out too; the pages and `GET /api/explore` are never kept by a shared cache. The tag `featured` has no page of its own: the featured boards are the first section of `/explore`.
+
+With `WIREBENDER_REPORT_EMAIL` set to an address, every public board page and every card has a **Report this board** link, a `mailto:` to that address with the board's link in it. It works with or without the browse page. The server sends no email itself.
+
+Local mode has no browse page, whatever the setting says: it has no public.
 
 Boards opened by someone else's link are listed under **Shared with me**. A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
 
@@ -280,12 +300,16 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 
 | Route | Does |
 | --- | --- |
-| `GET /api/boards?list=mine\|shared\|trash` | list your boards (`id`, `name`, `head`, `visibility`, `hasPassword`, ...; `mine` by default), those in the trash, or those shared with you (`key`, `name`, `owner`, `role`, `lastOpened`) |
+| `GET /api/boards?list=mine\|shared\|trash` | list your boards (`id`, `name`, `head`, `visibility`, `hasPassword`, `tags`, ...; `mine` by default), those in the trash, or those shared with you (`key`, `name`, `owner`, `role`, `lastOpened`) |
 | `POST /api/boards` | `{ "board": <board json> }` imports; `{ "name", "cols", "rows", "type", "shape"?, "copper"? }` creates an empty board (`shape`: round or cut corners, as in the board file; `copper: "strips"`: a stripboard, a strip along every row), or `{ "name", "preset" }` one from a preset (`proto-4x6`, `proto-5x7`, `proto-7x9`, `chogori-22004515`, the breadboards `bb-830` (split rails), `bb-830-full`, `bb-400`, `bb-170`, and the stripboards `vero-95x127`, `vero-64x95`); answers `{ id, head }`, with a `note` when the preset has not yet been checked against a real board (the breadboards, the two stripboards and `proto-4x6`: what to compare with yours). An imported board is held to the write rules below; `"lenient": true` beside `board` skips them (the app's Import button and `wirebender import` send it) |
+| `POST /api/boards` with `"tags": [...]` | any of the three, plus the new board's tags, by the rules of `PUT .../tags` below; a refused list makes no board |
 | `POST /api/boards/import-bundle` | a bundle zip as the raw body (`Content-Type: application/zip`, up to 50 MB) becomes a new board with its history, `201 { id, name, head, revisions }` (signed in; counts toward the board limits and the create rate) |
-| `GET /api/boards/:id` | `{ id, name, head, board, role, signInToEdit, owner: { name }, forkedFrom }`. `id` is the key you asked with; `role` is `owner`, `edit` or `view`; `signInToEdit` is true for a signed-out visitor on an edit link; `forkedFrom` is `{ key, name }` of the board this one was forked from, for its owner while they can still open that board by the link they forked it through, else `null` |
+| `GET /api/boards/:id` | `{ id, name, head, board, role, signInToEdit, owner: { name }, tags, forkedFrom }`. `id` is the key you asked with; `role` is `owner`, `edit` or `view`; `signInToEdit` is true for a signed-out visitor on an edit link; `forkedFrom` is `{ key, name }` of the board this one was forked from, for its owner while they can still open that board by the link they forked it through, else `null` |
 | `PUT /api/boards/:id` | `{ "board": <board json>, "baseRevision"?: n }`, answers `{ revision }`; `409` with `{ current }` if `baseRevision` is not the head; `422 { errors }` for a board the format or the write rules below refuse (and `{ revision, warnings }` when the stored board already had such a problem). Only the owner's PUT can change the name; anyone else's keeps it |
 | `PATCH /api/boards/:id` | `{ "name" }` renames (owner) |
+| `PUT /api/boards/:id/tags` | `{ "tags": ["fuzz", "audio"] }` replaces the board's whole tag list, answers `{ tags }` (owner, by board id; a token may). Up to 5 tags, tidied as typed; `422 { errors }` names what is not a tag. The reserved tag `featured` is an admin's: adding it is `403` unless you are an admin signed in (never with a token), and one an admin put on the board stays whatever list you send. Makes no revision |
+| `GET /api/tags` | `?prefix=fu`: tags to suggest, `{ tags: [{ tag, count }] }`, at most 12: the most used among public listed boards (`count`), then your own, then a built-in list (signed in) |
+| `GET /api/explore` | `?type=perfboard\|stripboard\|breadboard`, `?tag=`, `?page=`: what `/explore` shows, `{ featured, boards, next, tags, ... }`, each board as `{ path, name, boardLine, kind, partCount, tags, image, featured }`. No sign-in. `404` unless the server has `WIREBENDER_EXPLORE=on`, and for a tag no listed board carries or a reserved tag; `Cache-Control: no-store` |
 | `DELETE /api/boards/:id` | `{ "confirm": <the board's exact name> }` deletes a board in the trash for good, with its history (owner) |
 | `GET /api/boards/:id/check` | `{ statsLine, stats, notes?, findings, advisory }`: the summary, then the findings as in the findings panel; `notes` says when a check has nothing to go on (no adjacency rule) |
 | `GET /api/boards/:id/bench` | bench sheet (HTML); `?flip=lr` (default) or `tb` turns the bottom overviews over left-right or top-bottom, anything else is 422. `?format=text` is the sheet as plain text without its drawings (cuts, placement with every pin's hole, wires with cut lengths, meter tests), `?format=json` its data with that text as `text` |
@@ -308,7 +332,7 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `POST /api/links/:linkId/unlock` | `{ "password" }` opens a password link for this session (public mode; 5 wrong tries per address per 10 minutes, then `429`) |
 | `GET /api/parts` | the parts that can be placed. No query: every family (name, category, ref prefix, footprint ids, pins). `?search=` (words: `8 pin dip`, `resistor`, `7805`) and `?category=` narrow it: up to four matching footprints come back in full, more as families. `?footprint=<id>` is one footprint in full: pin names in order, and for each rotation the pin offsets from `at`, the holes under the body and the room it needs; `404` with the nearest ids for an unknown one |
 | `GET /api/format` | the board format in short (`reference`, Markdown), every field with its values and whether it is required (`fields`, made from the schema), and one small complete board (`example`, `exampleNotes`); `?schema=1` adds the JSON Schema |
-| `GET /api/me` | `{ mode, user, limits, providers }`: who is signed in (`id`, `name`, `avatar`, `isAdmin`, `isPremium`, `providers`, `deletedAt`, `isOnlyAdmin`), or `user: null`; `limits` is `{ boards: { count, limit }, storage: { usedBytes, limitBytes } }` (`limit` is `null` in local mode, `storage` is `null` when the server sets no ceiling), or `null` signed out |
+| `GET /api/me` | `{ mode, user, limits, providers, explore, reportEmail }` (`explore`: this server has the browse page; `reportEmail`: where "Report this board" writes, or `null`): who is signed in (`id`, `name`, `avatar`, `isAdmin`, `isPremium`, `providers`, `deletedAt`, `isOnlyAdmin`), or `user: null`; `limits` is `{ boards: { count, limit }, storage: { usedBytes, limitBytes } }` (`limit` is `null` in local mode, `storage` is `null` when the server sets no ceiling), or `null` signed out |
 | `PATCH /api/me` | `{ "name" }` sets your display name (1 to 60 characters) |
 | `DELETE /api/me` | deletes your account, restorable for 30 days, and signs you out (public mode; `409` for the only admin) |
 | `POST /api/me/restore` | restores your deleted account after signing in again (public mode) |
@@ -316,6 +340,8 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `POST /api/setup` | `{ "code" }` the setup code from the log, `{ ok, admin }` (public mode, until an admin exists; see First admin) |
 | `GET /api/admin/users` | every account (`id`, `name`, `providers`, `boards`, `isPremium`, `isAdmin`, `suspendedAt`, `deletedAt`, ...) (admin) |
 | `PATCH /api/admin/users/:id` | `{ "premium"?, "suspended"?, "admin"? }`, each `true` or `false`; any other key is `422` (admin) |
+| `GET /api/admin/boards/:key` | a board by its link id or board id: `{ key, name, hidden, tags }` (admin; not with a token) |
+| `PATCH /api/admin/boards/:key` | `{ "hidden"?: true\|false, "tags"?: ["featured"] }`: hides the board from every public listing or shows it again; `tags` is the reserved tags it should carry (any other tag is `422`: those are its owner's). Answers like the GET (admin; not with a token) |
 | `GET /api/admin/export` | `wirebender-server-<date>.zip`, a bundle of every board of every account, trashed ones too, as `<owner>/<board>.wirebender.zip` (admin; not with a token) |
 | `POST /api/pair/start` | this computer only: a new pairing code, `{ code, expiresAt, url }` (local mode) |
 | `POST /api/pair` | `{ "code", "name" }` pairs the calling device (the one call an unpaired device may make); sets its cookie (local mode) |
@@ -332,7 +358,7 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 
 Sign-in starts at `/auth/github` or `/auth/google`, and `/_ws/board/:id` is the live board's WebSocket (y-websocket protocol; a message over 4,000,000 bytes, a presence update over 8 KB, or a change that makes the board larger than 2,000,000 bytes is refused; only the owner's changes may rename the board). In public mode nuxt-auth-utils also answers `GET` and `DELETE /api/_auth/session` (sign out); any other `/api` path is `404`.
 
-`:id` is a key: a board id (owner only) or a share link id. A role limits what a key can do: `PUT`, undo, redo and restore need edit; rename, trash, sharing and the link need the owner.
+`:id` is a key: a board id (owner only) or a share link id. A role limits what a key can do: `PUT`, undo, redo and restore need edit; rename, tags, trash, sharing and the link need the owner.
 
 Send a token as `Authorization: Bearer <token>`. Every API write is its own revision (`how: api`) and shows live in open tabs. Writes from this computer (loopback, e.g. `curl` or Claude) are recorded as `Local · This computer`; a paired device's as `Local · <device name>`; a token's as `<token name> · <user name>` (`<token name> · Local` in local mode).
 
@@ -361,7 +387,8 @@ A token cannot (`403`, `Not allowed with a token.`):
 - delete a board for good, read or change its sharing, or make a new share link;
 - use `/api/admin`, `POST /api/setup`, `/auth/*` or `/api/_auth/*`;
 - pair or manage devices (`/api/pair`, `/api/devices`);
-- unlock a password link.
+- unlock a password link;
+- set or remove the reserved tag `featured`, or hide a board from the public listings (`PUT .../tags` answers `403` with its own message; a board's other tags a token may set).
 
 Do those in the app.
 
@@ -401,13 +428,14 @@ Check results are advisory only. Check the board with a meter before powering it
 | --- | --- | --- |
 | `list_parts` | the parts library: footprint ids, pin names, pin offsets for each rotation, the room a part needs (read-only) | `GET /api/parts` |
 | `get_format` | the board format in short, with an example board; `schema: true` adds the JSON Schema (read-only) | `GET /api/format` |
-| `list_boards`, `get_board`, `list_revisions`, `get_revision` | read boards and their history (read-only) | the `GET` routes |
+| `list_boards`, `get_board`, `list_revisions`, `get_revision` | read boards and their history; a board comes with its `tags` (read-only) | the `GET` routes |
 | `check_board` | the check: the summary, then the findings; harmless adjacency cautions are counted, and listed with `harmless: true` (read-only) | `GET .../check` |
 | `get_board_picture` | the board's top side as a PNG image, the same picture as `preview.png` (caption mark included, when the server draws one); a sentence, not a picture, for a link whose password is not entered or a board too large to draw (read-only) | `GET .../preview.png` |
 | `get_bench_sheet` | the bench sheet as text (read-only) | `GET .../bench?format=json` |
-| `create_board` | a new board, `{ id, head }`: a whole board file (`data`), a `name` and a `preset`, or a `name` with `cols`, `rows`, `type` and an optional `shape` and `copper` | `POST /api/boards` |
+| `create_board` | a new board, `{ id, head }`: a whole board file (`data`), a `name` and a `preset`, or a `name` with `cols`, `rows`, `type` and an optional `shape` and `copper`; optionally `tags` | `POST /api/boards` |
 | `replace_board` | the whole board as one revision, with `baseRevision` | `PUT /api/boards/:id` |
 | `undo`, `redo`, `restore_revision` | as the routes | the `POST` routes |
+| `set_board_tags` | the board's whole tag list, replaced (up to 5; never the reserved `featured`, which is the admin's). Not a revision | `PUT .../tags` |
 | `rename_board`, `trash_board` | rename a board; move it to the trash (the person brings it back in the app; there is no tool to delete for good) | `PATCH /api/boards/:id`, `POST .../trash` |
 
 Register it with Claude Code. Replace `wb_...` with your token, and `/path/to/wire-bender` with this folder (`--silent` is required, or pnpm's own output breaks the protocol):

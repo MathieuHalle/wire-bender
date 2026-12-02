@@ -6,7 +6,9 @@ import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { and, count, desc, eq, isNull, ne } from 'drizzle-orm'
 import type { Db } from '../db'
 import { IDENTITY_PROVIDERS, boards, identities, oauthGrants, setup, tokens, users } from '../db/schema'
+import { exploreSetting, reportEmailSetting } from './exploreSettings'
 import { accountLimits, type AccountLimits } from './limits'
+import { resetListings } from './listable'
 import type { Mode } from './mode'
 import { kickAccount } from './rooms'
 import { tokensRevoked } from './tokenEvents'
@@ -150,13 +152,17 @@ export interface MeBody {
   limits: AccountLimits | null
   /** The providers one can sign in with here (none in local mode: there is nothing to sign in to). */
   providers: Provider[]
+  /** This server has the public browse page (`/explore`): the app shows its links. */
+  explore: boolean
+  /** Where "Report this board" writes to; null for no link. */
+  reportEmail: string | null
 }
 
 /** `GET /api/me`: the mode, who is signed in (a pendingDeletion session too, with deletedAt), their limits, and the sign-in providers. */
 export function meBody(db: Db, mode: Mode, state: SessionState, configured: Provider[], env: Record<string, string | undefined> = process.env): MeBody {
   const id = state.who.kind !== 'anonymous' ? state.who.userId : state.pendingDeletion ? state.account?.id : undefined
   const user = id === undefined ? null : me(db, id)
-  return { mode, user, limits: user ? accountLimits(db, state, env) : null, providers: mode === 'public' ? configured : [] }
+  return { mode, user, limits: user ? accountLimits(db, state, env) : null, providers: mode === 'public' ? configured : [], explore: mode === 'public' && exploreSetting(env), reportEmail: mode === 'public' ? reportEmailSetting(env) : null }
 }
 
 // The first admin (spec §3). A public server with no admin makes a new setup code at every
@@ -399,6 +405,8 @@ export function patchAccount(db: Db, adminId: string, id: string, body: unknown,
   // R10: its own sockets in every room, and every socket on its boards (their links are 404
   // now). Unsuspending only clears the column: the links answer again from the next request.
   if (suspended === true) {
+    // The account's boards leave every public listing at once.
+    resetListings()
     // R7 first: the account's token sockets close as a dead token's (4401), not 4403.
     tokensRevoked(userTokenIds(db, id))
     const owned = db.select({ id: boards.id }).from(boards).where(eq(boards.ownerId, id)).all()

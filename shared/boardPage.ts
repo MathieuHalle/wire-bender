@@ -29,6 +29,12 @@ export type BoardPageInfo
     moreParts: number
     /** The bench sheet, as a path on this server. */
     bench: string
+    /** The board's tags (core/tags.ts). */
+    tags: string[]
+    /** This server has the browse page: a tag links to its page (`/explore/tag/<tag>`). */
+    explore: boolean
+    /** "Report this board": a `mailto:` address, or null for no link. */
+    report: string | null
   }
   /** A link whose password this session has not entered: nothing of the board. */
   | { kind: 'locked', url: string | null, image: string | null }
