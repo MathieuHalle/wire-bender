@@ -28,6 +28,14 @@ refused write it could not correct from the error alone.**
   impossible span, and a pin name the footprint does not have (for boards already stored).
 - The bench sheet stops calling a resistor's lead a cathode.
 - Each tool's description is enough to know the workflow.
+  *(Changed 2026-12-02, 0.3.1: the order of work is in the server's `instructions` (the
+  initialize answer, one definition for the stdio command and `/mcp`), not in "Step n" at the
+  start of each description. claude.ai lists a connector's tools by name with the first words
+  of each description, so the person read "Step 5. Run the board checks", then "Step 3 for a
+  new board", out of order. Each description now starts with what the tool does, as a person
+  wants to read it in a permissions list; what to call before it and the base revision rule
+  come later in it. Not every client shows `instructions` to its model, so `create_board` and
+  `replace_board` each say "Call list_parts and get_format first.")*
 
 ## Non-goals
 

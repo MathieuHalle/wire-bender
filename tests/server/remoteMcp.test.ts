@@ -278,6 +278,8 @@ describe('an assistant connects by URL', () => {
 
     const client = new Client({ name: 'claude-test', version: '0' })
     await client.connect(transportFor(assistant))
+    // The order of work comes with the connection (the initialize answer), as on stdio.
+    expect(client.getInstructions()).toMatch(/1\. list_parts.*4\. replace_board/s)
     const { tools } = await client.listTools()
     expect(tools).toHaveLength(16)
     for (const t of tools) {

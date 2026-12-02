@@ -392,7 +392,7 @@ Check results are advisory only. Check the board with a meter before powering it
 
 ## MCP server for Claude Code (stdio)
 
-`pnpm wirebender mcp` is the same MCP server on stdio. Its tools follow the editing rules under API (`get_board`, then `replace_board` with `baseRevision`):
+`pnpm wirebender mcp` is the same MCP server on stdio. Its tools follow the editing rules under API (`get_board`, then `replace_board` with `baseRevision`). The order of work (list the parts, read the format, read or create the board, replace it with the base revision, check, look at the picture, read the bench sheet) is in the server's `instructions`, which a client gets when it connects, here and on `/mcp`; each tool's description says what that tool does:
 
 | Tool | Does | API call |
 | --- | --- | --- |
