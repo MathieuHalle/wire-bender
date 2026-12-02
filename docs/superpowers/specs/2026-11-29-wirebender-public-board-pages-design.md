@@ -126,6 +126,21 @@ change does not move) for every board where all of this holds:
   waits: the page of a new board is indexable as before (the owner did not ask to change
   that), so a link someone posts can still be found. The clock is a parameter
   (`sitemapEntries(db, limit, now)`, `sitemap(db, base, now)`), as in the tests.
+- *(Corrected 2026-12-02, review of pull request 9.)* **The last change is the head revision's
+  time** (`revisions.created_at` where `n = boards.head`), for the quiet day, the order and
+  `<lastmod>` alike; not `boards.updated_at`, as written above and in the first version of
+  this change. `updated_at` is "last saved": a live room saves when its last peer leaves, so a
+  visitor who only looked, or an API call that opened the room, moved it. A board looked at
+  daily would never have been listed, and `<lastmod>` said when someone last opened it (wrong
+  since the sitemap exists). Every real change makes a revision with the server's clock
+  (edit, undo, redo, restore, rename, fork, import: an imported bundle's old revisions keep
+  their dates but its head is the `import` revision, made now). `updated_at` itself is left
+  as it is: the board list sorts by it and shows it, and that is its only other reader
+  (limits, trash, purge and backups do not read it; the board page shows no modified time).
+  Still one query: each board row reaches its head revision through the revisions table's
+  primary key (`board_id`, `n`); SQLite's plan is `SEARCH r USING INDEX
+  sqlite_autoindex_revisions_1 (board_id=? AND n=?)`, pinned by a test. The sort is on the
+  joined column, as it was on an unindexed one before.
 
 Newest change first, at most 50,000 (the protocol's limit for one file). **Past 50,000 the
 boards changed longest ago are left out** of the sitemap; their pages stay indexable. A

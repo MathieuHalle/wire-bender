@@ -4,17 +4,18 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { BoardFile } from '../../core/schema'
 import { boardHead } from '../../shared/boardPage'
 import { openDb, type Db } from '../../server/db'
-import { boards, users } from '../../server/db/schema'
+import { boards, revisions, users } from '../../server/db/schema'
 import { signIn } from '../../server/utils/accounts'
 import * as api from '../../server/utils/api'
 import { boardPageInfo } from '../../server/utils/boardPage'
 import { getBoardRow } from '../../server/utils/boards'
 import { deleteAccount, restoreAccount, trashBoard, untrashBoard } from '../../server/utils/lifecycle'
+import { openRoom } from '../../server/utils/rooms'
 import { patchSharing, regenerateLink } from '../../server/utils/sharing'
 import { MAX_SITEMAP_URLS, resetSitemap, sitemap, sitemapEntries, sitemapXml, SITEMAP_QUIET_MS, SITEMAP_TTL_MS } from '../../server/utils/sitemap'
 import type { Who } from '../../server/utils/who'
@@ -52,6 +53,18 @@ function boardOf(owner: Who & { kind: 'user' }, set: Partial<typeof boards.$infe
   return { id, linkId: getBoardRow(db, id)!.linkId, owner }
 }
 
+/** Says the board's last change (its head revision) was made at `at`. */
+function changedAt(id: string, at: number): void {
+  const head = getBoardRow(db, id)!.head
+  db.update(revisions).set({ createdAt: at }).where(and(eq(revisions.boardId, id), eq(revisions.n, head))).run()
+}
+/** A board of `owner` last changed at `at`. */
+function boardChanged(owner: Who & { kind: 'user' }, at: number) {
+  const b = boardOf(owner)
+  changedAt(b.id, at)
+  return b
+}
+
 /** A clock past the quiet day of every board made in a test: these tests are about the other rules. */
 const later = (): number => Date.now() + 2 * SITEMAP_QUIET_MS
 const links = (): string[] => sitemapEntries(db, MAX_SITEMAP_URLS, later()).map(e => e.linkId)
@@ -60,16 +73,16 @@ const locs = (xml: string): string[] => [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)
 
 describe('sitemapEntries', () => {
   it('lists a view link without a password, by link id, with its last change', () => {
-    const b = boardOf(user('Ada'), { updatedAt: 1_700_000_000_000 })
-    expect(sitemapEntries(db)).toEqual([{ linkId: b.linkId, updatedAt: 1_700_000_000_000 }])
+    const b = boardChanged(user('Ada'), 1_700_000_000_000)
+    expect(sitemapEntries(db)).toEqual([{ linkId: b.linkId, changedAt: 1_700_000_000_000 }])
   })
 
   it('waits a quiet day: a board changed 23 hours ago is absent, one changed 25 hours ago is listed', () => {
     const ada = user('Ada')
     const HOUR = 60 * 60_000
     const now = 1_800_000_000_000
-    const fresh = boardOf(ada, { updatedAt: now - 23 * HOUR })
-    const settled = boardOf(ada, { updatedAt: now - 25 * HOUR })
+    const fresh = boardChanged(ada, now - 23 * HOUR)
+    const settled = boardChanged(ada, now - 25 * HOUR)
     expect(SITEMAP_QUIET_MS).toBe(24 * HOUR)
     expect(sitemapEntries(db, MAX_SITEMAP_URLS, now).map(e => e.linkId)).toEqual([settled.linkId])
     // The served file uses the same clock, and the fresh board joins once its day has passed.
@@ -174,18 +187,95 @@ describe('sitemapEntries', () => {
 
   it('newest change first, and no more than the limit: the boards changed longest ago are left out', () => {
     const ada = user('Ada')
-    const old = boardOf(ada, { updatedAt: 1000 })
-    const mid = boardOf(ada, { updatedAt: 2000 })
-    const recent = boardOf(ada, { updatedAt: 3000 })
+    const old = boardChanged(ada, 1000)
+    const mid = boardChanged(ada, 2000)
+    const recent = boardChanged(ada, 3000)
     expect(links()).toEqual([recent.linkId, mid.linkId, old.linkId])
     expect(sitemapEntries(db, 2).map(e => e.linkId)).toEqual([recent.linkId, mid.linkId])
     expect(MAX_SITEMAP_URLS).toBe(50_000)
   })
 })
 
+describe('the last change is the head revision, not the last time the board was opened or saved', () => {
+  const DAY = 24 * 60 * 60_000
+  const lastmod = (xml: string) => /<lastmod>([^<]*)<\/lastmod>/.exec(xml)?.[1]
+
+  it('a board last changed 30 days ago stays listed, with the same <lastmod>, after a viewer opens and leaves its room and after API calls that open one', () => {
+    const ada = user('Ada')
+    const changed = Date.now() - 30 * DAY
+    const b = boardChanged(ada, changed)
+    // As it would be after 30 quiet days: last saved then too.
+    db.update(boards).set({ updatedAt: changed }).where(eq(boards.id, b.id)).run()
+    const now = () => Date.now()
+    const before = sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now()))
+    expect(locs(before)).toEqual([`${BASE}/b/${b.linkId}`])
+    expect(lastmod(before)).toBe(new Date(changed).toISOString())
+
+    // A visitor with the view role joins the live room and leaves: the room saves as it empties.
+    const room = openRoom(db, b.id)!
+    room.join('peer-1', 'Visitor', { update: () => {}, awareness: () => {} }, { role: 'view', viaLink: true, authorId: null })
+    room.leave('peer-1')
+    expect(getBoardRow(db, b.id)!.updatedAt).toBeGreaterThan(changed)
+    expect(sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now()))).toBe(before)
+
+    // API calls that read, or open the room and change nothing: the check, the bench sheet, a refused write.
+    db.update(boards).set({ updatedAt: changed }).where(eq(boards.id, b.id)).run()
+    const req = { key: b.id, who: ada }
+    expect(api.checkBoard(db, req).status).toBe(200)
+    expect(api.benchBoard(db, req, undefined, 'lr', 'json').status).toBe(200)
+    expect(api.putBoard(db, req, JSON.stringify({ board: fixture, baseRevision: 99 })).status).toBe(409)
+    expect(getBoardRow(db, b.id)!.head).toBe(1)
+    expect(getBoardRow(db, b.id)!.updatedAt).toBeGreaterThan(changed)
+    expect(sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now()))).toBe(before)
+    // A sharing change is not a change of the board either.
+    expect(regenerateLink(db, req, BASE).status).toBe(200)
+    expect(lastmod(sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now())))).toBe(new Date(changed).toISOString())
+  })
+
+  it('an edit, an undo and a restore each count as a change: the board leaves, and comes back a day after the last of them', () => {
+    const ada = user('Ada')
+    const b = boardChanged(ada, Date.now() - 30 * DAY)
+    const req = { key: b.id, who: ada }
+    const listed = (now = Date.now()) => sitemapEntries(db, MAX_SITEMAP_URLS, now).map(e => e.linkId)
+    /** Says the last change was 30 days ago again, to try the next kind. */
+    const settle = () => {
+      changedAt(b.id, Date.now() - 30 * DAY)
+      expect(listed()).toEqual([b.linkId])
+    }
+    expect(listed()).toEqual([b.linkId])
+
+    const edited: BoardFile = { ...fixture, parts: fixture.parts.map((p, i) => i === 0 ? { ...p, value: 'changed' } : p) }
+    expect(api.putBoard(db, req, JSON.stringify({ board: edited, baseRevision: 1 })).status).toBe(200)
+    expect(listed()).toEqual([])
+    settle()
+    expect(api.undoBoard(db, req).status).toBe(200)
+    expect(listed()).toEqual([])
+    settle()
+    expect(api.restoreRevision(db, req, '2').status).toBe(200)
+    expect(listed()).toEqual([])
+    // 23 hours after that last change it is still out; 25 hours after, it is back, with that time as its <lastmod>.
+    const at = db.select({ at: revisions.createdAt }).from(revisions).where(and(eq(revisions.boardId, b.id), eq(revisions.n, getBoardRow(db, b.id)!.head))).get()!.at
+    expect(listed(at + 23 * 60 * 60_000)).toEqual([])
+    expect(sitemapEntries(db, MAX_SITEMAP_URLS, at + 25 * 60 * 60_000)).toEqual([{ linkId: b.linkId, changedAt: at }])
+  })
+
+  it('finds each head revision by the revisions table\'s primary key: no scan of the revisions', () => {
+    const plan = db.$client.prepare(`explain query plan
+      select b.link_id, r.created_at from boards b
+      inner join users u on u.id = b.owner_id
+      inner join revisions r on r.board_id = b.id and r.n = b.head
+      where b.visibility = 'view' and b.password_hash is null and b.trashed_at is null and u.deleted_at is null and u.suspended_at is null
+        and instr(b.current, '"parts":[]') = 0 and r.created_at <= 0
+      order by r.created_at desc, b.link_id asc limit 50000`).all() as { detail: string }[]
+    const text = plan.map(p => p.detail).join('\n')
+    expect(text).toMatch(/SEARCH r USING (INDEX sqlite_autoindex_revisions_1|PRIMARY KEY) \(board_id=\? AND n=\?\)/)
+    expect(text).not.toMatch(/SCAN r\b/)
+  })
+})
+
 describe('sitemapXml', () => {
   it('one <url> per board: its page address and its last change', () => {
-    expect(sitemapXml(BASE, [{ linkId: 'link-1', updatedAt: Date.UTC(2026, 11, 1, 9, 30) }, { linkId: 'link-2', updatedAt: 0 }])).toBe([
+    expect(sitemapXml(BASE, [{ linkId: 'link-1', changedAt: Date.UTC(2026, 11, 1, 9, 30) }, { linkId: 'link-2', changedAt: 0 }])).toBe([
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
       '<url><loc>https://wb.example/b/link-1</loc><lastmod>2026-12-01T09:30:00.000Z</lastmod></url>',
@@ -197,14 +287,14 @@ describe('sitemapXml', () => {
 
   it('no boards: an empty, valid list; odd characters are escaped', () => {
     expect(sitemapXml(BASE, [])).toBe('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n</urlset>\n')
-    expect(locs(sitemapXml('https://wb.example/a&b', [{ linkId: 'x<y> z', updatedAt: 0 }]))).toEqual(['https://wb.example/a&amp;b/b/x%3Cy%3E%20z'])
+    expect(locs(sitemapXml('https://wb.example/a&b', [{ linkId: 'x<y> z', changedAt: 0 }]))).toEqual(['https://wb.example/a&amp;b/b/x%3Cy%3E%20z'])
   })
 })
 
 describe('sitemap', () => {
   it('is kept for SITEMAP_TTL_MS, then made again: a board made private leaves at the next refresh', () => {
     const ada = user('Ada')
-    const b = boardOf(ada, { updatedAt: 0 })
+    const b = boardChanged(ada, 0)
     const first = sitemap(db, BASE, 1_000_000 + SITEMAP_QUIET_MS)
     expect(locs(first)).toEqual([`${BASE}/b/${b.linkId}`])
     db.update(boards).set({ visibility: 'private' }).where(eq(boards.id, b.id)).run()
