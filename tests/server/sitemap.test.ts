@@ -16,7 +16,7 @@ import { boardPageInfo } from '../../server/utils/boardPage'
 import { getBoardRow } from '../../server/utils/boards'
 import { deleteAccount, restoreAccount, trashBoard, untrashBoard } from '../../server/utils/lifecycle'
 import { patchSharing, regenerateLink } from '../../server/utils/sharing'
-import { MAX_SITEMAP_URLS, resetSitemap, sitemap, sitemapEntries, sitemapXml, SITEMAP_TTL_MS } from '../../server/utils/sitemap'
+import { MAX_SITEMAP_URLS, resetSitemap, sitemap, sitemapEntries, sitemapXml, SITEMAP_QUIET_MS, SITEMAP_TTL_MS } from '../../server/utils/sitemap'
 import type { Who } from '../../server/utils/who'
 
 const fixture = JSON.parse(readFileSync(path.resolve(__dirname, '../fixtures/channel-board-2.json'), 'utf8')) as BoardFile
@@ -52,7 +52,9 @@ function boardOf(owner: Who & { kind: 'user' }, set: Partial<typeof boards.$infe
   return { id, linkId: getBoardRow(db, id)!.linkId, owner }
 }
 
-const links = (): string[] => sitemapEntries(db).map(e => e.linkId)
+/** A clock past the quiet day of every board made in a test: these tests are about the other rules. */
+const later = (): number => Date.now() + 2 * SITEMAP_QUIET_MS
+const links = (): string[] => sitemapEntries(db, MAX_SITEMAP_URLS, later()).map(e => e.linkId)
 /** The addresses in a sitemap, as written. */
 const locs = (xml: string): string[] => [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map(m => m[1]!)
 
@@ -60,6 +62,25 @@ describe('sitemapEntries', () => {
   it('lists a view link without a password, by link id, with its last change', () => {
     const b = boardOf(user('Ada'), { updatedAt: 1_700_000_000_000 })
     expect(sitemapEntries(db)).toEqual([{ linkId: b.linkId, updatedAt: 1_700_000_000_000 }])
+  })
+
+  it('waits a quiet day: a board changed 23 hours ago is absent, one changed 25 hours ago is listed', () => {
+    const ada = user('Ada')
+    const HOUR = 60 * 60_000
+    const now = 1_800_000_000_000
+    const fresh = boardOf(ada, { updatedAt: now - 23 * HOUR })
+    const settled = boardOf(ada, { updatedAt: now - 25 * HOUR })
+    expect(SITEMAP_QUIET_MS).toBe(24 * HOUR)
+    expect(sitemapEntries(db, MAX_SITEMAP_URLS, now).map(e => e.linkId)).toEqual([settled.linkId])
+    // The served file uses the same clock, and the fresh board joins once its day has passed.
+    const xml = sitemap(db, BASE, now)
+    expect(locs(xml)).toEqual([`${BASE}/b/${settled.linkId}`])
+    expect(xml).not.toContain(fresh.linkId)
+    resetSitemap()
+    expect(locs(sitemap(db, BASE, now + HOUR))).toEqual([`${BASE}/b/${fresh.linkId}`, `${BASE}/b/${settled.linkId}`])
+    // A board made just now is not listed by the real clock.
+    const draft = boardOf(ada)
+    expect(sitemapEntries(db).map(e => e.linkId)).not.toContain(draft.linkId)
   })
 
   it('never an edit link, a private board, a password link, a trashed board, a suspended or deleted owner\'s board, or an empty board', () => {
@@ -82,7 +103,7 @@ describe('sitemapEntries', () => {
     db.update(boards).set({ ownerId: 'no-such-user' }).where(eq(boards.id, out.orphan.id)).run()
 
     expect(links()).toEqual([open.linkId])
-    const xml = sitemap(db, BASE)
+    const xml = sitemap(db, BASE, later())
     expect(locs(xml)).toEqual([`${BASE}/b/${open.linkId}`])
     for (const [what, b] of Object.entries(out)) expect(xml, what).not.toContain(b.linkId)
     // No board id, not even the listed board's.
@@ -183,14 +204,14 @@ describe('sitemapXml', () => {
 describe('sitemap', () => {
   it('is kept for SITEMAP_TTL_MS, then made again: a board made private leaves at the next refresh', () => {
     const ada = user('Ada')
-    const b = boardOf(ada)
-    const first = sitemap(db, BASE, 1_000_000)
+    const b = boardOf(ada, { updatedAt: 0 })
+    const first = sitemap(db, BASE, 1_000_000 + SITEMAP_QUIET_MS)
     expect(locs(first)).toEqual([`${BASE}/b/${b.linkId}`])
     db.update(boards).set({ visibility: 'private' }).where(eq(boards.id, b.id)).run()
-    expect(sitemap(db, BASE, 1_000_000 + SITEMAP_TTL_MS - 1)).toBe(first)
-    expect(locs(sitemap(db, BASE, 1_000_000 + SITEMAP_TTL_MS))).toEqual([])
+    expect(sitemap(db, BASE, 1_000_000 + SITEMAP_QUIET_MS + SITEMAP_TTL_MS - 1)).toBe(first)
+    expect(locs(sitemap(db, BASE, 1_000_000 + SITEMAP_QUIET_MS + SITEMAP_TTL_MS))).toEqual([])
     // Another address (WIREBENDER_URL changed) is never answered from the kept one.
     db.update(boards).set({ visibility: 'view' }).where(eq(boards.id, b.id)).run()
-    expect(locs(sitemap(db, 'https://other.example', 1_000_000 + SITEMAP_TTL_MS + 1))).toEqual([`https://other.example/b/${b.linkId}`])
+    expect(locs(sitemap(db, 'https://other.example', 1_000_000 + SITEMAP_QUIET_MS + SITEMAP_TTL_MS + 1))).toEqual([`https://other.example/b/${b.linkId}`])
   })
 })

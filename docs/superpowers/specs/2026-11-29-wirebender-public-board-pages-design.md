@@ -117,6 +117,15 @@ change does not move) for every board where all of this holds:
   or wires but no part counts as empty. Were a board ever stored in another spelling, it
   would be listed although empty, never the reverse. An empty board's page is still
   indexable when someone links to it; it is only left out of the sitemap.
+- *(Added 2026-12-02, 0.3.1.)* its last change (`updatedAt`, the `<lastmod>`) is at least
+  24 hours old (`SITEMAP_QUIET_MS` in `server/utils/sitemap.ts`). The first day of real use
+  showed why: an assistant's drafts and abandoned attempts were listed for search engines
+  minutes after they were made. Every change starts the wait again, so a board edited daily
+  is listed only once it rests for a day; a sharing change does not move `updatedAt`, so
+  making a settled board private and public again does not make it wait. Only the listing
+  waits: the page of a new board is indexable as before (the owner did not ask to change
+  that), so a link someone posts can still be found. The clock is a parameter
+  (`sitemapEntries(db, limit, now)`, `sitemap(db, base, now)`), as in the tests.
 
 Newest change first, at most 50,000 (the protocol's limit for one file). **Past 50,000 the
 boards changed longest ago are left out** of the sitemap; their pages stay indexable. A
@@ -139,7 +148,8 @@ next refresh (5 minutes at most, plus 5 for a cache that kept the file).
 
 **Every board starts indexable.** A new board's visibility is `view` (the schema's default)
 and Private and passwords need premium, so a free account's boards with a part are all in
-the sitemap, shared or not, including boards made before this change. The Sharing tab says
+the sitemap, shared or not, including boards made before this change. *(2026-12-02: once
+they have rested for 24 hours; see the list above.)* The Sharing tab says
 so: View reads "Anyone with the link can look, check and download. The board may appear in
 search engines.", and under the choices: "A board anyone can view may appear in search
 engines. A private board or a link with a password does not."
