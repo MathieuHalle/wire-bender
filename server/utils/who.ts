@@ -151,6 +151,9 @@ export const authorIdOf = (who: Who): string | null => who.kind === 'anonymous' 
  * a signed-in account's name and avatar (read fresh), `Guest` for anonymous. The local user
  * gets none: each device names itself (`Local · <device>`). A request made with a token is
  * the token, by its name, in either mode.
+ *
+ * This is the presence collaborators get. A peer that may only view is sent
+ * `publicPresenceOf` (utils/whoSees.ts) instead: never this name or avatar.
  */
 export function presenceOf(db: Db, who: Who): { name: string, avatar?: string, kind?: 'token' } | undefined {
   if (who.kind !== 'anonymous' && who.token) return { name: who.token.name, kind: 'token' }

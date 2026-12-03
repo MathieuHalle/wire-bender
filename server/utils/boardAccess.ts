@@ -76,13 +76,6 @@ export function recordVisit(db: Db, who: Who, a: Access & { ok: true }, linkId: 
     .run()
 }
 
-/** The display name of a board's owner. */
-export function ownerName(db: Db, boardId: string): string {
-  const ownerId = getBoardRow(db, boardId)?.ownerId
-  if (ownerId === undefined) return ''
-  return db.select({ name: users.name }).from(users).where(eq(users.id, ownerId)).get()?.name ?? ''
-}
-
 // Link passwords.
 
 /** Wrong passwords per link id and address in UNLOCK_WINDOW_MS before 429 (Global Constraints). */

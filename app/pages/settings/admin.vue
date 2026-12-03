@@ -13,6 +13,8 @@ useHead({ title: 'Server Admin · WireBender' })
 interface Account {
   id: string
   name: string
+  /** The name the account shows the public, if it chose one. */
+  displayName: string | null
   avatar: string | null
   providers: Provider[]
   boards: number
@@ -207,6 +209,13 @@ async function changeBoard(body: { hidden?: boolean, tags?: string[] }) {
                       v-if="a.id === me?.user?.id"
                       class="text-muted"
                     >(you)</span>
+                  </p>
+                  <p
+                    v-if="a.displayName"
+                    class="truncate text-xs"
+                    title="The public display name: what visitors of this account's boards see"
+                  >
+                    Shown as: {{ a.displayName }}
                   </p>
                   <p class="text-xs text-muted">
                     {{ a.providers.map(p => LABEL[p]).join(', ') || 'no sign-in' }}

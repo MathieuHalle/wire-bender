@@ -9,9 +9,10 @@ import type { Db } from '../db'
 import { boards, revisions, users, REVISION_HOW, type RevisionHow } from '../db/schema'
 import { withAccess, type ApiResult, type BoardRequest } from './api'
 import { fileStem } from './bench'
-import { MAX_BOARD_BYTES, boardBytes, getBoard, listBoards } from './boards'
+import { MAX_BOARD_BYTES, boardBytes, getBoard, listBoards, newBoardVisibility, type AuthorShown } from './boards'
 import { listingFacts } from './listable'
 import { authorIdOf, type Who } from './who'
+import { authorsShown, viewerOf } from './whoSees'
 
 const downloadHeaders = (filename: string): Record<string, string> => ({
   'content-type': 'application/zip',
@@ -22,13 +23,16 @@ const downloadHeaders = (filename: string): Record<string, string> => ({
 
 const today = (now: number) => new Date(now).toISOString().slice(0, 10)
 
-/** The bundle of board `id` and its name: its current board and every revision, oldest first. */
-function bundleOf(db: Db, id: string): { name: string, zip: Uint8Array } | null {
+/**
+ * The bundle of board `id` and its name: its current board and every revision, oldest first.
+ * `shown` maps each author for whoever asks (the stored text for the owner's own exports).
+ */
+function bundleOf(db: Db, id: string, shown: AuthorShown = r => r.author): { name: string, zip: Uint8Array } | null {
   const stored = getBoard(db, id)
   if (!stored) return null
   const rows = db.select().from(revisions).where(eq(revisions.boardId, id)).orderBy(asc(revisions.n)).all()
   const list: BundleRevision[] = rows.map(r => ({
-    n: r.n, createdAt: r.createdAt, author: r.author, how: r.how, target: r.target, summary: r.summary, board: JSON.parse(r.board) as BoardFile
+    n: r.n, createdAt: r.createdAt, author: shown({ author: r.author, authorId: r.authorId }), how: r.how, target: r.target, summary: r.summary, board: JSON.parse(r.board) as BoardFile
   }))
   return { name: stored.name, zip: encodeBundle({ name: stored.name, exportedAt: Date.now(), board: stored.board, revisions: list }) }
 }
@@ -37,6 +41,9 @@ function bundleOf(db: Db, id: string): { name: string, zip: Uint8Array } | null 
  * `GET /api/boards/:key/bundle`: the board with its whole history as `<name>.wirebender.zip`. Needs view.
  * Throttled like download-all (one at a time, EXPORTS_PER_MINUTE a minute, the same count), per user, or per
  * client `address` for a signed-out visitor on a view link. Only a granted request counts.
+ *
+ * A visitor who may only view gets the authors as the revisions list shows them to them
+ * (utils/whoSees.ts): display names or neutral words, never an account or token name.
  */
 export function exportBundle(db: Db, req: BoardRequest, address?: string, now = Date.now()): ApiResult {
   return withAccess(db, req, 'view', (a) => {
@@ -44,7 +51,7 @@ export function exportBundle(db: Db, req: BoardRequest, address?: string, now = 
     const refused = beginExport(key, now)
     if (refused) return refused
     try {
-      const b = bundleOf(db, a.boardId)
+      const b = bundleOf(db, a.boardId, authorsShown(db, viewerOf(req.who, a.role), a.boardId))
       if (!b) return { status: 404, body: { error: 'not found' } }
       return { status: 200, body: b.zip, headers: downloadHeaders(`${fileStem(b.name)}.wirebender.zip`) }
     } finally {
@@ -64,6 +71,7 @@ const howOf = (how: string, n: number): RevisionHow => !isHow(how) || (n === 1 &
  * bundle order, undo, redo and restore targets follow (none left if the target is not in the bundle or is not older
  * than its own revision), and #1 is `import` unless it is a `create`, `import` or `fork`. Their authors are kept as
  * names only and flagged `imported`; one more `import` revision by `who` makes the bundle's board current.
+ * The board starts as any new board of `who`'s does (`newBoardVisibility`); in public mode the answer says so.
  * All or nothing. `fits` is asked with what the import would store before anything is (403 when it would not fit).
  * `who` is signed in: the route answers 401 to anonymous callers before reading the body.
  */
@@ -79,12 +87,13 @@ export function importBundle(db: Db, bytes: Uint8Array, who: Exclude<Who, { kind
   const ownerId = who.userId
   const author = who.author
   const tokenId = who.token?.id ?? null
+  const visibility = newBoardVisibility(who)
   const stored = (board: BoardFile, n: number) => JSON.stringify({ ...board, revision: n })
   // What the import stores: every revision, and the board twice (current, and the `import` revision).
   const full = fits(bundle.revisions.reduce((sum, r) => sum + boardBytes(r.board), 2 * boardBytes(bundle.board)))
   if (full) return full
   db.transaction((tx) => {
-    tx.insert(boards).values({ id, name: bundle.board.name, createdAt: now, updatedAt: now, current: stored(bundle.board, head), head, ownerId, linkId: randomUUID(), changedAt: now, ...listingFacts(bundle.board) }).run()
+    tx.insert(boards).values({ id, name: bundle.board.name, createdAt: now, updatedAt: now, current: stored(bundle.board, head), head, ownerId, linkId: randomUUID(), visibility, changedAt: now, ...listingFacts(bundle.board) }).run()
     bundle.revisions.forEach((r, i) => {
       const n = i + 1
       const target = r.target === null ? null : renumbered.get(r.target) ?? null
@@ -101,7 +110,7 @@ export function importBundle(db: Db, bytes: Uint8Array, who: Exclude<Who, { kind
       board: stored(bundle.board, head), authorId: authorIdOf(who), tokenId, imported: 0
     }).run()
   })
-  return { status: 201, body: { id, name: bundle.board.name, head, revisions: count } }
+  return { status: 201, body: { id, name: bundle.board.name, head, revisions: count, ...(who.kind === 'user' ? { visibility } : {}) } }
 }
 
 /**

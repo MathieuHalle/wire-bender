@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The Account tab: your name, the providers you sign in with, your boards as a download,
+// The Account tab: your name, your public display name, the providers you sign in with, your boards as a download,
 // and (public mode) deleting the account. In local mode there is nothing to sign in to.
 import { signInError as signInErrorText } from '~/utils/nav'
 import { saveZip } from '~/utils/download'
@@ -36,6 +36,30 @@ async function saveName() {
     nameError.value = errorsOf(e).join(' ')
   } finally {
     saving.value = false
+  }
+}
+
+// The public display name: all that a visitor who may only view your boards is shown of you.
+// Empty is none (the default): then nothing about you is shown.
+const displayName = ref('')
+watch(user, (u) => {
+  displayName.value = u?.displayName ?? ''
+}, { immediate: true })
+const savingDisplayName = ref(false)
+const displayNameError = ref<string | null>(null)
+const displayNameChanged = computed(() => displayName.value.trim() !== (user.value?.displayName ?? ''))
+
+async function saveDisplayName() {
+  displayNameError.value = null
+  savingDisplayName.value = true
+  try {
+    const next = displayName.value.trim()
+    me.value = await $fetch<Me>('/api/me', { method: 'PATCH', body: { displayName: next === '' ? null : next } })
+    toast.add({ title: next === '' ? 'Public display name removed' : 'Public display name saved', color: 'success' })
+  } catch (e) {
+    displayNameError.value = errorsOf(e).map(m => m.replace(/^displayName: /, '')).join(' ')
+  } finally {
+    savingDisplayName.value = false
   }
 }
 
@@ -115,7 +139,7 @@ async function deleteAccount() {
       >
         <UFormField
           label="Name"
-          help="Shown on your boards and in their history."
+          help="Shown to you and to the people who can edit a board with you. Visitors who can only view never see it."
           :error="nameError ?? undefined"
         >
           <UInput
@@ -129,6 +153,31 @@ async function deleteAccount() {
           label="Save name"
           :loading="saving"
           :disabled="!name.trim() || name.trim() === user.name"
+        />
+      </form>
+
+      <form
+        class="space-y-3"
+        @submit.prevent="saveDisplayName"
+      >
+        <UFormField
+          label="Public display name"
+          help="Shown to people who look at your public boards. Leave empty to show nothing. It is also what a visitor who can only view sees for you on someone else's board you work on or have open."
+          :error="displayNameError ?? undefined"
+        >
+          <UInput
+            v-model="displayName"
+            class="w-full"
+            maxlength="40"
+            placeholder="None: nothing about you is shown"
+            autocomplete="off"
+          />
+        </UFormField>
+        <UButton
+          type="submit"
+          :label="displayName.trim() === '' && user.displayName ? 'Remove public display name' : 'Save public display name'"
+          :loading="savingDisplayName"
+          :disabled="!displayNameChanged"
         />
       </form>
 

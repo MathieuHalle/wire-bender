@@ -126,9 +126,9 @@ describe('admin routes', () => {
     signIn(useDb(), 'google', { id: 'g-bob', name: 'Bob' }, bob)
     const e = call('GET', '/api/admin/users', admin)
     expect(await list(e)).toEqual([
-      { id: bob, name: 'Bob', avatar: null, providers: ['github', 'google'], boards: 1, createdAt: 300, isPremium: false, isAdmin: false, suspendedAt: null, deletedAt: null },
-      { id: cy, name: 'Cy', avatar: null, providers: ['github'], boards: 0, createdAt: 200, isPremium: false, isAdmin: false, suspendedAt: null, deletedAt: null },
-      { id: admin, name: 'Admin', avatar: null, providers: ['github'], boards: 0, createdAt: 100, isPremium: true, isAdmin: true, suspendedAt: null, deletedAt: null }
+      { id: bob, name: 'Bob', displayName: null, avatar: null, providers: ['github', 'google'], boards: 1, createdAt: 300, isPremium: false, isAdmin: false, suspendedAt: null, deletedAt: null },
+      { id: cy, name: 'Cy', displayName: null, avatar: null, providers: ['github'], boards: 0, createdAt: 200, isPremium: false, isAdmin: false, suspendedAt: null, deletedAt: null },
+      { id: admin, name: 'Admin', displayName: null, avatar: null, providers: ['github'], boards: 0, createdAt: 100, isPremium: true, isAdmin: true, suspendedAt: null, deletedAt: null }
     ])
   })
 

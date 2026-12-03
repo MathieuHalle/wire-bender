@@ -206,7 +206,7 @@ const more = (b: BoardRow) => [[
               {{ s.name }}
             </NuxtLink>
             <p class="truncate text-sm text-muted">
-              by {{ s.owner }} · opened {{ when(s.lastOpened) }}
+              {{ s.owner ? `by ${s.owner} · ` : '' }}opened {{ when(s.lastOpened) }}
             </p>
           </div>
           <UBadge

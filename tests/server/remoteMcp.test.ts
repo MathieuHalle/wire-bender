@@ -14,7 +14,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { ADVISORY } from '../../core/advisory'
 import type { BoardFile } from '../../core/schema'
 import { closeDb, useDb } from '../../server/db'
-import { oauthGrants, revisions, users } from '../../server/db/schema'
+import { boards as boardsTable, oauthGrants, revisions, users } from '../../server/db/schema'
 import { signIn } from '../../server/utils/accounts'
 import { createBoard } from '../../server/utils/boards'
 import { REGISTER_MAX, resetClientDocuments, resetRegistrations } from '../../server/utils/oauthServer'
@@ -365,6 +365,26 @@ describe('an assistant connects by URL', () => {
   })
 })
 
+describe('an assistant\'s new board', () => {
+  it('create_board says the visibility: private in a premium account, view in any other', async () => {
+    const ann = newUser('Ann')
+    useDb().update(users).set({ isPremium: 1 }).where(eq(users.id, ann)).run()
+    const { client } = await connected(ann)
+    const described = (await client.listTools()).tools.find(t => t.name === 'create_board')!.description!
+    expect(described).toMatch(/`visibility`.*`private` \(only the person\).*`view`.*search engines.*Tell the person/s)
+
+    const made = JSON.parse(textOf(await client.callTool({ name: 'create_board', arguments: { name: 'Draft', cols: 10, rows: 5, type: 'one-sided' } }))) as { id: string, visibility: string }
+    expect(made.visibility).toBe('private')
+    expect(useDb().select().from(boardsTable).where(eq(boardsTable.id, made.id)).get()!.visibility).toBe('private')
+
+    useDb().update(users).set({ isPremium: 0 }).where(eq(users.id, ann)).run()
+    const open = JSON.parse(textOf(await client.callTool({ name: 'create_board', arguments: { data: fixture } }))) as { id: string, visibility: string }
+    expect(open.visibility).toBe('view')
+    expect(useDb().select().from(boardsTable).where(eq(boardsTable.id, open.id)).get()!.visibility).toBe('view')
+    await client.close()
+  })
+})
+
 describe('what a connection may do', () => {
   it('is refused, like a token, on every route a token may not use, and on the new ones', async () => {
     const ann = newUser('Ann')
@@ -375,6 +395,8 @@ describe('what a connection may do', () => {
     const [grant] = useDb().select().from(oauthGrants).all()
     const cases: [string, string][] = [
       ['DELETE', '/api/me'],
+      // An assistant cannot change who the person appears as (the account name, the public display name).
+      ['PATCH', '/api/me'],
       ['POST', '/api/me/restore'],
       ['DELETE', `/api/boards/${id}`],
       ['GET', `/api/boards/${id}/sharing`],

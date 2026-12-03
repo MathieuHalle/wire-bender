@@ -100,7 +100,13 @@ export const IDENTITY_PROVIDERS = ['github', 'google'] as const
 export const users = sqliteTable('users', {
   /** A uuid; `'local'` for the local user. */
   id: text('id').primaryKey(),
+  /** The account name: from the sign-in provider (often a real name), shown to collaborators only. */
   name: text('name').notNull(),
+  /**
+   * The public display name the person chose (shared/displayName.ts), null for none: all that
+   * someone who may only view a board is shown of the account (server/utils/whoSees.ts).
+   */
+  displayName: text('display_name'),
   avatar: text('avatar'),
   isAdmin: integer('is_admin').notNull().default(0),
   isPremium: integer('is_premium').notNull().default(0),

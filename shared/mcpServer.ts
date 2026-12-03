@@ -304,6 +304,7 @@ export function createMcpServer(call: Call): McpServer {
       + 'or `data` (a whole board file, held to the same rules as replace_board). '
       + `Some presets have not yet been checked against a real board: ${UNVERIFIED_PRESETS_HINT}. For one of these the answer carries a \`note\`: tell the person to compare with their board before placing parts. `
       + 'With any of them, optionally `tags`: what the board is listed under (see set_board_tags). '
+      + 'The answer\'s `visibility` says who can open the new board, and it follows the person\'s account, not anything sent here: `private` (only the person) or `view` (anyone who has its link can view it, and it may appear in search engines). Tell the person which it is; with `view`, say that they can change it under Share in the app, which no tool here can do. An answer without `visibility` comes from a local server, where nothing is shared. '
       + 'The usual way: create an empty board, then get_board and replace_board with the parts and wires.',
     inputSchema: {
       data: dataArg.optional(),

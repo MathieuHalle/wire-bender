@@ -193,3 +193,15 @@ export function pageKey(key: string, view: View, last2d: Exclude<View, '3d'>, to
   if (key === '0') return { zoom: 0 }
   return null
 }
+
+/** The banner over someone else's board: "Viewing X by Ann." or, when the owner shows no name, "Viewing X.". */
+export function visitingTitle(boardName: string, owner: { name: string } | null | undefined): string {
+  return owner?.name ? `Viewing ${boardName} by ${owner.name}.` : `Viewing ${boardName}.`
+}
+
+/** The Share button: it says so while the board is private (a premium account's new boards start that way). */
+export function shareButton(visibility: 'view' | 'edit' | 'private' | undefined): { label: string, icon: string, title: string } {
+  return visibility === 'private'
+    ? { label: 'Private', icon: 'i-lucide-lock', title: 'Only you can open this board. Open Sharing to give others a link.' }
+    : { label: 'Share', icon: 'i-lucide-share-2', title: 'Who can open this board' }
+}

@@ -1,14 +1,21 @@
 import { useDb } from '../db'
-import { MAX_NAME, meBody, rename } from '../utils/accounts'
+import { meBody, patchMe } from '../utils/accounts'
 import { readCapped } from '../utils/readCapped'
 import { checkMode, configuredProviders } from '../utils/mode'
+import { refuseToken } from '../utils/sendResult'
 import { resolveSession } from '../utils/who'
 
 const MAX_BODY = 4096
 
-/** `PATCH /api/me` `{ name }`: a signed-in user's display name (1 to 60 chars). */
+/**
+ * `PATCH /api/me` `{ name?, displayName? }`: a signed-in user's account name (1 to 60 chars)
+ * and public display name (2 to 40, or null or empty for none; shared/displayName.ts). Not with
+ * a token or a connection: who the account appears as is the person's to say.
+ */
 export default defineEventHandler(async (event) => {
   setResponseHeader(event, 'cache-control', 'no-store')
+  const refused = refuseToken(event)
+  if (refused) return refused
   const mode = checkMode()
   const state = await resolveSession(event, { mode })
   if (state.who.kind !== 'user') {
@@ -20,15 +27,16 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 413)
     return { error: 'body too large' }
   }
-  let name: unknown
+  let body: unknown
   try {
-    name = (JSON.parse(text) as { name?: unknown } | null)?.name
+    body = JSON.parse(text)
   } catch {
-    name = undefined
+    body = undefined
   }
-  if (!rename(useDb(), state.who.userId, name)) {
+  const done = patchMe(useDb(), state.who.userId, body)
+  if (!done.ok) {
     setResponseStatus(event, 422)
-    return { errors: [`name: must be 1 to ${MAX_NAME} characters`] }
+    return { errors: done.errors }
   }
   return meBody(useDb(), mode, await resolveSession(event, { mode }), configuredProviders())
 })

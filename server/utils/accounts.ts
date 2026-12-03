@@ -4,6 +4,7 @@
 // or name (Review Focus 4).
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { and, count, desc, eq, isNull, ne } from 'drizzle-orm'
+import { judgeDisplayName } from '#shared/displayName'
 import type { Db } from '../db'
 import { IDENTITY_PROVIDERS, boards, identities, oauthGrants, setup, tokens, users } from '../db/schema'
 import { exploreSetting, reportEmailSetting } from './exploreSettings'
@@ -112,7 +113,10 @@ export function providersOf(db: Db, userId: string): Provider[] {
 
 export interface Me {
   id: string
+  /** The account name (from the sign-in provider unless renamed): shown to collaborators only. */
   name: string
+  /** The public display name the person chose, or null: what a view-only visitor is shown. */
+  displayName: string | null
   avatar: string | null
   isAdmin: boolean
   isPremium: boolean
@@ -129,6 +133,7 @@ export function me(db: Db, userId: string): Me | null {
   return {
     id: row.id,
     name: row.name,
+    displayName: row.displayName,
     avatar: row.avatar,
     isAdmin: row.isAdmin === 1,
     isPremium: row.isPremium === 1,
@@ -143,6 +148,31 @@ export function rename(db: Db, userId: string, name: unknown): boolean {
   const clean = cleanName(name)
   if (clean === null) return false
   return db.update(users).set({ name: clean }).where(eq(users.id, userId)).run().changes === 1
+}
+
+/**
+ * `PATCH /api/me` `{ name?, displayName? }`: the account name (1 to 60 characters) and the
+ * public display name (shared/displayName.ts `judgeDisplayName`; null or empty for none).
+ * All or nothing: the errors of every field sent, or both written. A body with neither is
+ * an error. (Never with a token: the route and the middleware's deny-list refuse one.)
+ */
+export function patchMe(db: Db, userId: string, body: unknown): { ok: true } | { ok: false, errors: string[] } {
+  const json = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {}
+  const errors: string[] = []
+  const set: Partial<typeof users.$inferInsert> = {}
+  if ('name' in json) {
+    const name = cleanName(json.name)
+    if (name === null) errors.push(`name: must be 1 to ${MAX_NAME} characters`)
+    else set.name = name
+  }
+  if ('displayName' in json) {
+    const judged = judgeDisplayName(json.displayName)
+    if (!judged.ok) errors.push(judged.error)
+    else set.displayName = judged.name
+  }
+  if (errors.length === 0 && Object.keys(set).length === 0) errors.push(`name: must be 1 to ${MAX_NAME} characters`)
+  if (errors.length > 0) return { ok: false, errors }
+  return db.update(users).set(set).where(eq(users.id, userId)).run().changes === 1 ? { ok: true } : { ok: false, errors: ['no such account'] }
 }
 
 export interface MeBody {
@@ -290,6 +320,8 @@ export function claimSetup(db: Db, userId: string, tag: string, now = Date.now()
 export interface AccountRow {
   id: string
   name: string
+  /** The name the account shows the public, if it chose one: an admin sees what visitors see. */
+  displayName: string | null
   avatar: string | null
   providers: Provider[]
   /** Boards not in the trash. */
@@ -310,6 +342,7 @@ function accountRow(db: Db, u: typeof users.$inferSelect, counts: Map<string, nu
   return {
     id: u.id,
     name: u.name,
+    displayName: u.displayName,
     avatar: u.avatar,
     providers: providersOf(db, u.id),
     boards: counts.get(u.id) ?? 0,

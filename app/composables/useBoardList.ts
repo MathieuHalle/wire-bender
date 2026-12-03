@@ -4,7 +4,7 @@ import { listFailureTarget, needsLogin, type BoardList } from '~/utils/nav'
 
 export type Visibility = 'view' | 'edit' | 'private'
 export interface BoardRow { id: string, name: string, head: number, updatedAt: number, author: string, visibility: Visibility, hasPassword: boolean, trashedAt: number | null, tags?: string[] }
-export interface SharedRow { key: string, name: string, owner: string, role: 'view' | 'edit', lastOpened: number }
+export interface SharedRow { key: string, name: string, owner: string | null, role: 'view' | 'edit', lastOpened: number }
 
 export function useBoardList(list: BoardList) {
   const { me, load: loadMe } = useMe()

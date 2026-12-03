@@ -228,7 +228,8 @@ function anonymousWrite(method: string, pathname: string): boolean {
 }
 
 /**
- * The routes a token may not use (step 3): account deletion and restore, deleting a board for
+ * The routes a token may not use (step 3): account deletion and restore, the account's names
+ * (`PATCH /api/me`), deleting a board for
  * good, its sharing, the tokens themselves, the admin and the setup code. `*` is any method.
  * Also sign-in (`/auth/*`, which from a signed-in caller links another identity to the
  * account) and nuxt-auth-utils' cookie session routes (`/api/_auth/*`) (ruling R3); pairing and
@@ -237,6 +238,9 @@ function anonymousWrite(method: string, pathname: string): boolean {
  */
 const TOKEN_DENIED: [string, RegExp][] = [
   ['DELETE', /^\/api\/me$/],
+  // Who the account appears as (its name, its public display name) is the person's to say,
+  // in the browser: never a token's or an assistant's (spec 2026-12-03 display name).
+  ['PATCH', /^\/api\/me$/],
   ['POST', /^\/api\/me\/restore$/],
   ['DELETE', /^\/api\/boards\/[^/]+$/],
   ['*', /^\/api\/boards\/[^/]+\/sharing(\/.*)?$/],

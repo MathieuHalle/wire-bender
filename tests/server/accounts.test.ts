@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openDb, type Db } from '../../server/db'
 import { identities, users } from '../../server/db/schema'
-import { cleanName, me, meBody, providersOf, rename, signIn } from '../../server/utils/accounts'
+import { cleanName, me, meBody, patchMe, providersOf, rename, signIn } from '../../server/utils/accounts'
 
 let dir: string
 let db: Db
@@ -132,9 +132,51 @@ describe('names', () => {
   it('rename sets the name', () => {
     const a = userId(signIn(db, 'github', { id: '42', name: 'Ada' }))
     expect(rename(db, a, 'Ada L.')).toBe(true)
-    expect(me(db, a)).toEqual({ id: a, name: 'Ada L.', avatar: null, isAdmin: false, isPremium: false, providers: ['github'], deletedAt: null, isOnlyAdmin: false })
+    expect(me(db, a)).toEqual({ id: a, name: 'Ada L.', displayName: null, avatar: null, isAdmin: false, isPremium: false, providers: ['github'], deletedAt: null, isOnlyAdmin: false })
     expect(rename(db, a, '​')).toBe(false)
     expect(me(db, a)?.name).toBe('Ada L.')
+  })
+})
+
+describe('patchMe: the account name and the public display name', () => {
+  const row = (id: string) => db.select().from(users).where(eq(users.id, id)).get()!
+
+  it('a new account has no display name; setting one leaves the account name alone', () => {
+    const a = userId(signIn(db, 'google', { id: '1', name: 'Ada Realname' }))
+    expect(row(a).displayName).toBeNull()
+    expect(patchMe(db, a, { displayName: 'ada-solders' })).toEqual({ ok: true })
+    expect(row(a)).toMatchObject({ name: 'Ada Realname', displayName: 'ada-solders' })
+    expect(me(db, a)).toMatchObject({ name: 'Ada Realname', displayName: 'ada-solders' })
+  })
+
+  it('null, an empty text or spaces clear it', () => {
+    const a = userId(signIn(db, 'google', { id: '1', name: 'Ada' }))
+    for (const empty of [null, '', '   ']) {
+      patchMe(db, a, { displayName: 'ada-solders' })
+      expect(patchMe(db, a, { displayName: empty })).toEqual({ ok: true })
+      expect(row(a).displayName).toBeNull()
+    }
+  })
+
+  it('both names at once are written together or not at all', () => {
+    const a = userId(signIn(db, 'google', { id: '1', name: 'Ada' }))
+    expect(patchMe(db, a, { name: 'Ada L.', displayName: 'Guest' })).toEqual({ ok: false, errors: ['displayName: this name is reserved; choose another'] })
+    expect(patchMe(db, a, { name: '', displayName: 'x' })).toEqual({ ok: false, errors: ['name: must be 1 to 60 characters', 'displayName: must be 2 to 40 characters, or empty for none'] })
+    expect(row(a)).toMatchObject({ name: 'Ada', displayName: null })
+    expect(patchMe(db, a, { name: 'Ada L.', displayName: 'ada' })).toEqual({ ok: true })
+    expect(row(a)).toMatchObject({ name: 'Ada L.', displayName: 'ada' })
+  })
+
+  it('a body with neither, or not an object, is refused as before', () => {
+    const a = userId(signIn(db, 'google', { id: '1', name: 'Ada' }))
+    for (const body of [{}, null, undefined, 'Ada', ['Ada'], { other: 1 }]) expect(patchMe(db, a, body)).toEqual({ ok: false, errors: ['name: must be 1 to 60 characters'] })
+  })
+
+  it('display names are not unique', () => {
+    const a = userId(signIn(db, 'google', { id: '1', name: 'Ada' }))
+    const b = userId(signIn(db, 'google', { id: '2', name: 'Bob' }))
+    expect(patchMe(db, a, { displayName: 'solder-fan' })).toEqual({ ok: true })
+    expect(patchMe(db, b, { displayName: 'solder-fan' })).toEqual({ ok: true })
   })
 })
 
@@ -145,7 +187,7 @@ describe('GET /api/me body', () => {
     const local = { who: { kind: 'local' as const, userId: 'local' as const, author: 'Local · This computer' }, account: null, pendingDeletion: false }
     expect(meBody(db, 'local', local, ['github'])).toEqual({
       mode: 'local',
-      user: { id: 'local', name: 'Local', avatar: null, isAdmin: true, isPremium: true, providers: [], deletedAt: null, isOnlyAdmin: false },
+      user: { id: 'local', name: 'Local', displayName: null, avatar: null, isAdmin: true, isPremium: true, providers: [], deletedAt: null, isOnlyAdmin: false },
       limits: { boards: { count: 0, limit: null }, storage: null },
       providers: [],
       explore: false,
