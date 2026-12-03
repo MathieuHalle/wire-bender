@@ -19,7 +19,12 @@ describe('wording by what the person can do', () => {
     // Kept after premium lapsed: the board is private, or its link has a password, so the rest applies.
     expect(searchEnginesNote({ canUsePremium: false, visibility: 'private', hasPassword: false })).toBe(whole)
     expect(searchEnginesNote({ canUsePremium: false, visibility: 'view', hasPassword: true })).toBe(whole)
-    expect(short).not.toMatch(/premium|price|\$/i)
+    // What the app shows such an account, as the function picks it: nothing about premium or prices.
+    for (const visibility of ['view', 'edit'] as const) {
+      const shown = searchEnginesNote({ canUsePremium: false, visibility, hasPassword: false })
+      expect(shown).not.toMatch(/premium|price|private|password|\$/i)
+      expect(shown).toMatch(/search engines/)
+    }
   })
 })
 
