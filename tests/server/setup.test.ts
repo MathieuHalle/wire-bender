@@ -259,7 +259,7 @@ describe('local → public', () => {
     const bobs = createBoard(db, fixture, 'import', 'Bob', bob.userId, bob.userId)
     const historyBefore = db.select().from(revisions).all()
 
-    // A visitor on a local board's link stays connected through the move.
+    // A visitor on a local board's link: the claimed boards become private, so they are closed.
     db.update(boards).set({ visibility: 'edit' }).where(eq(boards.id, a.id)).run()
     const closed: number[] = []
     const link: PeerLink = { update: () => {}, awareness: () => {}, close: code => closed.push(code) }
@@ -278,7 +278,16 @@ describe('local → public', () => {
     const adaWho: Who = { kind: 'user', userId: ada.id, author: 'Ada', isAdmin: true, isPremium: true }
     expect(access(db, adaWho, a.id, [])).toMatchObject({ ok: true, role: 'owner' })
     expect(api.listBoardsResponse(db, ada.id, 'mine').body).toHaveLength(1)
-    expect(closed).toEqual([])
+    // The claimed boards arrive private (the new owner is premium by the same step), whatever they
+    // were set to: a board drawn at home is not public because the server went public.
+    expect(db.select({ id: boards.id, visibility: boards.visibility }).from(boards).all().sort((x, y) => x.id.localeCompare(y.id)))
+      .toEqual([{ id: a.id, visibility: 'private' }, { id: b.id, visibility: 'private' }, { id: bobs.id, visibility: 'view' }].sort((x, y) => x.id.localeCompare(y.id)))
+    const aLink = db.select().from(boards).where(eq(boards.id, a.id)).get()!.linkId
+    expect(access(db, { kind: 'anonymous' }, aLink, [])).toEqual({ ok: false, status: 404 })
+    expect(access(db, { kind: 'user', userId: bob.userId, author: 'Bob', isAdmin: false, isPremium: false }, aLink, [])).toEqual({ ok: false, status: 404 })
+    expect(closed).toEqual([4403])
+    // Someone else's board is untouched.
+    expect(access(db, { kind: 'anonymous' }, db.select().from(boards).where(eq(boards.id, bobs.id)).get()!.linkId, [])).toMatchObject({ ok: true, role: 'view' })
   })
 
   it('claiming is only once, by a real account, with the current code', () => {

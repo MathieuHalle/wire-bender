@@ -4,7 +4,7 @@
 useHead({ title: 'Connections · WireBender' })
 
 const ROUTES: [string, string][] = [
-  ['GET /api/boards?list=mine|shared|trash', 'list your boards (`id`, `name`, `head`, `visibility`, `hasPassword`, ...; `mine` by default), those in the trash, or those shared with you (`key`, `name`, `owner`, `role`, `lastOpened`; `owner` is the owner\'s account name on an edit link, their public display name on a view link, or `null`)'],
+  ['GET /api/boards?list=mine|shared|trash', 'list your boards (`id`, `name`, `head`, `visibility`, `hasPassword`, ...; `mine` by default), those in the trash, or those shared with you (`key`, `name`, `owner`, `role`, `lastOpened`; `role` is `view`, `edit` or `locked` (a link password not entered: then `name` and `owner` are `null`); `owner` is the owner\'s account name when you can edit, their public display name when you can only view, or `null`)'],
   ['POST /api/boards', '`{ "board": <board json> }` imports; `{ "name", "cols", "rows", "type", "shape"? }` creates an empty board (`shape`: round or cut corners, as in the board file), or `{ "name", "preset" }` one from a preset (`proto-4x6`, `proto-5x7`, `proto-7x9`, `chogori-22004515`); answers `{ id, head, visibility }`: the new board starts `private` in a premium account, `view` in any other (`visibility` is left out in local mode)'],
   ['POST /api/boards/import-bundle', 'a bundle zip as the raw body (`Content-Type: application/zip`, up to 50 MB) becomes a new board with its history, `201 { id, name, head, revisions, visibility }` (signed in; counts toward the board limits and the create rate)'],
   ['GET /api/boards/:id', '`{ id, name, head, board, role, signInToEdit, owner, visibility?, tags, forkedFrom }`. `id` is the key you asked with; `role` is `owner`, `edit` or `view`; `owner` is `{ name }` or `null`: the account name for the owner and an `edit` role, the public display name for a `view` role, `null` when there is none; `visibility` is given to the owner only; `signInToEdit` is true for a signed-out visitor on an edit link; `forkedFrom` is `{ key, name }` of the board this one was forked from, for its owner while they can still open that board by the link they forked it through, else `null`'],
@@ -40,7 +40,7 @@ const ROUTES: [string, string][] = [
   ['GET /api/me/export', '`wirebender-boards-<date>.zip`, a bundle per board of yours, not the trashed ones (signed in; one at a time and 6 a minute, then `429`)'],
   ['POST /api/setup', '`{ "code" }` the setup code from the log, `{ ok, admin }` (public mode, until an admin exists; see First admin)'],
   ['GET /api/admin/users', 'every account (`id`, `name`, `displayName`, `providers`, `boards`, `isPremium`, `isAdmin`, `suspendedAt`, `deletedAt`, ...) (admin)'],
-  ['PATCH /api/admin/users/:id', '`{ "premium"?, "suspended"?, "admin"? }`, each `true` or `false`; any other key is `422` (admin)'],
+  ['PATCH /api/admin/users/:id', '`{ "premium"?, "suspended"?, "admin"? }`, each `true` or `false`, and `"displayName": null` to clear a public display name; any other key is `422` (admin)'],
   ['GET /api/admin/export', '`wirebender-server-<date>.zip`, a bundle of every board of every account, trashed ones too, as `<owner>/<board>.wirebender.zip` (admin; not with a token)'],
   ['POST /api/pair/start', 'this computer only: a new pairing code, `{ code, expiresAt, url }` (local mode)'],
   ['POST /api/pair', '`{ "code", "name" }` pairs the calling device (the one call an unpaired device may make); sets its cookie (local mode)'],

@@ -203,7 +203,7 @@ const more = (b: BoardRow) => [[
               :to="`/b/${s.key}`"
               class="block truncate font-medium hover:underline"
             >
-              {{ s.name }}
+              {{ s.name ?? 'Password-protected board' }}
             </NuxtLink>
             <p class="truncate text-sm text-muted">
               {{ s.owner ? `by ${s.owner} · ` : '' }}opened {{ when(s.lastOpened) }}
@@ -211,8 +211,9 @@ const more = (b: BoardRow) => [[
           </div>
           <UBadge
             variant="subtle"
-            :color="s.role === 'edit' ? 'info' : 'neutral'"
-            :label="s.role === 'edit' ? 'Can edit' : 'Can view'"
+            :color="s.role === 'edit' ? 'info' : s.role === 'locked' ? 'warning' : 'neutral'"
+            :icon="s.role === 'locked' ? 'i-lucide-lock' : undefined"
+            :label="s.role === 'edit' ? 'Can edit' : s.role === 'locked' ? 'Password needed' : 'Can view'"
             class="max-sm:hidden"
           />
           <div class="flex shrink-0 gap-1">
@@ -222,12 +223,13 @@ const more = (b: BoardRow) => [[
               :to="`/b/${s.key}`"
             />
             <UButton
+              v-if="s.role !== 'locked'"
               size="xs"
               variant="outline"
               icon="i-lucide-git-fork"
               label="Fork"
               :loading="busy === s.key"
-              @click="copyOf(s.key, s.name, false)"
+              @click="copyOf(s.key, s.name ?? '', false)"
             />
           </div>
         </li>

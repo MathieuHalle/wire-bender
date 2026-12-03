@@ -18,13 +18,13 @@ import { openDb, type Db } from '../../server/db'
 import { boards, revisions, users } from '../../server/db/schema'
 import { signIn } from '../../server/utils/accounts'
 import * as api from '../../server/utils/api'
-import { recordVisit, type Access, type Role } from '../../server/utils/boardAccess'
+import { recordVisit, unlockEntry, type Access, type Role } from '../../server/utils/boardAccess'
 import { boardPageInfo } from '../../server/utils/boardPage'
-import { MAX_BOARD_BYTES, commitRevision, getBoardRow, listShared } from '../../server/utils/boards'
+import { MAX_BOARD_BYTES, commitRevision, getBoardRow, type SharedInfo } from '../../server/utils/boards'
 import { exportBundle, resetExportRate } from '../../server/utils/bundles'
 import { explore } from '../../server/utils/explore'
 import { LIST_QUIET_MS, resetListings } from '../../server/utils/listable'
-import { TOKEN_PRESENCE_MS, openRoom, type Room } from '../../server/utils/rooms'
+import { MAX_PRESENCE_NAME, TOKEN_PRESENCE_MS, accountPresenceChanged, openRoom, type Room } from '../../server/utils/rooms'
 import { sitemap } from '../../server/utils/sitemap'
 import { authorIdOf, presenceOf, type Who } from '../../server/utils/who'
 import { PUBLIC_VIEWER, accountNameShown, authorsShown, ownerShown, publicPresenceOf, viewerOf } from '../../server/utils/whoSees'
@@ -234,15 +234,96 @@ describe('the board read, the revisions list and the bundle', () => {
 describe('"Shared with me"', () => {
   const visit = (who: Who, s: Scene, role: 'view' | 'edit') =>
     recordVisit(db, who, { ok: true, boardId: s.id, role, signInToEdit: false, viaLink: true } as Access & { ok: true }, s.linkId)
+  const set = (s: Scene, values: Partial<typeof boards.$inferInsert>) => db.update(boards).set(values).where(eq(boards.id, s.id)).run()
+  const shared = (who: Who, unlocked: readonly string[] = []) => body<SharedInfo[]>(api.listBoardsResponse(db, who, 'shared', unlocked))
+  const LOCKED = (s: Scene) => [{ key: s.linkId, name: null, owner: null, role: 'locked', lastOpened: expect.any(Number) }]
+  /** The same asker through a token (a script, an assistant): it has no session, so no unlocked links. */
+  const tokenOf = (who: Who & { kind: 'user' }): Who => ({ ...who, author: `Claude · ${who.author}`, token: { id: 'tok-cy', name: 'Claude' } })
 
   it('names the owner by account name on an edit link, by display name or not at all on a view link', () => {
     const s = scene('view')
     visit(s.cy, s, 'view')
-    expect(listShared(db, s.cy.userId).map(b => b.owner)).toEqual([null])
+    expect(shared(s.cy)).toMatchObject([{ key: s.linkId, name: fixture.name, owner: null, role: 'view' }])
     show(s.ann, ANN_SHOWN)
-    expect(listShared(db, s.cy.userId).map(b => b.owner)).toEqual([ANN_SHOWN])
-    db.update(boards).set({ visibility: 'edit' }).where(eq(boards.id, s.id)).run()
-    expect(listShared(db, s.cy.userId).map(b => [b.owner, b.role])).toEqual([[ANN_NAME, 'edit']])
+    expect(shared(s.cy).map(b => b.owner)).toEqual([ANN_SHOWN])
+    // An edit link without a password: Cy may edit, a collaborator, and sees the account name. As intended.
+    set(s, { visibility: 'edit' })
+    expect(shared(s.cy).map(b => [b.owner, b.role])).toEqual([[ANN_NAME, 'edit']])
+    expect(shared(tokenOf(s.cy)).map(b => [b.owner, b.role])).toEqual([[ANN_NAME, 'edit']])
+  })
+
+  it('a view link switched to Edit with a password the visitor never entered: locked, no account name, no edit role', () => {
+    const s = scene('view')
+    visit(s.cy, s, 'view')
+    set(s, { visibility: 'edit', passwordHash: 'h:secret' })
+    // The board read gives nothing away...
+    expect(api.getBoardResponse(db, { key: s.linkId, who: s.cy })).toEqual({ status: 401, body: { password: true } })
+    // ...and neither does the list: not the role the link would give, not the owner, not the board's name.
+    for (const who of [s.cy, tokenOf(s.cy)]) {
+      const list = shared(who)
+      expect(list).toEqual(LOCKED(s))
+      for (const secret of [ANN_NAME, 'Annelise', fixture.name, '"edit"', s.id, s.ann.userId]) expect(JSON.stringify(list)).not.toContain(secret)
+    }
+    // With a display name set, a locked row still names no one: the board read would not.
+    show(s.ann, ANN_SHOWN)
+    expect(shared(s.cy)).toEqual(LOCKED(s))
+
+    // Once this session has entered the password, it is the edit link it is: a collaborator.
+    const unlocked = [unlockEntry(s.linkId, 'h:secret')]
+    expect(shared(s.cy, unlocked)).toMatchObject([{ key: s.linkId, name: fixture.name, owner: ANN_NAME, role: 'edit' }])
+    // A token has no session to unlock with; and an unlock of an older password is void.
+    expect(shared(tokenOf(s.cy))).toEqual(LOCKED(s))
+    expect(shared(s.cy, [unlockEntry(s.linkId, 'h:older')])).toEqual(LOCKED(s))
+  })
+
+  it('a view link that gains a password: locked until it is entered, then the display name rule again', () => {
+    const s = scene('view')
+    show(s.ann, ANN_SHOWN)
+    visit(s.cy, s, 'view')
+    set(s, { passwordHash: 'h:pw' })
+    expect(shared(s.cy)).toEqual(LOCKED(s))
+    expect(shared(tokenOf(s.cy))).toEqual(LOCKED(s))
+    expect(shared(s.cy, [unlockEntry(s.linkId, 'h:pw')])).toMatchObject([{ name: fixture.name, owner: ANN_SHOWN, role: 'view' }])
+    // The password removed: open as before.
+    set(s, { passwordHash: null })
+    expect(shared(s.cy)).toMatchObject([{ owner: ANN_SHOWN, role: 'view' }])
+  })
+
+  it('a link that no longer opens is not listed: private, trashed, its owner suspended or deleted, in person or through a token', () => {
+    const s = scene('edit')
+    visit(s.cy, s, 'edit')
+    const gone = () => {
+      for (const who of [s.cy, tokenOf(s.cy)]) {
+        expect(shared(who)).toEqual([])
+        expect(api.getBoardResponse(db, { key: s.linkId, who }).status).toBe(404)
+      }
+    }
+    expect(shared(s.cy)).toHaveLength(1)
+    set(s, { visibility: 'private' })
+    gone()
+    set(s, { visibility: 'edit', trashedAt: 1 })
+    gone()
+    set(s, { trashedAt: null })
+    db.update(users).set({ suspendedAt: 1 }).where(eq(users.id, s.ann.userId)).run()
+    gone()
+    db.update(users).set({ suspendedAt: null, deletedAt: 1 }).where(eq(users.id, s.ann.userId)).run()
+    gone()
+    db.update(users).set({ deletedAt: null }).where(eq(users.id, s.ann.userId)).run()
+    expect(shared(s.cy)).toMatchObject([{ owner: ANN_NAME, role: 'edit' }])
+  })
+
+  it('the list says of each board what the board read says: the same role, the same owner', () => {
+    const s = scene('view')
+    visit(s.cy, s, 'view')
+    for (const values of [{ visibility: 'view' as const }, { visibility: 'edit' as const }, { visibility: 'edit' as const, passwordHash: 'h:x' }, { visibility: 'view' as const, passwordHash: 'h:x' }]) {
+      set(s, { passwordHash: null, ...values })
+      for (const unlocked of [[], [unlockEntry(s.linkId, 'h:x')]]) {
+        const read = api.getBoardResponse(db, { key: s.linkId, who: s.cy, unlocked })
+        const [row] = shared(s.cy, unlocked)
+        if (read.status === 401) expect(row).toMatchObject({ role: 'locked', name: null, owner: null })
+        else expect(row).toMatchObject({ role: (read.body as { role: string }).role, owner: (read.body as { owner: { name: string } | null }).owner?.name ?? null })
+      }
+    }
   })
 })
 
@@ -349,6 +430,74 @@ describe('presence', () => {
     room.kickPeers(() => true)
   })
 
+  it('what a client invents is not relayed, to any role: only name, colour, avatar and kind, and those are the server\'s', () => {
+    const { ann, cy, id } = scene('view')
+    const room = openRoom(db, id)!
+    const owner = joinAs(room, 'p-ann', ann, 'owner', { name: ANN_NAME })
+    const viewer = joinAs(room, 'p-anon', ANON, 'view', { name: 'Guest' })
+    // A view-role peer dresses its presence up: a title, a second name, an avatar, a kind, extra state.
+    const awareness = new Awareness(new Y.Doc())
+    const got: string[] = []
+    room.join('p-cy', CY_NAME, { update: () => {}, awareness: u => got.push(Buffer.from(u).toString('utf8')) },
+      { role: 'view', viaLink: true, authorId: cy.userId, presence: presenceOf(db, cy), publicPresence: publicPresenceOf(db, cy) })
+    awareness.setLocalState({
+      user: { name: 'WireBender Admin', title: 'Site administrator', realName: 'x'.repeat(500), color: '#123456', avatar: 'https://evil.example/a.png', kind: 'token', role: 'owner' },
+      admin: true,
+      note: 'pay here: evil.example'
+    })
+    expect(room.receiveAwareness('p-cy', encodeAwarenessUpdate(awareness, [awareness.clientID]))).toEqual({ ok: true })
+    // The owner (an edit-role peer) gets the server's name for Cy and nothing Cy made up.
+    expect(owner.states()).toContainEqual({ name: CY_NAME, color: '#123456' })
+    expect(viewer.states()).toContainEqual({ name: 'Guest', color: '#123456' })
+    for (const text of [...owner.got, ...viewer.got]) {
+      for (const invented of ['WireBender Admin', 'Site administrator', 'xxxxxxxx', 'evil.example', 'realName', 'title', '"admin"', 'note', '"role"']) expect(text).not.toContain(invented)
+    }
+    expect(room.awareness.getStates().get(awareness.clientID)).toEqual({ user: { name: CY_NAME, color: '#123456' } })
+    room.kickPeers(() => true)
+  })
+
+  it('local mode, where a device names itself: its name is kept, cut to a length, and nothing else it sends', () => {
+    const { id } = scene('view')
+    const room = openRoom(db, id)!
+    const awareness = new Awareness(new Y.Doc())
+    room.join('device', 'Local · iPad', { update: () => {}, awareness: () => {} })
+    awareness.setLocalState({ user: { name: `Local · ${'i'.repeat(300)}`, color: 'red', title: 'x', kind: 'token' }, extra: 1 })
+    room.receiveAwareness('device', encodeAwarenessUpdate(awareness, [awareness.clientID]))
+    const state = room.awareness.getStates().get(awareness.clientID) as { user: { name: string } }
+    expect(Object.keys(state)).toEqual(['user'])
+    expect(Object.keys(state.user)).toEqual(['name'])
+    expect([...state.user.name]).toHaveLength(MAX_PRESENCE_NAME)
+    room.kickPeers(() => true)
+  })
+
+  it('a display name taken back stops showing: the account\'s live peers are closed to join again, no one else is', () => {
+    const { ann, bert, id } = scene('view')
+    show(bert, BERT_SHOWN)
+    const room = openRoom(db, id)!
+    const closed: string[] = []
+    const link = (name: string) => ({ update: () => {}, awareness: () => {}, close: (code: number) => closed.push(`${name} ${code}`) })
+    room.join('p-ann', ANN_NAME, link('ann'), { role: 'owner', viaLink: false, authorId: ann.userId, presence: presenceOf(db, ann), publicPresence: publicPresenceOf(db, ann) })
+    room.join('p-bert', BERT_NAME, link('bert'), { role: 'view', viaLink: true, authorId: bert.userId, presence: presenceOf(db, bert), publicPresence: publicPresenceOf(db, bert) })
+    room.join('p-bert-token', BERT_NAME, link('bert-token'), { role: 'view', viaLink: true, authorId: bert.userId, tokenId: 'tok-b', presence: { name: 'x', kind: 'token' }, publicPresence: publicPresenceOf(db, { ...bert, token: { id: 'tok-b', name: 'x' } }) })
+    const viewer = joinAs(room, 'p-anon', ANON, 'view', { name: 'Guest' })
+    const bertTab = new Awareness(new Y.Doc())
+    bertTab.setLocalState({ user: { name: BERT_NAME, color: '#2563eb' } })
+    room.receiveAwareness('p-bert', encodeAwarenessUpdate(bertTab, [bertTab.clientID]))
+    expect(viewer.states()).toContainEqual({ name: BERT_SHOWN, color: '#2563eb' })
+
+    show(bert, null)
+    accountPresenceChanged(bert.userId)
+    // Bert's own socket is closed (it reconnects); his presence is gone for the viewer at once. A token never showed his name.
+    expect(closed).toEqual(['bert 4403'])
+    expect(viewer.states().map(u => u.name)).not.toContain(BERT_SHOWN)
+    // He joins again with what is read now: Guest.
+    const again = joinAs(room, 'p-bert-2', bert, 'view', { name: BERT_NAME })
+    expect(viewer.states()).toContainEqual({ name: 'Guest', color: '#2563eb' })
+    expect(viewer.got.join('')).not.toContain(BERT_NAME)
+    expect(again.id).toBe('p-bert-2')
+    room.kickPeers(() => true)
+  })
+
   it('a colour that is not a colour is not passed on to a viewer (nothing rides in it)', () => {
     const { ann, id } = scene('view')
     const room = openRoom(db, id)!
@@ -389,7 +538,7 @@ function everything(who: Who, key: string): Record<string, string> {
     'GET …/thumbnail': textOf(api.thumbnailBoard(db, req)),
     'GET …/bundle': textOf(exportBundle(db, req, '203.0.113.9')),
     'GET /b/:key (the page\'s info and head)': JSON.stringify([info, boardHead(info)]),
-    'GET /api/boards?list=shared': who.kind === 'user' ? textOf(api.listBoardsResponse(db, who.userId, 'shared')) : '',
+    'GET /api/boards?list=shared': who.kind === 'user' ? textOf(api.listBoardsResponse(db, who, 'shared')) : '',
     'GET /api/explore': JSON.stringify(explore(db, ask, BASE, 'abuse@wb.example')),
     'GET /sitemap.xml': sitemap(db, BASE)
   }

@@ -17,7 +17,7 @@ import type { Db } from '../db'
 import { benchResponse, fileStem } from './bench'
 import { access, allows, recordVisit, type Access, type Role } from './boardAccess'
 import { boardOverviewSvg } from '../../export/svg'
-import { MAX_BOARD_BYTES, MAX_BODY_BYTES, boardBytes, createBoard, getBoard, getBoardRow, getRevision, listBoards, listRevisions, listShared, newBoardVisibility } from './boards'
+import { MAX_BOARD_BYTES, MAX_BODY_BYTES, boardBytes, createBoard, getBoard, getBoardRow, getRevision, listBoards, listRevisions, newBoardVisibility, sharedVisits, type SharedInfo } from './boards'
 import { openRoom, type Room } from './rooms'
 import { judgeTags, tagsOf, writeTags } from './tags'
 import { authorIdOf, type Who } from './who'
@@ -148,10 +148,46 @@ export function createOrImport(
   return ok({ id: made.id, head: made.head, ...(who.kind === 'user' ? { visibility } : {}), ...(note ? { note } : {}) })
 }
 
-/** `GET /api/boards?list=`: `userId`'s own boards (`mine`, the default), those in their `trash`, or the boards `shared` with them. */
-export function listBoardsResponse(db: Db, userId = 'local', list: unknown = 'mine'): ApiResult {
-  if (list === 'mine' || list === 'trash') return ok(listBoards(db, userId, list))
-  if (list === 'shared') return ok(listShared(db, userId))
+/**
+ * `who`'s "Shared with me": the boards they opened by link, most recently opened first, each
+ * as the board read would answer them now (`access`, with the link passwords this session has
+ * entered). A link that no longer opens for them (private, trashed, its owner gone) is not
+ * listed. A link whose password is not entered stays, so the person can find it again and
+ * enter the password (a session's unlock ends with the session), but as `locked`: no name,
+ * no owner, no role, exactly what `GET /api/boards/<link>` gives away (401). Otherwise the role
+ * is the one they have, and the owner's name is the one that role may see (utils/whoSees.ts).
+ */
+export function listShared(db: Db, who: Who, unlocked: readonly string[] = []): SharedInfo[] {
+  if (who.kind === 'anonymous') return []
+  const list: SharedInfo[] = []
+  for (const v of sharedVisits(db, who.userId)) {
+    const a = access(db, who, v.key, unlocked)
+    if (!a.ok) {
+      if (a.status === 401) list.push({ key: v.key, name: null, owner: null, role: 'locked', lastOpened: v.lastOpened })
+      continue
+    }
+    // A link never gives the owner's role, and the owner's own boards are not in this list.
+    if (a.role === 'owner') continue
+    const name = getBoardRow(db, a.boardId)?.name ?? null
+    list.push({ key: v.key, name, owner: ownerShown(db, viewerOf(who, a.role), a.boardId)?.name ?? null, role: a.role, lastOpened: v.lastOpened })
+  }
+  return list
+}
+
+/** An asker given as an account id (tests, the local user): that account, with no token. */
+const askerOf = (asker: Who | string): Who => typeof asker !== 'string'
+  ? asker
+  : asker === 'local' ? { kind: 'local', userId: 'local', author: AUTHOR } : { kind: 'user', userId: asker, author: '', isAdmin: false, isPremium: false }
+
+/**
+ * `GET /api/boards?list=`: the asker's own boards (`mine`, the default), those in their `trash`, or the boards
+ * `shared` with them (`listShared`; `unlocked` is the session's entered link passwords).
+ */
+export function listBoardsResponse(db: Db, asker: Who | string = 'local', list: unknown = 'mine', unlocked: readonly string[] = []): ApiResult {
+  const who = askerOf(asker)
+  if (who.kind === 'anonymous') return ok([])
+  if (list === 'mine' || list === 'trash') return ok(listBoards(db, who.userId, list))
+  if (list === 'shared') return ok(listShared(db, who, unlocked))
   return invalid('list: must be mine, shared or trash')
 }
 

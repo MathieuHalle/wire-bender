@@ -3,7 +3,6 @@ import { and, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { BoardFile } from '~core/schema'
 import { summarize } from '#shared/summary'
 import { sameItems, stable } from '#shared/yboard'
-import { nameShown } from '#shared/displayName'
 import type { Db } from '../db'
 import { boardTags, boards, linkVisits, revisions, users, type BoardVisibility, type RevisionHow } from '../db/schema'
 import { LIST_QUIET_MS, listingFacts, resetListings } from './listable'
@@ -37,11 +36,14 @@ export interface BoardInfo {
 }
 
 /**
- * A board in "Shared with me": reached by its link only, so it carries the link id, never the
- * board id. `owner` is the owner's name as this visitor may see it (shared/displayName.ts
- * `nameShown`): the account name on an edit link, the display name on a view link, or null.
+ * A board in "Shared with me", as its visitor may see it now (utils/api.ts `listShared`):
+ * reached by its link only, so it carries the link id, never the board id. `role` is what the
+ * link gives this asker today, by the same decision as the board read; `locked` is a link
+ * whose password this session has not entered: then `name` and `owner` are null, as the board
+ * read would say nothing of the board either. `owner` is the owner's name as this visitor may
+ * see it (utils/whoSees.ts), or null.
  */
-export interface SharedInfo { key: string, name: string, owner: string | null, role: 'view' | 'edit', lastOpened: number }
+export interface SharedInfo { key: string, name: string | null, owner: string | null, role: 'view' | 'edit' | 'locked', lastOpened: number }
 export interface RevisionInfo { n: number, createdAt: number, author: string, how: RevisionHow, target: number | null, summary: string, imported: boolean }
 
 /** A row's tags as one text, for a list query: `group_concat` of its `board_tags` rows (by `board_tags_board_idx`). */
@@ -176,25 +178,24 @@ export function listBoards(db: Db, ownerId: string, which: 'mine' | 'trash'): Bo
     .map(b => ({ ...b, hasPassword: b.hasPassword === 1, tags: tagsFromText(b.tags) }))
 }
 
+/** A visit behind "Shared with me": the link the board was opened by, and when. */
+export interface SharedVisit { key: string, boardId: string, lastOpened: number }
+
 /**
- * `userId`'s "Shared with me": the boards they opened by link whose link still opens, most
- * recently opened first. A visit keeps the link id it was made with, so a regenerated link
- * drops out; so do private and trashed boards, and those of a deleted or suspended account. A link
- * password does not: the board asks for it when opened.
+ * The boards `userId` opened by a link that is still the board's link, most recently opened
+ * first: the candidates for "Shared with me". A visit keeps the link id it was made with, so a
+ * regenerated link drops out; private and trashed boards and those of a deleted or suspended
+ * account are left out here already. What each row may say, and whether it shows at all, is
+ * decided per asker by the board access step (utils/api.ts `listShared`), never from the
+ * board's setting alone.
  */
-export function listShared(db: Db, userId: string): SharedInfo[] {
-  return db.select({ key: boards.linkId, name: boards.name, ownerId: users.id, ownerName: users.name, ownerDisplayName: users.displayName, role: boards.visibility, lastOpened: linkVisits.lastOpened })
+export function sharedVisits(db: Db, userId: string): SharedVisit[] {
+  return db.select({ key: boards.linkId, boardId: boards.id, lastOpened: linkVisits.lastOpened })
     .from(linkVisits)
     .innerJoin(boards, and(eq(boards.id, linkVisits.boardId), eq(boards.linkId, linkVisits.linkId)))
     .innerJoin(users, eq(users.id, boards.ownerId))
     .where(and(eq(linkVisits.userId, userId), ne(boards.ownerId, userId), ne(boards.visibility, 'private'), isNull(boards.trashedAt), isNull(users.deletedAt), isNull(users.suspendedAt)))
     .orderBy(desc(linkVisits.lastOpened)).all()
-    .map(({ ownerId, ownerName, ownerDisplayName, ...b }) => ({
-      ...b,
-      role: b.role as 'view' | 'edit',
-      // A signed-in visitor on an edit link may edit: a collaborator. On a view link, the public.
-      owner: nameShown({ userId, canEdit: b.role === 'edit' }, { id: ownerId, name: ownerName, displayName: ownerDisplayName })
-    }))
 }
 
 /** A revision's author as the asker may see it (utils/whoSees.ts `authorsShown`); the stored text when no one says otherwise. */

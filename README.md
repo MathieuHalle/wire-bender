@@ -97,7 +97,7 @@ Whenever `NUXT_SESSION_PASSWORD` is set, nuxt-auth-utils logs that it "is not us
 
 ### First admin
 
-A public server with no admin prints a setup code in its log, `[wirebender] setup code: …`. Sign in, then enter the code at `/setup`. You become admin and premium, and every board owned by the built-in Local user (your local-mode boards) moves to you, with its history. Each restart prints a new code until an admin exists; the old one stops working. After 5 wrong codes from one address, it is refused for 10 minutes.
+A public server with no admin prints a setup code in its log, `[wirebender] setup code: …`. Sign in, then enter the code at `/setup`. You become admin and premium, and every board owned by the built-in Local user (your local-mode boards) moves to you, with its history. **Moving from local to public:** those boards arrive **Private**, whatever they were before (you are premium from the same step), so nothing you drew at home is public because the server now is; open a board's Sharing tab to give it a link. Each restart prints a new code until an admin exists; the old one stops working. After 5 wrong codes from one address, it is refused for 10 minutes.
 
 ### Admin page
 
@@ -124,7 +124,11 @@ An optional link password is asked once per session. The owner can show it again
 An account has two names, both in Settings › Account:
 
 - **Name**: the account name. It comes from GitHub or Google when you first sign in (with Google it is usually your real name), and you can change it. Only you and the people who can **edit** a board with you see it: the board's owner, and signed-in visitors on an **Edit** link.
-- **Public display name**: optional, empty to begin with. It is all that someone who can only **view** is shown of you: 2 to 40 characters, any script, not unique. Names that imitate the app or a role are refused (`WireBender…`, `Admin`, `Administrator`, `Moderator`, `Support`, `Staff`, `System`, `Local`, `Guest`, `Visitor`, `Anonymous`, `Owner`, `Collaborator`, `Recovered`), and so are line breaks and invisible characters. Leave it empty and nothing about you is shown.
+- **Public display name**: optional, empty to begin with. It is all that someone who can only **view** is shown of you. Leave it empty and nothing about you is shown. The rules:
+  - 2 to 40 characters, any script, emoji too; not unique. It is stored in one Unicode form (NFKC), trimmed, with runs of spaces made one. Characters that render blank (odd spaces, Hangul fillers, the braille blank) count as spaces, so a name cannot be made of them.
+  - No line breaks, control characters or invisible characters, and no stack of combining marks (at most 4 in a row, 20 in all).
+  - Not a name a reader would take for the app or for a role in it: `WireBender` anywhere in the name; `Admin`, `Administrator`, `Moderator`, `Support` or `Staff` as a word in it; and, as the whole name, `System`, `Local`, `Guest`, `Visitor`, `Anonymous`, `Owner`, `Collaborator`, `Recovered`, `The owner`, `A collaborator`, `A script or assistant` (the words the app itself shows in place of a name). Case, spacing, accents and the common Cyrillic and Greek look-alike letters do not get one through (`Аdmin` with a Cyrillic А is refused). That look-alike check covers these reserved words only: two people may still pick names that look alike.
+  - An admin can clear a display name in Settings › Server Admin (**Clear**), never set one.
 
 | Who looks at a board | sees for an account |
 | --- | --- |
@@ -167,7 +171,7 @@ With `WIREBENDER_REPORT_EMAIL` set to an address, every public board page and ev
 
 Local mode has no browse page, whatever the setting says: it has no public.
 
-Boards opened by someone else's link are listed under **Shared with me** (with the owner's name as that visitor may see it: see "Your name, and what visitors see"). A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
+Boards opened by someone else's link are listed under **Shared with me** (with the owner's name as that visitor may see it: see "Your name, and what visitors see"). Each row says what the link gives you now. A link that has a password you have not entered in this session shows as **Password-protected board** with no name and no owner, until you open it and enter the password; a link that no longer opens (made private, trashed, its owner gone) is not listed. A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
 
 ## Trash, deletion and limits
 
@@ -320,7 +324,7 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 
 | Route | Does |
 | --- | --- |
-| `GET /api/boards?list=mine\|shared\|trash` | list your boards (`id`, `name`, `head`, `visibility`, `hasPassword`, `tags`, ...; `mine` by default), those in the trash, or those shared with you (`key`, `name`, `owner`, `role`, `lastOpened`; `owner` is the owner's account name on an edit link, their public display name on a view link, or `null`) |
+| `GET /api/boards?list=mine\|shared\|trash` | list your boards (`id`, `name`, `head`, `visibility`, `hasPassword`, `tags`, ...; `mine` by default), those in the trash, or those shared with you (`key`, `name`, `owner`, `role`, `lastOpened`; `role` is `view`, `edit` or `locked`, decided as `GET /api/boards/:id` would for you now; `owner` is the owner's account name when you can edit, their public display name when you can only view, or `null`; a `locked` row (a link password not entered in this session; always with a token) has `name: null` and `owner: null`) |
 | `POST /api/boards` | `{ "board": <board json> }` imports; `{ "name", "cols", "rows", "type", "shape"?, "copper"? }` creates an empty board (`shape`: round or cut corners, as in the board file; `copper: "strips"`: a stripboard, a strip along every row), or `{ "name", "preset" }` one from a preset (`proto-4x6`, `proto-5x7`, `proto-7x9`, `chogori-22004515`, the breadboards `bb-830` (split rails), `bb-830-full`, `bb-400`, `bb-170`, and the stripboards `vero-95x127`, `vero-64x95`); answers `{ id, head, visibility }` (`visibility` is what the new board starts as: `private` in a premium account, `view` in any other; left out in local mode, which has no sharing), with a `note` when the preset has not yet been checked against a real board (the breadboards, the two stripboards and `proto-4x6`: what to compare with yours). An imported board is held to the write rules below; `"lenient": true` beside `board` skips them (the app's Import button and `wirebender import` send it) |
 | `POST /api/boards` with `"tags": [...]` | any of the three, plus the new board's tags, by the rules of `PUT .../tags` below; a refused list makes no board |
 | `POST /api/boards/import-bundle` | a bundle zip as the raw body (`Content-Type: application/zip`, up to 50 MB) becomes a new board with its history, `201 { id, name, head, revisions, visibility }` (signed in; counts toward the board limits and the create rate; `visibility` as for `POST /api/boards`) |
@@ -359,7 +363,7 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `GET /api/me/export` | `wirebender-boards-<date>.zip`, a bundle per board of yours, not the trashed ones (signed in; one at a time and 6 a minute, then `429`) |
 | `POST /api/setup` | `{ "code" }` the setup code from the log, `{ ok, admin }` (public mode, until an admin exists; see First admin) |
 | `GET /api/admin/users` | every account (`id`, `name`, `displayName`, `providers`, `boards`, `isPremium`, `isAdmin`, `suspendedAt`, `deletedAt`, ...) (admin) |
-| `PATCH /api/admin/users/:id` | `{ "premium"?, "suspended"?, "admin"? }`, each `true` or `false`; any other key is `422` (admin) |
+| `PATCH /api/admin/users/:id` | `{ "premium"?, "suspended"?, "admin"? }`, each `true` or `false`, and `"displayName": null` to clear the account's public display name (an admin cannot set one); any other key or value is `422` (admin) |
 | `GET /api/admin/boards/:key` | a board by its link id or board id: `{ key, name, hidden, tags }` (admin; not with a token) |
 | `PATCH /api/admin/boards/:key` | `{ "hidden"?: true\|false, "tags"?: ["featured"] }`: hides the board from every public listing or shows it again; `tags` is the reserved tags it should carry (any other tag is `422`: those are its owner's). Answers like the GET (admin; not with a token) |
 | `GET /api/admin/export` | `wirebender-server-<date>.zip`, a bundle of every board of every account, trashed ones too, as `<owner>/<board>.wirebender.zip` (admin; not with a token) |

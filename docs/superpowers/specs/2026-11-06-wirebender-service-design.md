@@ -118,6 +118,9 @@ The bench tablet (or a phone) gets in by pairing once:
 A data folder first used in local mode can be run in public mode later. The person who
 completes the setup code (below) becomes the admin and **takes over the local user's
 boards**, with their history.
+*(Added 2026-12-03: the boards arrive Private. The admin is premium from the same step, and a
+premium account's new boards start private; see
+`2026-12-03-wirebender-display-name-and-private-default-design.md`.)*
 
 ### First run in public mode: the setup code
 

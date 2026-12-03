@@ -11,7 +11,7 @@ import { exploreSetting, reportEmailSetting } from './exploreSettings'
 import { accountLimits, type AccountLimits } from './limits'
 import { resetListings } from './listable'
 import type { Mode } from './mode'
-import { kickAccount } from './rooms'
+import { accountPresenceChanged, kickAccount, kickLinkPeers } from './rooms'
 import { tokensRevoked } from './tokenEvents'
 import type { SessionState } from './who'
 
@@ -172,7 +172,11 @@ export function patchMe(db: Db, userId: string, body: unknown): { ok: true } | {
   }
   if (errors.length === 0 && Object.keys(set).length === 0) errors.push(`name: must be 1 to ${MAX_NAME} characters`)
   if (errors.length > 0) return { ok: false, errors }
-  return db.update(users).set(set).where(eq(users.id, userId)).run().changes === 1 ? { ok: true } : { ok: false, errors: ['no such account'] }
+  const before = 'displayName' in set ? userRow(db, userId)?.displayName : undefined
+  if (db.update(users).set(set).where(eq(users.id, userId)).run().changes !== 1) return { ok: false, errors: ['no such account'] }
+  // A display name set, changed or cleared: the account's live peers join again, so no one who may only view keeps the old one.
+  if ('displayName' in set && before !== set.displayName) accountPresenceChanged(userId)
+  return { ok: true }
 }
 
 export interface MeBody {
@@ -297,21 +301,30 @@ export function checkSetupCode(db: Db, code: unknown, address: string | undefine
  * left. Refused once an admin exists, when `tag` (checkSetupCode's) is not the current
  * code's (R11), and for the local user or an unknown, suspended or deleted account.
  *
- * Live rooms of the moved boards are left as they are: in public mode the local user can't
- * sign in, so every peer there came by the share link, and the move changes no link's role.
+ * The moved boards become private (owner, 2026-12-03: a premium account's new boards start
+ * private, and these are new to this account, which the same transaction makes premium): a
+ * board drawn at home is not public because the server went public. Their links stop opening:
+ * whoever is on one by its link is closed, and the boards leave every public listing.
  */
 export function claimSetup(db: Db, userId: string, tag: string, now = Date.now()): { ok: true, moved: number } | { ok: false } {
-  return db.transaction((tx) => {
+  let movedIds: string[] = []
+  const result = db.transaction((tx): { ok: true, moved: number } | { ok: false } => {
     if (userId === 'local' || setupDone(tx)) return { ok: false }
     const current = tx.select({ codeHash: setup.codeHash }).from(setup).all().find(r => r.codeHash !== null)?.codeHash ?? null
     if (current === null || !sameTag(tag, setupTag(current))) return { ok: false }
     const user = userRow(tx, userId)
     if (!user || user.suspendedAt !== null || user.deletedAt !== null) return { ok: false }
     tx.update(users).set({ isAdmin: 1, isPremium: 1 }).where(eq(users.id, userId)).run()
-    const moved = tx.update(boards).set({ ownerId: userId }).where(eq(boards.ownerId, 'local')).run().changes
+    movedIds = tx.select({ id: boards.id }).from(boards).where(eq(boards.ownerId, 'local')).all().map(b => b.id)
+    const moved = tx.update(boards).set({ ownerId: userId, visibility: 'private' }).where(eq(boards.ownerId, 'local')).run().changes
     if (tx.update(setup).set({ codeHash: null, doneAt: now }).run().changes === 0) tx.insert(setup).values({ codeHash: null, doneAt: now }).run()
     return { ok: true, moved }
   })
+  if (result.ok && movedIds.length > 0) {
+    for (const id of movedIds) kickLinkPeers(id)
+    resetListings()
+  }
+  return result
 }
 
 // Admin (spec §3): the accounts, their premium flag and suspension. Nothing else: the admin
@@ -361,8 +374,11 @@ export function listAccounts(db: Db): AccountRow[] {
     .map(u => accountRow(db, u, counts))
 }
 
-/** The only keys `PATCH /api/admin/users/:id` takes. */
+/** The switches `PATCH /api/admin/users/:id` takes. */
 const PATCHABLE = ['premium', 'suspended', 'admin'] as const
+/** And `displayName`, which an admin may only clear (`null`): what the public is shown is the person's to choose, an admin's to remove. */
+const CLEARABLE = 'displayName'
+const ADMIN_KEYS: readonly string[] = [...PATCHABLE, CLEARABLE]
 
 export type PatchAccountResult
   = | { status: 200, body: AccountRow }
@@ -394,8 +410,9 @@ class Refused {
 }
 
 /**
- * `PATCH /api/admin/users/:id` `{ premium?, suspended?, admin? }` by the admin `adminId`, and
- * no other key (422). Suspending keeps the first date; the account's sessions count as signed
+ * `PATCH /api/admin/users/:id` `{ premium?, suspended?, admin?, displayName?: null }` by the admin
+ * `adminId`, and no other key (422). `displayName: null` clears the account's public display
+ * name (moderation: a name shown on public pages); an admin cannot set one. Suspending keeps the first date; the account's sessions count as signed
  * out from their next request (whoIs reads the row every time), and its boards behave like
  * a deleted owner's (ruling R10). An admin can't suspend their own account, nor drop their
  * own admin flag while no other active account is admin (409, R13).
@@ -406,11 +423,13 @@ export function patchAccount(db: Db, adminId: string, id: string, body: unknown,
   const json = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : null
   if (!json) return { status: 422, body: { errors: ['the body must be a JSON object'] } }
   // Anything else (isAdmin, name…) is refused, not ignored: a caller must not think it took.
-  const unknownKeys = Object.keys(json).filter(k => !(PATCHABLE as readonly string[]).includes(k))
-  if (unknownKeys.length > 0) return { status: 422, body: { errors: unknownKeys.map(k => `${k}: not something an admin can change (premium, suspended, admin)`) } }
+  const unknownKeys = Object.keys(json).filter(k => !ADMIN_KEYS.includes(k))
+  if (unknownKeys.length > 0) return { status: 422, body: { errors: unknownKeys.map(k => `${k}: not something an admin can change (premium, suspended, admin, displayName)`) } }
   const errors: string[] = []
   for (const k of PATCHABLE) if (k in json && typeof json[k] !== 'boolean') errors.push(`${k}: must be true or false`)
-  if (!PATCHABLE.some(k => k in json)) errors.push('give premium, suspended or admin')
+  const clearName = CLEARABLE in json
+  if (clearName && json[CLEARABLE] !== null) errors.push('displayName: an admin can only clear it (send null)')
+  if (!ADMIN_KEYS.some(k => k in json)) errors.push('give premium, suspended, admin or displayName')
   if (errors.length > 0) return { status: 422, body: { errors } }
   const premium = json.premium as boolean | undefined
   const suspended = json.suspended as boolean | undefined
@@ -428,6 +447,7 @@ export function patchAccount(db: Db, adminId: string, id: string, body: unknown,
       if (premium !== undefined) tx.update(users).set({ isPremium: premium ? 1 : 0 }).where(eq(users.id, id)).run()
       if (suspended === true) tx.update(users).set({ suspendedAt: now }).where(and(eq(users.id, id), isNull(users.suspendedAt))).run()
       if (suspended === false) tx.update(users).set({ suspendedAt: null }).where(eq(users.id, id)).run()
+      if (clearName) tx.update(users).set({ displayName: null }).where(eq(users.id, id)).run()
       if (activeAdmins(tx).length === 0) throw new Refused({ status: 409, body: { error: ONLY_ADMIN } })
       if (!callerActive) throw new Refused({ status: 404, body: { error: 'not found' } })
     })
@@ -445,5 +465,7 @@ export function patchAccount(db: Db, adminId: string, id: string, body: unknown,
     const owned = db.select({ id: boards.id }).from(boards).where(eq(boards.ownerId, id)).all()
     kickAccount(id, new Set(owned.map(b => b.id)))
   }
+  // A cleared display name stops showing to live view-only peers at once.
+  if (clearName && target.displayName !== null) accountPresenceChanged(id)
   return { status: 200, body: accountRow(db, userRow(db, id)!, boardCounts(db)) }
 }

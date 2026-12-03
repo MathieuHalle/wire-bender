@@ -57,18 +57,42 @@ account has none).
 
 **The value** (`shared/displayName.ts`, `judgeDisplayName`, pure, tested):
 
-- Unicode NFC; trimmed; a run of spaces becomes one space.
-- 2 to 40 characters, counted in code points. Free text otherwise: accents, non-Latin
-  scripts and emoji are fine.
-- Refused (422, with the reason): control characters, line and paragraph breaks, lone
-  surrogates, and invisible format characters (zero-width space, the bidirectional
-  overrides), except the zero-width joiner and non-joiner inside a name, which Persian, Indic
-  scripts and emoji sequences need.
-- Refused: a name that imitates the app or a role in it. With case, spaces and punctuation
-  ignored, the name may not be one of `wirebender`, `admin`, `administrator`, `moderator`,
-  `support`, `staff`, `system`, `local`, `guest`, `visitor`, `anonymous`, `owner`, `theowner`,
-  `collaborator`, `acollaborator`, `recovered`, and may not start with `wirebender`
-  (`WireBender Team`). Look-alike letters from another script are not caught.
+*(Rewritten 2026-12-03 after the review of pull request 12.)* In this order:
+
+1. **One form.** The text is put in Unicode NFKC, and that is what is checked and stored
+   (full-width letters become plain ones).
+2. **Blanks are spaces.** Every character that renders as nothing or as a space counts as a
+   space: the Unicode space separators, the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0)
+   and the braille blank (U+2800). Spaces are trimmed and a run of them becomes one. A name
+   made only of them is no name.
+3. **Nothing invisible.** Refused (422, with the reason): control characters, line and
+   paragraph breaks, lone surrogates, unassigned code points, and invisible format characters
+   (zero-width space, the bidirectional overrides, tag characters), except the zero-width
+   joiner and non-joiner inside a name, which Persian, Indic scripts and emoji sequences need.
+4. **No stack of marks.** At most 4 combining marks in a row and 20 in the whole name
+   (accents, vowel signs, variation selectors). Marks at the start, with nothing to sit on, are
+   dropped. Vietnamese, Hindi, Thai and pointed Hebrew names pass.
+5. **Length.** 2 to 40 code points, at least 2 of them visible characters (marks, joiners and
+   spaces do not count toward the 2). Free text otherwise: any script, emoji, punctuation.
+6. **Not reserved.** For this check only, the name is reduced to a skeleton: accents
+   dropped, the common Cyrillic and Greek look-alikes of Latin letters folded to Latin (a
+   short explicit table in the file: `а е о р с х у і ј ѕ һ`, `Α Β Ε Ζ Η Ι Κ Μ Ν Ο Ρ Τ Υ Χ`,
+   their other case, and a few more), lower case, split into words at anything that is not a
+   letter or a digit. Refused:
+   - the app's name anywhere in it, however spaced: `WireBender`, `Wire Bender`,
+     `Official WireBender`, `WireBender Team`, `wirebender.net`;
+   - a role word as a word anywhere: `admin`, `administrator`, `moderator`, `support`,
+     `staff` (`Admin`, `Site Admin`, `Tom Staff`; `Adminta` and `Badminton fan` are names);
+   - as the whole name: `system`, `local`, `guest`, `visitor`, `anonymous`, `owner`,
+     `collaborator`, `recovered`, and each neutral label the app shows in place of a name
+     (`The owner`, `A collaborator`, `Guest`, `A script or assistant`). The labels are
+     constants in the same file and the check reads them, so the two cannot drift; a test
+     asserts every label is refused. (`Guestav`, `Local Larry` are names.)
+
+   **Look-alike protection is limited to these reserved words.** Nothing stops two accounts
+   from choosing names that look the same, a look-alike of another person's name, or a
+   reserved word spelled with digits (`Adm1n`) or with a script outside the table. A real
+   Cyrillic or Greek name is stored as typed and accepted (`Ольга`, `Αλέξανδρος`).
 - Empty, or only spaces, or `null`: no display name.
 - Not unique. It is escaped wherever it is shown (Vue text interpolation; JSON), and is in no
   URL, file name or header.
@@ -195,18 +219,54 @@ search engines". In the app the board list already marks each board (View, Edit,
 - **`owner` is `null`**, not `{ name: "" }`, when there is nothing to show; "Shared with me"
   rows the same.
 - **The admin's account list shows the display name** (an admin must be able to see a name
-  that is shown to the public). There is no admin control to clear one; suspending the
+  that is shown to the public). *(Changed after the review: an admin can clear one, see
+  "After the review".)* Before that, suspending the
   account is what exists.
 - **`visibility` is in the owner's board read and in create answers**; in local mode the
   create answers leave it out (there is no sharing to describe).
-- **Presence keeps the name it was given when the socket joined**, as the account name
-  always did: a display name set or cleared shows from the peer's next connect. The API
-  answers and the history follow at once.
+- **A display name set, changed or cleared closes that account's live sockets** (4403), which
+  reconnect at once and join with the name read fresh; see "After the review". The API
+  answers and the history follow at once, as before.
+
+## After the review of pull request 12 (2026-12-03)
+
+- **"Shared with me" uses the board read's access decision.** The list took a board's role,
+  and with it which of the owner's names to show, from the board's setting alone: a visitor
+  who once opened a View link was told `role: edit` and the owner's account name after the
+  owner switched the link to Edit with a password the visitor never entered. Now each row is
+  decided by `access()` for this asker with the link passwords this session has entered
+  (`listShared` in `server/utils/api.ts`), for the role it reports and for what it shows. A
+  link that no longer opens (private, trashed, its owner suspended or deleted) is not listed,
+  as before. **A link whose password is not entered stays in the list, as locked**:
+  `{ key, name: null, owner: null, role: "locked", lastOpened }`, shown as "Password-protected
+  board · opened …" with a "Password needed" badge and no Fork button. It stays because a
+  password is asked once per session: dropping the row would lose the person their way back
+  to a board they have the password for. It says nothing the board read would not (401
+  `{ password: true }`): not the board's current name, not the owner (display name included),
+  not the role the link would give. A token has no session, so a password link is always
+  locked to it.
+- **An admin can clear a display name**, and only clear it: `PATCH /api/admin/users/:id`
+  `{ "displayName": null }` (any other value is 422; the admin routes are already closed to
+  tokens). Server Admin shows "Shown as: …" with a Clear button.
+- **Taking a name back reaches live peers.** When a display name is set, changed or cleared
+  (by the person or by an admin), that account's sockets in every open room are closed with
+  4403; the app reconnects at once and the peer joins with the presence read fresh, so its old
+  presence is removed for everyone immediately. Restamping in place was not done: the server
+  would have to advance the client's own presence clock, and that client's next update would
+  then be ignored. A token's sockets are left alone: they never showed the name.
+- **Presence is built from an allow-list, for every role.** The room relays
+  `{ user: { name, color?, avatar?, kind? } }` and nothing else of what a client sends: the
+  name, avatar and kind are the server's; the colour must be a hex colour; in local mode,
+  where a device names itself, the name is the client's, cut to 80 characters. A title, a
+  second name or any other field a client invents is dropped before it is stored or relayed.
+- **The setup claim makes the local boards private.** The first admin takes over the local
+  user's boards and is made premium in the same step, so those boards arrive Private,
+  whatever they were stored as; anyone on one by its link is closed, and they leave the
+  public listings.
 
 ## Left open
 
-- A local server made public: the local boards become the first admin's, as View. Whether
-  they should arrive private is a separate question (the admin is premium).
+- *(Settled after the review: the boards the first admin takes over arrive Private.)*
 - A name already published by a search engine stays in its index until the page is crawled
   again; nothing here asks for a recrawl.
 
@@ -260,6 +320,12 @@ names, both avatar hosts, both account ids and the board id:
   `"visibility":"private"`, the new board's link was 404 for the page and the API signed out,
   her duplicate of the public board was private, Bert's fork of it was `view`, and the first
   board was still `view`.
+
+**After the review** the tests grew by: the shared list in the reviewer's scenario and its
+neighbours (a view link that gains a password, an edit link without one, a link made private,
+trashed, an owner suspended or deleted, each also through a token, and the list against the
+board read for each setting); the new name rules; the admin clearing a name; presence fields a
+client invents; a cleared name leaving a viewer's presence; the claimed boards.
 
 **Not tested: any of it in a browser** (none on the build machine). The Account form (typing,
 the error under the field, clearing), the banner and the Board tab without an owner, the
