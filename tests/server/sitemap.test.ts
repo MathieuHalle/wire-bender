@@ -222,6 +222,16 @@ describe('the last change is the head revision, not the last time the board was 
     expect(getBoardRow(db, b.id)!.updatedAt).toBe(changed)
     expect(sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now()))).toBe(before)
 
+    // And were it written, the sitemap would not mind: `updated_at` moved forward by hand (as a
+    // save used to move it) leaves the board listed, with the same <lastmod>.
+    db.update(boards).set({ updatedAt: Date.now() }).where(eq(boards.id, b.id)).run()
+    resetSitemap()
+    expect(getBoardRow(db, b.id)!.updatedAt).toBeGreaterThan(changed)
+    const moved = sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now()))
+    expect(locs(moved)).toEqual([`${BASE}/b/${b.linkId}`])
+    expect(lastmod(moved)).toBe(new Date(changed).toISOString())
+    expect(moved).toBe(before)
+
     // API calls that read, or open the room and change nothing: the check, the bench sheet, a refused write.
     db.update(boards).set({ updatedAt: changed }).where(eq(boards.id, b.id)).run()
     const req = { key: b.id, who: ada }

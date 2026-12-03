@@ -118,7 +118,7 @@ describe('noNetsNote', () => {
     expect(noNetsNote(mk())).toBeNull()
     expect(noNetsNote(mk({ parts: [axial('R1', 'B2', 'B6', 'X', null)] }))).toBeNull()
     const note = noNetsNote(mk({ parts: [axial('R1', 'B2', 'B6', null)] }))
-    expect(note).toMatch(/^No pin on this board has a net, so the check could only look at placement, spacing and strips\./)
+    expect(note).toMatch(/^No pin on this board has a net, so the check could only look at placement, spacing and strips: /)
     expect(note).not.toMatch(/safe/i)
   })
 })

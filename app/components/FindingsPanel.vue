@@ -2,7 +2,7 @@
 // The live check: runCheck on every board change, grouped like the CLI. Clicking a finding
 // highlights its holes on both sides (click it again to clear). Ends with the advisory.
 import type { BoardFile } from '~core/schema'
-import { noNetsNote, proposedCuts, runCheck, type CheckResult, type Finding } from '~core/check'
+import { proposedCuts, runCheck, type CheckResult, type Finding } from '~core/check'
 import { ADVISORY, groupFindings, statsLine } from '~~/cli/format'
 import { lockedAttrs } from '~/utils/boardView'
 
@@ -23,8 +23,8 @@ const selected = defineModel<Finding | null>('selected', { default: null })
 
 const check = computed(() => props.check ?? runCheck(props.board))
 const groups = computed(() => groupFindings(check.value.findings))
-/** Parts but no nets (a board built by hand): what the check could not look at. */
-const noNets = computed(() => noNetsNote(props.board))
+/** What the check could not look at (parts but no nets: a board built by hand), from the result itself. */
+const notes = computed(() => check.value.notes)
 /** "Cut at …" cuts the middle of the proposed holes (the page does the same with the finding). */
 const cutAt = (f: Finding) => {
   const hs = proposedCuts(f)
@@ -82,11 +82,12 @@ watch(check, (c) => {
     </p>
 
     <p
-      v-if="noNets"
+      v-for="note in notes"
+      :key="note"
       class="mb-3 rounded border border-warning/40 bg-warning/10 p-2 text-xs"
       role="note"
     >
-      {{ noNets }}
+      {{ note }}
     </p>
 
     <section
@@ -169,7 +170,7 @@ watch(check, (c) => {
       v-if="!sections.length"
       class="text-xs text-muted"
     >
-      {{ noNets ? 'No findings from what could be checked.' : 'No findings.' }}
+      {{ notes.length ? 'No findings from what could be checked.' : 'No findings.' }}
     </p>
     <p class="mt-3 border-t border-default pt-2 text-xs font-medium">
       {{ ADVISORY }}

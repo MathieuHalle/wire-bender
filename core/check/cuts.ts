@@ -3,6 +3,7 @@
 // strips, a breadboard too: a strip that joins two pins of one part (pinsJoined), which needs no
 // nets, so a part placed by hand is checked as well.
 import { holeKey, holeName, parseHole, type Hole } from '../holes'
+import { joinedInside, type Footprint } from '../footprints'
 import { stripLabel } from '../holeLabel'
 import { stripDrilled, stripSegments } from '../strips'
 import { joinAnd, joinOr, names, type CheckContext, type Finding, type Lead } from './context'
@@ -26,9 +27,12 @@ function solderedHoles(ctx: CheckContext): Set<string> {
  * chip set across a stripboard's strips by hand looks like before its cuts. Pairs are the part's
  * pins next to each other along the piece. Left to the other rules: both pins on one net (meant),
  * and both on different nets (`short`, and on a stripboard `cutProposal`, already say so).
+ * Nor two pins the footprint joins inside the part (`joinedInside`: a tact switch's pairs, a
+ * module's grounds): the strip joins nothing that was apart, and that is how the part is placed.
  * A two-lead part with both leads on one piece is shorted out: said as that. A stripboard gets
  * the free holes between the two to cut, as `cutProposal` gives them; a breadboard has no cuts,
- * so the part is to be moved (as `short` says there).
+ * so the part is to be moved (as `short` says there): across the channel when it has two rows of
+ * pins far enough apart to straddle it, else turned so each pin has its own strip.
  */
 export function joinedPinRules(ctx: CheckContext): Finding[] {
   const { board } = ctx
@@ -53,8 +57,10 @@ export function joinedPinRules(ctx: CheckContext): Finding[] {
         const b = pins[k]!
         // Two pins in one hole is twoInOneHole's; both with a net is the net rules'.
         if (a.i === b.i || (a.lead.net !== null && b.lead.net !== null)) continue
+        const fp = fpOf.get(ref)
+        if (fp && joinedInside(fp, a.lead.pin, b.lead.pin)) continue
         const strip = stripLabel(bb, seg.id)
-        const twoLead = !!fpOf.get(ref)?.twoLead
+        const twoLead = !!fp?.twoLead
         const what = twoLead
           ? `Shorted out: ${strip} joins both leads of ${ref} (${ctx.label(a.lead.hole)} and ${ctx.label(b.lead.hole)}), so the current goes past the part`
           : `Pins joined: ${strip} joins ${a.lead.id} (at ${ctx.label(a.lead.hole)}) and ${b.lead.id} (at ${ctx.label(b.lead.hole)}), two pins of ${ref} ${
@@ -66,7 +72,9 @@ export function joinedPinRules(ctx: CheckContext): Finding[] {
             rule: 'pinsJoined', severity: 'warning', holes: pinHoles,
             message: twoLead
               ? `${what}. Move one lead to another strip`
-              : `${what}. Move the part to other strips${unless} (a chip goes across the channel)`
+              : fp && straddles(fp)
+                ? `${what}. Move the part to other strips${unless} (a chip goes across the channel)`
+                : `${what}. Turn or move the part so each pin is on its own strip${unless}`
           })
           continue
         }
@@ -83,6 +91,23 @@ export function joinedPinRules(ctx: CheckContext): Finding[] {
       }
   }
   return out
+}
+
+/** A breadboard's channel is two rows wide: rows of pins at least this far apart reach across it. */
+const CHANNEL_SPAN = 3
+
+/**
+ * Two rows of pins that can sit one on each side of a breadboard's channel: a DIP chip or its
+ * socket, a DIP relay, a module on two rows, a tact switch. Not a part with one row (a header, a
+ * TO-92, a trimmer), nor one whose rows are too close (a 2 x N header, the 2 x 4 Wi-Fi module).
+ */
+export function straddles(fp: Footprint): boolean {
+  if (fp.pins.length < 4) return false
+  const apart = (vs: number[]) => {
+    const d = [...new Set(vs)]
+    return d.length === 2 && Math.abs(d[0]! - d[1]!) >= CHANNEL_SPAN
+  }
+  return apart(fp.pins.map(p => p.dx)) || apart(fp.pins.map(p => p.dy))
 }
 
 /**

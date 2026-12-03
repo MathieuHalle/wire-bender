@@ -226,6 +226,16 @@ describe('mcp server', () => {
     for (const board of ['mine', 'older']) expect((await call(board)).content.map(c => c.type), board).toEqual(['image', 'text'])
   })
 
+  it('check_board hands on the check\'s note of a board with parts and no nets, the advisory still last', async () => {
+    const note = 'No pin on this board has a net, so the check could only look at placement, spacing and strips: it reports no missing connection and no short between nets. The pins need nets for the wiring to be checked'
+    const { client } = await connect(() => ({ status: 200, json: { statsLine: '0 nets, 4 groups: 0 errors, 0 warnings, 0 cautions', stats: { errors: 0 }, notes: [note], findings: [], advisory: ADVISORY } }))
+    const out = textOf(await client.callTool({ name: 'check_board', arguments: { board: 'b1' } }))
+    expect(out.endsWith(`\n${ADVISORY}`)).toBe(true)
+    const body = JSON.parse(out.slice(0, out.lastIndexOf('\n'))) as { notes: string[], findings: unknown[] }
+    expect(body.notes).toEqual([note])
+    expect(Object.keys(body)).toEqual(['statsLine', 'stats', 'notes', 'findings'])
+  })
+
   it('check_board puts the summary first and counts the harmless cautions instead of listing them', async () => {
     const findings = [
       { rule: 'short', severity: 'error', holes: ['A1'], message: 'Short' },
