@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import { SIGN_IN_FIRST, dashboardTarget } from '#shared/dashboard'
-import { TOKEN_REFUSED, gate, legacyRedirect, publicGate, refusal, tokenRefusal } from '../utils/access'
+import { TOKEN_REFUSED, gate, legacyRedirect, ownErrorRender, publicGate, refusal, tokenRefusal } from '../utils/access'
 import { cookieSecure, enforceCookieSecure, type CookieRes } from '../utils/cookieSecure'
 import { mcpChallengeFor } from '../utils/mcpHttp'
 import { checkMode, type Mode } from '../utils/mode'
@@ -100,6 +100,8 @@ function cookieRule(event: H3Event, mode: Mode) {
 
 export default defineEventHandler((event) => {
   const mode = checkMode()
+  // The error page being rendered for a request already checked (server/utils/access.ts).
+  if (ownErrorRender(event.path, event.context, event.node.req)) return
   cookieRule(event, mode)
   if (refusal(event)) {
     setResponseStatus(event, 403)

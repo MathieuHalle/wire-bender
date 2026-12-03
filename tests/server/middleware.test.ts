@@ -156,6 +156,34 @@ describe('access middleware, local mode (unchanged from step 1)', () => {
   })
 })
 
+describe('the error page\'s own render (app/error.vue)', () => {
+  // Nuxt asks this server for /__nuxt_error from inside, to render the page for a request that failed.
+  const inner = (e: FakeEvent) => ({ ...e, context: { nuxt: { '~rendering-error': true } } })
+
+  it('passes in both modes, so a signed-out visitor\'s unknown address is a 404 page, not "Sign in first."', async () => {
+    const local = inner(event('GET', '/__nuxt_error?status=404', undefined as unknown as string, { host: 'localhost:3002' }))
+    expect(await middleware(local)).toBeUndefined()
+    expect(local.status).toBeUndefined()
+    publicMode()
+    const e = inner(publicEvent('GET', '/__nuxt_error?status=404&statusText=Page+not+found'))
+    expect(await middleware(e)).toBeUndefined()
+    expect(e.status).toBeUndefined()
+    expect(readSession).not.toHaveBeenCalled()
+  })
+
+  it('asked for from outside, the address is like any other: nothing a client sends marks it', async () => {
+    const stranger = event('GET', '/__nuxt_error', '192.168.1.20', { host: 'localhost:3002' })
+    expect(await middleware(stranger)).toMatchObject({ error: expect.stringContaining('not paired') })
+    publicMode()
+    const e = publicEvent('GET', '/__nuxt_error?status=404', { 'x-nuxt-error': 'true' })
+    expect(await middleware(e)).toEqual({ error: 'Sign in first.' })
+    expect(e.status).toBe(401)
+    // Only that address: the mark opens nothing else.
+    const other = inner(publicEvent('GET', '/api/boards'))
+    expect(await middleware(other)).toEqual({ error: 'Sign in first.' })
+  })
+})
+
 describe('access middleware, public mode', () => {
   beforeEach(publicMode)
 
