@@ -212,4 +212,60 @@ search engines". In the app the board list already marks each board (View, Edit,
 
 ## Tested, and not
 
-See "Tested" at the end of the build (filled in below once built).
+Tests: `tests/shared/displayName.test.ts` (the value's rules; the rule `nameShown`);
+`tests/server/whoSees.test.ts` (the rule from the database; then, for an account without and
+with a display name, as the owner, an edit-link visitor, a signed-in stranger on a view link
+and a signed-out visitor: the board read, the revisions list and undo summaries, the bundle,
+"Shared with me", the presence each kind of peer is sent; and one test that fetches every
+answer a view-only visitor can get — board, revisions, a revision, check, bench sheet in its
+three formats, download, thumbnail, bundle, the page's info and head, the browse page, the
+sitemap — and searches each for the account names, avatar addresses, account ids, the board
+id, the token's name, a device name and an imported author's name, with the same search
+finding them in what the owner gets); `tests/server/privateDefault.test.ts` (every creation
+path, premium and not, in the app and through a token, local mode, the fork and duplicate
+cases, losing premium, existing boards untouched); additions to the token, connection (MCP),
+accounts and admin tests (`PATCH /api/me` refused to a token by the middleware and by the
+route; `create_board` says the visibility).
+
+**Read as a visitor (2026-12-03).** A production build was run in public mode
+(`node .output/server/index.mjs`, `PORT=3125`, `WIREBENDER_EXPLORE=on`, a random
+`NUXT_APP_SECRET`, made-up GitHub OAuth settings, its own data folder). Seeding, once the
+server had made its database: two rows in `users` (`Annelise Provider-Realname` with a Google
+avatar address, `Bertrand Fullname-Google` with a GitHub one), an `identities` row and a
+`tokens` row each (the sha256 of a made-up `wb_` token), written with `better-sqlite3`. The
+rest went through the API with those tokens: Ann imported the example board (non-premium:
+`"visibility":"view"`), changed it, Bert changed it through the link while it was set to
+Edit (one `update boards set visibility`), Ann undid that; then the board was set back to
+View and its `changed_at` moved two days back so the listings carry it. Fetched signed out
+with `curl`, and searched (`grep -rlaE`) for both account names and parts of them, both token
+names, both avatar hosts, both account ids and the board id:
+
+- `/b/<link>` (200, 21 kB of HTML), `GET /api/boards/<link>`, `/revisions`, `/revisions/1`,
+  `/check`, `/bench` (HTML, text, JSON), `/download`, `/thumbnail`, `/preview.png`, `/bundle`
+  (unzipped), `/sitemap.xml`, `/explore`, `/api/explore`, `/api/me`: **no file held any of
+  them**, without display names and again with them set. The same search on the owner's own
+  board read and revisions list found the names (the search works).
+- Without display names: `"owner":null`; authors `The owner`, `The owner`, `A collaborator`,
+  `The owner`, and `undo of #3 by A collaborator`; the bundle's authors the same.
+- With `Ann K` and `Bert 🛠` set (in the database: a token is refused, `403 Not allowed with
+  a token.`, checked with `curl`; there is no browser on the machine to use the form):
+  `"owner":{"name":"Ann K"}`; authors `Ann K`, `Bert 🛠`, `undo of #3 by Bert 🛠`; the bundle
+  the same. The page's HTML, the sitemap, the browse page, the board file and the bench sheet
+  hold no display name either.
+- Presence, over two real sockets (`/_ws/board/…`): Ann's token as an owner-role peer saying
+  her account name and avatar, and a signed-out visitor on the link. The visitor was sent
+  `{"user":{"name":"A script or assistant","color":"#2563eb","kind":"token"}}` and nothing
+  else; the owner-role peer was sent the visitor as `Guest`.
+- Ann made premium (one `update users`): `POST /api/boards` answered
+  `"visibility":"private"`, the new board's link was 404 for the page and the API signed out,
+  her duplicate of the public board was private, Bert's fork of it was `view`, and the first
+  board was still `view`.
+
+**Not tested: any of it in a browser** (none on the build machine). The Account form (typing,
+the error under the field, clearing), the banner and the Board tab without an owner, the
+History tab's neutral authors, the presence bar as a visitor, the Share button reading
+"Private", and the admin list's "Shown as" line were type-checked, linted and built, and their
+texts unit-tested where they are functions (`visitingTitle`, `shareButton`). A signed-in
+session (as opposed to a token) setting the name is covered by a test with a stand-in
+session, not by a real sign-in; two signed-in browsers on one board were not tried (the room
+test covers what each is sent).

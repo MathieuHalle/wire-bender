@@ -138,6 +138,11 @@ board's link or id; the admin still sees no list of anyone's boards. See `2026-1
 - **Sign-in:** GitHub OAuth and Google OAuth. A self-hoster registers their own OAuth
   app(s); either one is enough. One account can link both (same person signing in with
   either). No email sending anywhere.
+- **Two names** *(added 2026-12-03, owner)*: the account name comes from the sign-in provider
+  (with Google, usually a real name) and is shown only to the account itself and to people
+  who can edit a board with it. An account may choose a **public display name**; it is all
+  that someone who can only view a board is shown, and without one they are shown nothing.
+  See `2026-12-03-wirebender-display-name-and-private-default-design.md`.
 - **Board list:** your boards, newest change first, with name, last change (when, by
   whom), visibility, and a thumbnail. New board (empty, with a size and one-/two-sided),
   import a `wirebender/1` file, open, rename, duplicate, fork (from someone else's board),
@@ -167,6 +172,14 @@ What the link allows is the owner's choice:
 | **Private** | only the owner; the link does not open | no | yes |
 
 - A free account's boards are always at least viewable by link.
+- *(Added 2026-12-03, owner.)* **A premium account's new boards start Private**, whatever
+  makes them (the app, the API, an import, a fork or duplicate, an assistant); any other
+  account's start as View, as before. A fork follows the forker's account, not the source.
+  Existing boards are not changed. See `2026-12-03-wirebender-display-name-and-private-default-design.md`.
+- *(Added 2026-12-03, owner.)* A visitor who can only view sees an account's public display
+  name or nothing, never its account name or avatar: the owner, the authors in the history,
+  the people present. A signed-in visitor on an Edit link is a collaborator and sees
+  account names, as before.
 - Anonymous visitors can view, see 3D and open the bench sheet. To edit or fork they sign in.
 - Edits through a shared link are recorded under the editor's account.
 - **What an edit link allows:** everything that makes a revision, so all of it can be
@@ -222,6 +235,9 @@ solder bridge, plus the board settings and the bench settings as their own value
 ### What the editor shows
 
 - Who else is on the board (avatars; an AI token shows as its name, e.g. "Claude").
+  *(Changed 2026-12-03: that is what the owner and people who can edit see. A peer that can
+  only view is sent display names or `Guest`, no avatar, and `A script or assistant` for a
+  token: the room makes each peer's presence for that peer.)*
 - Connection state: live, or reconnecting (read-only).
 - No conflict banner any more: there is no file on disk to disagree with.
 
@@ -237,6 +253,10 @@ local user), when, how (editor tool, API, restore, undo), and the board after it
   made it**, as a new revision ("undo of #42 by Claude"). **Redo** re-applies it. Undo and
   redo are shared: everyone on the board sees the same stack. (Owner's call: "undo it, like
   any other change" when the AI made a change you don't like.)
+- *(Added 2026-12-03.)* The author stored with a revision is not rewritten. Someone who can
+  only view the board is shown a mapping of it: the author account's public display name,
+  else `The owner` or `A collaborator`; never a token's name. The same in an undo's summary
+  and in a bundle they download.
 - **History panel:** a list of revisions (newest first) with author and a one-line summary
   ("pencil: T7 on bottom", "API: W5 moved to top"). Click one to see the board as it was
   (read-only preview, both sides, the check's counts). **Restore** makes that state the
@@ -310,6 +330,12 @@ a page in the app.
   tag (`featured`), not even an admin's token, and never the admin's hidden switch: those
   decide what the public is shown first, or at all. See `2026-12-02-wirebender-tags-and-explore-design.md`.)*
 - Revisions made with a token show the token's name.
+  *(Changed 2026-12-03: to the owner and people who can edit. A token's name is the owner's
+  private label and is never shown to someone who can only view.)*
+- *(Added 2026-12-03.)* A token cannot change the account's name or public display name
+  (`PATCH /api/me`): who the account appears as is the person's to say. A board a token
+  creates starts as any new board of its account does (Private with premium, else View), and
+  the answer says which.
 - In local mode no token is needed from the machine itself; tokens still work.
 
 ### MCP server

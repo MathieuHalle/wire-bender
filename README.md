@@ -115,7 +115,27 @@ Every board has a share link, `<WIREBENDER_URL>/b/<link id>`. The owner chooses 
 - **Edit**: signed-in visitors can edit live. A signed-out visitor can look, but must sign in to edit.
 - **Private**: the link is off. Only the owner sees the board.
 
+**What a new board starts as.** A premium account's new boards start **Private**, whatever makes them: New board, Import, a bundle, Fork, Duplicate, the API, or an assistant. The Share button reads **Private** with a padlock until the owner picks View or Edit. Any other account cannot have private boards, so its new boards start as **View**. A fork or a duplicate follows the account that makes it, not the board it copies. Boards that already exist are not changed, and neither is local mode, which has no sharing.
+
 An optional link password is asked once per session. The owner can show it again in the Sharing tab: the server keeps it encrypted with the session secret, so a new secret means setting the password again to see it (the link keeps asking for the old one until then). Private and passwords need premium (`Premium is needed for private boards and link passwords.`). Losing premium keeps what is set; lowering visibility or removing a password is always allowed.
+
+### Your name, and what visitors see
+
+An account has two names, both in Settings › Account:
+
+- **Name**: the account name. It comes from GitHub or Google when you first sign in (with Google it is usually your real name), and you can change it. Only you and the people who can **edit** a board with you see it: the board's owner, and signed-in visitors on an **Edit** link.
+- **Public display name**: optional, empty to begin with. It is all that someone who can only **view** is shown of you: 2 to 40 characters, any script, not unique. Names that imitate the app or a role are refused (`WireBender…`, `Admin`, `Administrator`, `Moderator`, `Support`, `Staff`, `System`, `Local`, `Guest`, `Visitor`, `Anonymous`, `Owner`, `Collaborator`, `Recovered`), and so are line breaks and invisible characters. Leave it empty and nothing about you is shown.
+
+| Who looks at a board | sees for an account |
+| --- | --- |
+| The account itself | its account name |
+| The board's owner; a signed-in visitor on an **Edit** link | the account name, and in the presence bar the avatar |
+| Anyone on a **View** link, signed in or not; a signed-out visitor on an **Edit** link | the public display name, or nothing |
+| Search engines, link previews, the browse page, the sitemap | no name at all |
+
+For a visitor who can only view, "nothing" reads like this: the banner says `Viewing <board>.` without `by …`; the Board tab has no Owner line; the history names each change by the author's display name, or `The owner` or `A collaborator`; the presence bar shows display names or `Guest`, never an avatar; a token or an assistant is `A script or assistant`, never the name you gave it; and a downloaded **Board with history** carries the same names as that history. The board file, the bench sheet and the preview picture never held a name. The stored history is not rewritten: the owner and editors still read every change under the name it was made with.
+
+A token or an assistant cannot change either name (`PATCH /api/me` is `403` with a token).
 
 Changing the settings disconnects everyone who joined by link; they reconnect and are checked again. **New link** gives the board a new link, and the old one stops working.
 
@@ -147,7 +167,7 @@ With `WIREBENDER_REPORT_EMAIL` set to an address, every public board page and ev
 
 Local mode has no browse page, whatever the setting says: it has no public.
 
-Boards opened by someone else's link are listed under **Shared with me**. A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
+Boards opened by someone else's link are listed under **Shared with me** (with the owner's name as that visitor may see it: see "Your name, and what visitors see"). A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
 
 ## Trash, deletion and limits
 
@@ -221,7 +241,7 @@ docker compose up -d
 
 ### Moving a board between servers (with history)
 
-On the board list, a board's menu has **Board file** (the current board only) and **Board with history** (a `.wirebender.zip` holding every revision). The board page's **Board** tab (side panel) has both too, for anyone who can open the board, including through a share link; it also shows when the board was created and last changed, its size, what it was forked from, and lets the owner rename it. On the other server, **Import** accepts either file; a zip creates a new board with its history. Each file in the zip is checked against its checksum; a zip damaged on the way is refused (`This bundle is damaged: <file> does not match its checksum.`). Revisions that came from a zip show `(imported)` after the author in the History tab: the author is a name only, and Undo works across them. From a script: `GET /api/boards/:id/bundle` and `POST /api/boards/import-bundle` (raw zip body, `Content-Type: application/zip`), or the CLI below. Bundle downloads share the download-all limit below (6 a minute per account, or per address for a visitor on a view link; past it, `429 Too many exports. Wait a minute and try again.`).
+On the board list, a board's menu has **Board file** (the current board only) and **Board with history** (a `.wirebender.zip` holding every revision). The board page's **Board** tab (side panel) has both too, for anyone who can open the board, including through a share link; it also shows when the board was created and last changed, its size, what it was forked from, and lets the owner rename it. On the other server, **Import** accepts either file; a zip creates a new board with its history. Each file in the zip is checked against its checksum; a zip damaged on the way is refused (`This bundle is damaged: <file> does not match its checksum.`). Someone who can only view the board gets the zip with the authors as their history shows them (public display names, `The owner`, `A collaborator`), not the account names. Revisions that came from a zip show `(imported)` after the author in the History tab: the author is a name only, and Undo works across them. From a script: `GET /api/boards/:id/bundle` and `POST /api/boards/import-bundle` (raw zip body, `Content-Type: application/zip`), or the CLI below. Bundle downloads share the download-all limit below (6 a minute per account, or per address for a visitor on a view link; past it, `429 Too many exports. Wait a minute and try again.`).
 
 ### Download everything
 
@@ -300,11 +320,11 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 
 | Route | Does |
 | --- | --- |
-| `GET /api/boards?list=mine\|shared\|trash` | list your boards (`id`, `name`, `head`, `visibility`, `hasPassword`, `tags`, ...; `mine` by default), those in the trash, or those shared with you (`key`, `name`, `owner`, `role`, `lastOpened`) |
-| `POST /api/boards` | `{ "board": <board json> }` imports; `{ "name", "cols", "rows", "type", "shape"?, "copper"? }` creates an empty board (`shape`: round or cut corners, as in the board file; `copper: "strips"`: a stripboard, a strip along every row), or `{ "name", "preset" }` one from a preset (`proto-4x6`, `proto-5x7`, `proto-7x9`, `chogori-22004515`, the breadboards `bb-830` (split rails), `bb-830-full`, `bb-400`, `bb-170`, and the stripboards `vero-95x127`, `vero-64x95`); answers `{ id, head }`, with a `note` when the preset has not yet been checked against a real board (the breadboards, the two stripboards and `proto-4x6`: what to compare with yours). An imported board is held to the write rules below; `"lenient": true` beside `board` skips them (the app's Import button and `wirebender import` send it) |
+| `GET /api/boards?list=mine\|shared\|trash` | list your boards (`id`, `name`, `head`, `visibility`, `hasPassword`, `tags`, ...; `mine` by default), those in the trash, or those shared with you (`key`, `name`, `owner`, `role`, `lastOpened`; `owner` is the owner's account name on an edit link, their public display name on a view link, or `null`) |
+| `POST /api/boards` | `{ "board": <board json> }` imports; `{ "name", "cols", "rows", "type", "shape"?, "copper"? }` creates an empty board (`shape`: round or cut corners, as in the board file; `copper: "strips"`: a stripboard, a strip along every row), or `{ "name", "preset" }` one from a preset (`proto-4x6`, `proto-5x7`, `proto-7x9`, `chogori-22004515`, the breadboards `bb-830` (split rails), `bb-830-full`, `bb-400`, `bb-170`, and the stripboards `vero-95x127`, `vero-64x95`); answers `{ id, head, visibility }` (`visibility` is what the new board starts as: `private` in a premium account, `view` in any other; left out in local mode, which has no sharing), with a `note` when the preset has not yet been checked against a real board (the breadboards, the two stripboards and `proto-4x6`: what to compare with yours). An imported board is held to the write rules below; `"lenient": true` beside `board` skips them (the app's Import button and `wirebender import` send it) |
 | `POST /api/boards` with `"tags": [...]` | any of the three, plus the new board's tags, by the rules of `PUT .../tags` below; a refused list makes no board |
-| `POST /api/boards/import-bundle` | a bundle zip as the raw body (`Content-Type: application/zip`, up to 50 MB) becomes a new board with its history, `201 { id, name, head, revisions }` (signed in; counts toward the board limits and the create rate) |
-| `GET /api/boards/:id` | `{ id, name, head, board, role, signInToEdit, owner: { name }, tags, forkedFrom }`. `id` is the key you asked with; `role` is `owner`, `edit` or `view`; `signInToEdit` is true for a signed-out visitor on an edit link; `forkedFrom` is `{ key, name }` of the board this one was forked from, for its owner while they can still open that board by the link they forked it through, else `null` |
+| `POST /api/boards/import-bundle` | a bundle zip as the raw body (`Content-Type: application/zip`, up to 50 MB) becomes a new board with its history, `201 { id, name, head, revisions, visibility }` (signed in; counts toward the board limits and the create rate; `visibility` as for `POST /api/boards`) |
+| `GET /api/boards/:id` | `{ id, name, head, board, role, signInToEdit, owner, visibility?, tags, forkedFrom }`. `id` is the key you asked with; `role` is `owner`, `edit` or `view`; `owner` is `{ name }` or `null`: the owner's account name for the owner and for an `edit` role, their public display name for a `view` role, `null` when they chose none; `visibility` (`view`, `edit` or `private`) is given to the owner only; `signInToEdit` is true for a signed-out visitor on an edit link; `forkedFrom` is `{ key, name }` of the board this one was forked from, for its owner while they can still open that board by the link they forked it through, else `null` |
 | `PUT /api/boards/:id` | `{ "board": <board json>, "baseRevision"?: n }`, answers `{ revision }`; `409` with `{ current }` if `baseRevision` is not the head; `422 { errors }` for a board the format or the write rules below refuse (and `{ revision, warnings }` when the stored board already had such a problem). Only the owner's PUT can change the name; anyone else's keeps it |
 | `PATCH /api/boards/:id` | `{ "name" }` renames (owner) |
 | `PUT /api/boards/:id/tags` | `{ "tags": ["fuzz", "audio"] }` replaces the board's whole tag list, answers `{ tags }` (owner, by board id; a token may). Up to 5 tags, tidied as typed; `422 { errors }` names what is not a tag. The reserved tag `featured` is an admin's: adding it is `403` unless you are an admin signed in (never with a token), and one an admin put on the board stays whatever list you send. Makes no revision |
@@ -314,15 +334,15 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `GET /api/boards/:id/check` | `{ statsLine, stats, notes?, findings, advisory }`: the summary, then the findings as in the findings panel; `notes` says when a check has nothing to go on (no adjacency rule) |
 | `GET /api/boards/:id/bench` | bench sheet (HTML); `?flip=lr` (default) or `tb` turns the bottom overviews over left-right or top-bottom, anything else is 422. `?format=text` is the sheet as plain text without its drawings (cuts, placement with every pin's hole, wires with cut lengths, meter tests), `?format=json` its data with that text as `text` |
 | `GET /api/boards/:id/download` | the board as a `.wirebender.json` file |
-| `GET /api/boards/:id/bundle` | the board with its whole history as `<name>.wirebender.zip` (view; one at a time and 6 a minute with the other exports, per account or per address, then `429`) |
+| `GET /api/boards/:id/bundle` | the board with its whole history as `<name>.wirebender.zip`, its authors as `.../revisions` gives them to the asker (view; one at a time and 6 a minute with the other exports, per account or per address, then `429`) |
 | `GET /api/boards/:id/thumbnail` | an SVG of the top side, for the board lists |
 | `GET /api/boards/:id/preview.png` | the board as a layout drawing, a 1200 × 630 PNG, for link previews (a padlock for a link whose password is not entered); the `x-wirebender-preview` header says which picture it is: `board`, `locked`, or `plain` (a board too large to draw) |
-| `GET /api/boards/:id/revisions` | history |
+| `GET /api/boards/:id/revisions` | history, newest first: `n`, `createdAt`, `author`, `how`, `target`, `summary`, `imported`. For the owner and an `edit` role, `author` is the text the change was stored with (`Ann`, `Claude · Ann`); for a `view` role it is the author's public display name, or `The owner` or `A collaborator`, and never a token's name |
 | `GET /api/boards/:id/revisions/:n` | the board as it was at revision `n` |
 | `POST /api/boards/:id/revisions/:n/restore` | makes revision `n` the board again, as a new revision |
 | `POST /api/boards/:id/undo` | undo the last change (`409` with `{ reason }` if there is nothing to undo) |
 | `POST /api/boards/:id/redo` | redo the last undone change (`409` with `{ reason }` if there is nothing to redo) |
-| `POST /api/boards/:id/fork` | a copy in your account, `{ id }` (signed in; on your own board it is a duplicate named `<name> (copy)`) |
+| `POST /api/boards/:id/fork` | a copy in your account, `{ id, visibility }` (`visibility` as for `POST /api/boards`: your account decides, not the board copied; signed in; on your own board it is a duplicate named `<name> (copy)`) |
 | `POST /api/boards/:id/trash` | moves the board to the trash, `{ trashedAt }` (owner) |
 | `POST /api/boards/:id/untrash` | brings it back, `{ trashedAt: null }` (owner) |
 | `GET /api/boards/:id/sharing` | `{ visibility, hasPassword, link, canUsePremium, people }` (owner, public mode) |
@@ -332,13 +352,13 @@ JSON over HTTP, for the app and for scripts (Claude reads and writes boards this
 | `POST /api/links/:linkId/unlock` | `{ "password" }` opens a password link for this session (public mode; 5 wrong tries per address per 10 minutes, then `429`) |
 | `GET /api/parts` | the parts that can be placed. No query: every family (name, category, ref prefix, footprint ids, pins). `?search=` (words: `8 pin dip`, `resistor`, `7805`) and `?category=` narrow it: up to four matching footprints come back in full, more as families. `?footprint=<id>` is one footprint in full: pin names in order, and for each rotation the pin offsets from `at`, the holes under the body and the room it needs; `404` with the nearest ids for an unknown one |
 | `GET /api/format` | the board format in short (`reference`, Markdown), every field with its values and whether it is required (`fields`, made from the schema), and one small complete board (`example`, `exampleNotes`); `?schema=1` adds the JSON Schema |
-| `GET /api/me` | `{ mode, user, limits, providers, explore, reportEmail }` (`explore`: this server has the browse page; `reportEmail`: where "Report this board" writes, or `null`): who is signed in (`id`, `name`, `avatar`, `isAdmin`, `isPremium`, `providers`, `deletedAt`, `isOnlyAdmin`), or `user: null`; `limits` is `{ boards: { count, limit }, storage: { usedBytes, limitBytes } }` (`limit` is `null` in local mode, `storage` is `null` when the server sets no ceiling), or `null` signed out |
-| `PATCH /api/me` | `{ "name" }` sets your display name (1 to 60 characters) |
+| `GET /api/me` | `{ mode, user, limits, providers, explore, reportEmail }` (`explore`: this server has the browse page; `reportEmail`: where "Report this board" writes, or `null`): who is signed in (`id`, `name`, `displayName`, `avatar`, `isAdmin`, `isPremium`, `providers`, `deletedAt`, `isOnlyAdmin`), or `user: null`; `limits` is `{ boards: { count, limit }, storage: { usedBytes, limitBytes } }` (`limit` is `null` in local mode, `storage` is `null` when the server sets no ceiling), or `null` signed out |
+| `PATCH /api/me` | `{ "name"?, "displayName"? }`: `name` is your account name (1 to 60 characters), `displayName` your public display name (2 to 40 characters; `null` or `""` for none); `422 { errors }` changes nothing. Answers like `GET /api/me`. Not with a token |
 | `DELETE /api/me` | deletes your account, restorable for 30 days, and signs you out (public mode; `409` for the only admin) |
 | `POST /api/me/restore` | restores your deleted account after signing in again (public mode) |
 | `GET /api/me/export` | `wirebender-boards-<date>.zip`, a bundle per board of yours, not the trashed ones (signed in; one at a time and 6 a minute, then `429`) |
 | `POST /api/setup` | `{ "code" }` the setup code from the log, `{ ok, admin }` (public mode, until an admin exists; see First admin) |
-| `GET /api/admin/users` | every account (`id`, `name`, `providers`, `boards`, `isPremium`, `isAdmin`, `suspendedAt`, `deletedAt`, ...) (admin) |
+| `GET /api/admin/users` | every account (`id`, `name`, `displayName`, `providers`, `boards`, `isPremium`, `isAdmin`, `suspendedAt`, `deletedAt`, ...) (admin) |
 | `PATCH /api/admin/users/:id` | `{ "premium"?, "suspended"?, "admin"? }`, each `true` or `false`; any other key is `422` (admin) |
 | `GET /api/admin/boards/:key` | a board by its link id or board id: `{ key, name, hidden, tags }` (admin; not with a token) |
 | `PATCH /api/admin/boards/:key` | `{ "hidden"?: true\|false, "tags"?: ["featured"] }`: hides the board from every public listing or shows it again; `tags` is the reserved tags it should carry (any other tag is `422`: those are its owner's). Answers like the GET (admin; not with a token) |
@@ -378,11 +398,11 @@ A token lets a script or an AI client use the API as you. Make one in Settings �
 - Send it as `Authorization: Bearer <token>`. It acts as its owner, with that owner's access to boards and share links.
 - In public mode a script needs a token. In local mode this computer is trusted, so a token is optional; with one, the change has a named author, `<token name> · Local`.
 - While a token works on a board, open copies show it in the presence bar with a robot icon.
-- History shows `<token name> · <user name>`. An undo or redo reads `undo of #N by <author>` (or `redo of ...`), naming the author of change `#N`.
+- History shows `<token name> · <user name>` to the owner and to people who can edit; a visitor who can only view sees neither name (see Sharing). An undo or redo reads `undo of #N by <author>` (or `redo of ...`), naming the author of change `#N`.
 
 A token cannot (`403`, `Not allowed with a token.`):
 
-- manage tokens, or delete, restore or sign out of your account (`/api/me`);
+- manage tokens, or delete, restore or sign out of your account (`/api/me`), or change its name or public display name (`PATCH /api/me`);
 - approve, list or disconnect assistants (`/api/connections`, `/api/oauth/*`, `/oauth/*`);
 - delete a board for good, read or change its sharing, or make a new share link;
 - use `/api/admin`, `POST /api/setup`, `/auth/*` or `/api/_auth/*`;
@@ -432,7 +452,7 @@ Check results are advisory only. Check the board with a meter before powering it
 | `check_board` | the check: the summary, then the findings; harmless adjacency cautions are counted, and listed with `harmless: true` (read-only) | `GET .../check` |
 | `get_board_picture` | the board's top side as a PNG image, the same picture as `preview.png` (caption mark included, when the server draws one); a sentence, not a picture, for a link whose password is not entered or a board too large to draw (read-only) | `GET .../preview.png` |
 | `get_bench_sheet` | the bench sheet as text (read-only) | `GET .../bench?format=json` |
-| `create_board` | a new board, `{ id, head }`: a whole board file (`data`), a `name` and a `preset`, or a `name` with `cols`, `rows`, `type` and an optional `shape` and `copper`; optionally `tags` | `POST /api/boards` |
+| `create_board` | a new board, `{ id, head, visibility }` (`private` in a premium account, else `view`: the assistant is asked to tell the person which): a whole board file (`data`), a `name` and a `preset`, or a `name` with `cols`, `rows`, `type` and an optional `shape` and `copper`; optionally `tags` | `POST /api/boards` |
 | `replace_board` | the whole board as one revision, with `baseRevision` | `PUT /api/boards/:id` |
 | `undo`, `redo`, `restore_revision` | as the routes | the `POST` routes |
 | `set_board_tags` | the board's whole tag list, replaced (up to 5; never the reserved `featured`, which is the admin's). Not a revision | `PUT .../tags` |
