@@ -4,10 +4,11 @@
 // or name (Review Focus 4).
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { and, count, desc, eq, isNull, ne } from 'drizzle-orm'
+import type { SessionEnded } from '#shared/dashboard'
 import { judgeDisplayName } from '#shared/displayName'
 import type { Db } from '../db'
 import { IDENTITY_PROVIDERS, boards, identities, oauthGrants, setup, tokens, users } from '../db/schema'
-import { exploreSetting, reportEmailSetting } from './exploreSettings'
+import { contactEmailSetting, exploreSetting, reportEmailSetting } from './exploreSettings'
 import { accountLimits, type AccountLimits } from './limits'
 import { resetListings } from './listable'
 import type { Mode } from './mode'
@@ -190,13 +191,17 @@ export interface MeBody {
   explore: boolean
   /** Where "Report this board" writes to; null for no link. */
   reportEmail: string | null
+  /** Where to write to whoever runs this server; null for none. */
+  contactEmail: string | null
+  /** Present when this browser's session ended because its account was suspended. */
+  ended?: SessionEnded
 }
 
 /** `GET /api/me`: the mode, who is signed in (a pendingDeletion session too, with deletedAt), their limits, and the sign-in providers. */
 export function meBody(db: Db, mode: Mode, state: SessionState, configured: Provider[], env: Record<string, string | undefined> = process.env): MeBody {
   const id = state.who.kind !== 'anonymous' ? state.who.userId : state.pendingDeletion ? state.account?.id : undefined
   const user = id === undefined ? null : me(db, id)
-  return { mode, user, limits: user ? accountLimits(db, state, env) : null, providers: mode === 'public' ? configured : [], explore: mode === 'public' && exploreSetting(env), reportEmail: mode === 'public' ? reportEmailSetting(env) : null }
+  return { mode, user, limits: user ? accountLimits(db, state, env) : null, providers: mode === 'public' ? configured : [], explore: mode === 'public' && exploreSetting(env), reportEmail: mode === 'public' ? reportEmailSetting(env) : null, contactEmail: mode === 'public' ? contactEmailSetting(env) : null, ...(mode === 'public' && state.ended ? { ended: state.ended } : {}) }
 }
 
 // The first admin (spec §3). A public server with no admin makes a new setup code at every

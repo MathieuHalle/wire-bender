@@ -132,6 +132,17 @@ the server.)
 
 The admin page lists accounts and lets the admin set or clear the **premium** flag and
 suspend an account. Nothing else for now.
+*(Added 2026-12-03, after the browser test with two accounts: who is shown the dashboard is
+decided by the server. In public mode a request for a board list or a settings page without a
+session is answered with a redirect to `/login?next=<page>`, before anything is rendered; the
+Server Admin tab is rendered for an admin only; the app applies the same rule
+(`shared/dashboard.ts`) to links followed inside it, and the sidebar's foot shows the account
+menu, a sign-in link or local mode's control from the mode the server states, never local
+mode's because the user is unknown. Local mode is unchanged. A suspended account is told: its
+session is replaced by a mark of why it ended (no user in it), so that browser's next page
+goes to `/login?error=suspended`, its API calls get `401` with `reason: "suspended"`, and
+`GET /api/me` carries `ended: "suspended"`, while the account stays suspended. Nobody else can
+learn it. The message names `WIREBENDER_CONTACT_EMAIL` when set, else `WIREBENDER_REPORT_EMAIL`.)*
 *(Added 2026-12-02: the admin also hides one board from every public listing, without
 touching its owner's account, and sets the reserved tag `featured` on a board. Both by the
 board's link or id; the admin still sees no list of anyone's boards. See `2026-12-02-wirebender-tags-and-explore-design.md`.)*

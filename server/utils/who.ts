@@ -4,6 +4,7 @@
 // user's id: everything else is read from the database on every call, so a rename,
 // suspension or deletion counts at once.
 import { eq } from 'drizzle-orm'
+import type { SessionEnded } from '#shared/dashboard'
 import { useDb, type Db } from '../db'
 import { users } from '../db/schema'
 import { bearerOf, cookieOf, trust, type TrustSource } from './access'
@@ -28,7 +29,14 @@ export type Who
  * was entered, and `setupOk` once the setup code was entered signed out: a tag of that
  * code (R11); the next sign-in finishes the setup with it and drops it.
  */
-export interface SessionData { user?: { id?: unknown }, pendingDeletion?: boolean, unlocked?: unknown, setupOk?: unknown }
+export interface SessionData { user?: { id?: unknown }, pendingDeletion?: boolean, unlocked?: unknown, setupOk?: unknown, ended?: unknown }
+
+/**
+ * What is left of a session whose account was suspended: no user (it is signed out), only
+ * why it ended and whose it was, so the browser that held it can be told. It says so only
+ * while that account is still suspended; the next sign-in or sign-out replaces it.
+ */
+export interface EndedMark { reason: SessionEnded, user: string }
 
 export interface WhoDeps {
   mode?: Mode
@@ -37,6 +45,8 @@ export interface WhoDeps {
   sessionCookie?: string
   readSession?: (source: TrustSource) => Promise<SessionData>
   clearSession?: (source: TrustSource) => Promise<void>
+  /** Replaces the session with the mark of how it ended (a suspended account's). */
+  endSession?: (source: TrustSource, mark: EndedMark) => Promise<void>
 }
 
 const ANONYMOUS: Who = { kind: 'anonymous' }
@@ -59,12 +69,27 @@ async function defaultClear(source: TrustSource): Promise<void> {
   if (isEvent(source)) await clearUserSession(source as Parameters<typeof clearUserSession>[0])
 }
 
+/** A socket cannot write the session: the mark is left by the browser's next request. */
+async function defaultEnd(source: TrustSource, mark: EndedMark): Promise<void> {
+  if (isEvent(source)) await replaceUserSession(source as Parameters<typeof replaceUserSession>[0], { ended: mark } as Parameters<typeof replaceUserSession>[1])
+}
+
+/** The reason in a session's ended mark, while the account it names is still suspended. */
+function endedOf(db: Db, session: SessionData): SessionEnded | undefined {
+  const mark = session.ended as Partial<EndedMark> | null | undefined
+  if (typeof mark !== 'object' || mark === null || mark.reason !== 'suspended' || typeof mark.user !== 'string' || mark.user === '') return undefined
+  const row = db.select({ suspendedAt: users.suspendedAt }).from(users).where(eq(users.id, mark.user)).get()
+  return row && row.suspendedAt !== null ? 'suspended' : undefined
+}
+
 export interface SessionState {
   who: Who
   /** The session's user row, also when they count as anonymous (a pendingDeletion session, R1). */
   account: typeof users.$inferSelect | null
   /** Signed in as a deleted, not yet purged user: only /account (restore or sign out). */
   pendingDeletion: boolean
+  /** This browser's session ended because its account was suspended: it is told so (the login page, the API's 401). */
+  ended?: SessionEnded
   /** The request sent a bearer token that is wrong, revoked or malformed, or whose user is not active: 401 `Invalid token.`. */
   invalidToken?: true
 }
@@ -131,7 +156,10 @@ export async function resolveSession(source: TrustSource, deps: WhoDeps = {}): P
   if (cookieOf(source, deps.sessionCookie ?? sessionCookieName()) === undefined) return { who: ANONYMOUS, account: null, pendingDeletion: false }
   const session = await (deps.readSession ?? defaultRead)(source)
   const id = session.user?.id
-  if (typeof id !== 'string' || id === '') return { who: ANONYMOUS, account: null, pendingDeletion: false }
+  if (typeof id !== 'string' || id === '') {
+    const ended = endedOf(db, session)
+    return ended ? { who: ANONYMOUS, account: null, pendingDeletion: false, ended } : { who: ANONYMOUS, account: null, pendingDeletion: false }
+  }
   const row = db.select().from(users).where(eq(users.id, id)).get()
   // `local` never signs in: it has no identity, and a session naming it is forged or stale.
   const usable = row && row.id !== 'local' && row.suspendedAt === null
@@ -139,6 +167,11 @@ export async function resolveSession(source: TrustSource, deps: WhoDeps = {}): P
     return { who: { kind: 'user', userId: row.id, author: row.name, isAdmin: row.isAdmin === 1, isPremium: row.isPremium === 1 }, account: row, pendingDeletion: false }
   }
   if (usable && session.pendingDeletion === true) return { who: ANONYMOUS, account: row, pendingDeletion: true }
+  // Suspended: signed out, and the session keeps only why, so its browser is told (EndedMark).
+  if (row && row.id !== 'local' && row.suspendedAt !== null) {
+    await (deps.endSession ?? defaultEnd)(source, { reason: 'suspended', user: row.id })
+    return { who: ANONYMOUS, account: null, pendingDeletion: false, ended: 'suspended' }
+  }
   await (deps.clearSession ?? defaultClear)(source)
   return { who: ANONYMOUS, account: null, pendingDeletion: false }
 }

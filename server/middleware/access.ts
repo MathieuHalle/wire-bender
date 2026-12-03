@@ -1,5 +1,6 @@
 import type { H3Event } from 'h3'
-import { TOKEN_REFUSED, gate, legacyRedirect, publicGate, refusal, tokenRefusal } from '../utils/access'
+import { SIGN_IN_FIRST, dashboardTarget } from '#shared/dashboard'
+import { TOKEN_REFUSED, gate, legacyRedirect, ownErrorRender, publicGate, refusal, tokenRefusal } from '../utils/access'
 import { cookieSecure, enforceCookieSecure, type CookieRes } from '../utils/cookieSecure'
 import { mcpChallengeFor } from '../utils/mcpHttp'
 import { checkMode, type Mode } from '../utils/mode'
@@ -15,7 +16,12 @@ import { INVALID_TOKEN, resolveSession, sessionCookieName, type SessionState } f
 //
 // Public mode: who is asking comes from the session alone (never loopback or a device
 // cookie). Anonymous visitors may read; writes need a signed-in user (server/utils/access.ts
-// `publicGate`); the pairing routes do not exist.
+// `publicGate`); the pairing routes do not exist. A dashboard page (the board lists, the
+// settings) is never rendered for a browser with no session: it is sent to /login here,
+// before any page is drawn (shared/dashboard.ts), and the admin's tab only for the admin.
+// A session that ended because its account was suspended says so: the page goes to
+// /login?error=suspended and the API's 401 carries `reason: 'suspended'`. Only the browser
+// that held that account's session is ever told.
 //
 // Both modes: a request with `Authorization: Bearer` is decided by its token alone
 // (resolveSession): a bad one is 401 `Invalid token.`, and a good one acts as its user except
@@ -67,14 +73,21 @@ async function signedIn(event: H3Event) {
   event.context.who = s.who
   if (s.who.kind === 'user') event.context.author = s.who.author
   const g = publicGate(event.method, event.path, s.who.kind === 'user', s.pendingDeletion)
-  if (g === 'pass') return
+  if (g === 'pass') {
+    if (event.method !== 'GET' && event.method !== 'HEAD') return
+    const to = dashboardTarget(event.path.split('?')[0]!, { mode: 'public', user: s.who.kind === 'user' ? { isAdmin: s.who.isAdmin } : null, ended: s.ended })
+    if (!to) return
+    // Who is signed in decides this answer: no cache may hand it to another browser.
+    setResponseHeader(event, 'cache-control', 'no-store')
+    return sendRedirect(event, to, 302)
+  }
   if (g === 'account') return sendRedirect(event, '/account/deleted', 302)
   if (g === 'not-found') {
     setResponseStatus(event, 404)
     return { error: 'not found' }
   }
   setResponseStatus(event, 401)
-  return { error: 'Sign in first.' }
+  return s.ended ? { error: SIGN_IN_FIRST, reason: s.ended } : { error: SIGN_IN_FIRST }
 }
 
 /** The session and OAuth cookies of this response are Secure exactly over https (server/utils/cookieSecure.ts). */
@@ -87,6 +100,10 @@ function cookieRule(event: H3Event, mode: Mode) {
 
 export default defineEventHandler((event) => {
   const mode = checkMode()
+  // Stated with every page rendered (app/plugins/serverMode.ts): the app knows it before `/api/me` loads.
+  event.context.mode = mode
+  // The error page being rendered for a request already checked (server/utils/access.ts).
+  if (ownErrorRender(event.path, event.context, event.node.req)) return
   cookieRule(event, mode)
   if (refusal(event)) {
     setResponseStatus(event, 403)

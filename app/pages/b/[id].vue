@@ -36,6 +36,12 @@ const route = useRoute()
 const id = computed(() => String(route.params.id))
 const live = useLiveBoard(id)
 const { status, readOnly, missing, revision, canUndo, canRedo, peers, undo, redo, role, meta, canEdit, needsPassword, noAccess } = live
+// The board was taken away while open. If that is because this account's session ended (a
+// suspension), the sign-in page says so; else the page's own "no longer have access" stays.
+const { recheck: recheckSession } = useSessionCheck()
+watch(noAccess, (gone) => {
+  if (gone) void recheckSession()
+})
 
 // What the server may say about this board before it is live (server/middleware/boardPage.ts):
 // the head a link preview and a search engine read, and the summary shown until the board has
@@ -672,7 +678,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       color="neutral"
       variant="subtle"
       :icon="viewOnly ? 'i-lucide-eye' : 'i-lucide-pencil'"
-      :title="visitingTitle(board?.name ?? meta.name, meta.owner)"
+      :title="visitingTitle(board?.name ?? meta.name, meta.owner, role)"
       :description="signedIn ? 'The owner can see that you opened this board.' : undefined"
     >
       <template

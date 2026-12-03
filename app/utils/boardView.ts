@@ -194,9 +194,24 @@ export function pageKey(key: string, view: View, last2d: Exclude<View, '3d'>, to
   return null
 }
 
-/** The banner over someone else's board: "Viewing X by Ann." or, when the owner shows no name, "Viewing X.". */
-export function visitingTitle(boardName: string, owner: { name: string } | null | undefined): string {
-  return owner?.name ? `Viewing ${boardName} by ${owner.name}.` : `Viewing ${boardName}.`
+/**
+ * The banner over someone else's board, by what the visitor can do: "Editing X by Ann." with
+ * the edit role (an Edit link, signed in), else "Viewing X by Ann."; without "by …" when the
+ * owner shows no name.
+ */
+export function visitingTitle(boardName: string, owner: { name: string } | null | undefined, role: 'owner' | 'edit' | 'view' = 'view'): string {
+  const doing = role === 'edit' ? 'Editing' : 'Viewing'
+  return owner?.name ? `${doing} ${boardName} by ${owner.name}.` : `${doing} ${boardName}.`
+}
+
+/**
+ * The sentence under the Share panel's choices. Private and a link password are premium's:
+ * an account that can use neither is told only what applies to it. One whose board is private
+ * or has a password already (kept after premium lapsed) still reads the whole sentence.
+ */
+export function searchEnginesNote(s: { canUsePremium: boolean, visibility: 'view' | 'edit' | 'private', hasPassword: boolean }): string {
+  const seen = 'A board anyone can view may appear in search engines.'
+  return s.canUsePremium || s.visibility === 'private' || s.hasPassword ? `${seen} A private board or a link with a password does not.` : seen
 }
 
 /** The Share button: it says so while the board is private (a premium account's new boards start that way). */

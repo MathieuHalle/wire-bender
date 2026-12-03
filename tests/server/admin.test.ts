@@ -31,6 +31,9 @@ vi.stubGlobal('getUserSession', async () => session)
 vi.stubGlobal('clearUserSession', async () => {
   session = {}
 })
+vi.stubGlobal('replaceUserSession', async (_event: unknown, data: SessionData) => {
+  session = data
+})
 vi.stubGlobal('useRuntimeConfig', () => ({ session: { name: 'nuxt-auth-session' } }))
 
 type Handler = (event: FakeEvent) => unknown

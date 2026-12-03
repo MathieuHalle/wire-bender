@@ -201,6 +201,22 @@ function plainPath(pathname: string): boolean {
   return /^(\/[\w.~-]+)+\/?$|^\/$/.test(pathname) && !pathname.split('/').some(s => s === '..' || s === '.')
 }
 
+/**
+ * Nuxt renders the error page (app/error.vue) by asking this same server for `/__nuxt_error`,
+ * from inside, while it answers the request that failed: a request with no socket of its
+ * own, marked in its context. That inner request is not a visitor's and passes every check;
+ * the failed request was already checked. Seen from outside the address is like any other
+ * (and Nuxt answers 404 for it): nothing a client sends can set the mark.
+ * Without this, a signed-out visitor's unknown address was answered `401 {"error":"Sign in first."}`.
+ */
+export function ownErrorRender(path: string, context: Record<string, unknown>, req: object): boolean {
+  if (path.split('?')[0] !== '/__nuxt_error') return false
+  const nuxt = context.nuxt
+  const marked = typeof nuxt === 'object' && nuxt !== null && (nuxt as Record<string, unknown>)['~rendering-error'] === true
+  // `__unenv__`: how older Nuxt versions tell the same inner request.
+  return marked || '__unenv__' in req
+}
+
 export type PublicGate = 'pass' | 'deny' | 'not-found' | 'account'
 
 /** Pairing is local mode's: in public mode these routes do not exist. */
