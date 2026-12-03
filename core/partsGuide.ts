@@ -74,15 +74,15 @@ const FAMILY: Record<string, { ids: string, pins: string, notes?: string[] }> = 
   'jst-xh': { ids: 'jst-xh-Np (N 2 to 8)', pins: '1 to N in a row, 1 hole apart' },
   'button-6x6': {
     ids: 'button-6x6-hH (H 4.3, 5, 7, 9.5 or 13: the height in mm)', pins: '1, 2, 3, 4',
-    notes: ['1 and 2 are joined inside, and so are 3 and 4; pressing joins the two pairs. The check does not know about the inside joins: give 1 and 2 the same net only if the board also joins them, or leave one of each pair null.']
+    notes: ['1 and 2 are joined inside, and so are 3 and 4; pressing joins the two pairs. The net check does not follow the inside joins: give 1 and 2 the same net only if the board also joins them, or leave one of each pair null (a strip under such a pair is not reported).']
   },
   'nano': {
     ids: 'module-nano, module-nano-socket', pins: '30 pins named as printed (D1/TX, D0/RX, RESET3, GND4, D2 to D12; D13, 3V3, AREF, A0 to A7, 5V, RESET28, GND29, VIN)',
-    notes: ['GND4 and GND29 are joined on the module, but the check does not know: wire both to GND, or set one to null.']
+    notes: ['GND4 and GND29 are joined on the module (RESET3 and RESET28 too), but the net check does not follow that: wire both to GND, or set one to null.']
   },
   'pico': {
     ids: 'module-pico, module-pico-socket', pins: '40 pins named as its pinout (GP0 to GP28, GND3, GND8, ..., VSYS, VBUS)',
-    notes: ['The grounds are joined on the module, but the check does not know: wire each one you name GND, or set the others to null.']
+    notes: ['The grounds are joined on the module, but the net check does not follow that: wire each one you name GND, or set the others to null.']
   },
   'wifi-esp01': { ids: 'module-esp01, module-esp01-socket', pins: 'GND, GPIO2, GPIO0, RX, TX, CH_PD, RST, VCC (2 x 4)', notes: ['A 3.3 V part.'] },
   'relay': {

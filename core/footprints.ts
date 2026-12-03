@@ -49,6 +49,18 @@ export interface Footprint {
   padsMm?: Record<string, { x: number, y: number }>
   /** A module (a small board on pins): plugged into female headers, or soldered on its own male pins. */
   module?: { socket: boolean }
+  /**
+   * Pins joined inside the part, by name: each list is one connection (a tact switch's `1`-`2`
+   * and `3`-`4`, a module's grounds). A strip under two of them joins nothing new, so the check's
+   * `pinsJoined` says nothing of it. The net rules do not read this: a net still has to reach
+   * each pin it is given to.
+   */
+  joinedInside?: string[][]
+}
+
+/** True when the footprint joins these two pins inside the part (`joinedInside`). */
+export function joinedInside(fp: Footprint, a: string, b: string): boolean {
+  return a !== b && !!fp.joinedInside?.some(g => g.includes(a) && g.includes(b))
 }
 
 export type FootprintShape
@@ -280,7 +292,8 @@ function buttonFp(heightMm: number): Footprint {
   return {
     id: `button-6x6-h${heightMm}`, name: `Tact switch 6 x 6, ${heightMm} mm`,
     pins: [p('1', 0, 0), p('2', 3, 0), p('3', 0, 2), p('4', 3, 2)],
-    body: { rect: centred(3, 2, 6, 6), heightMm, side: 'top' }, shape: 'button'
+    body: { rect: centred(3, 2, 6, 6), heightMm, side: 'top' }, shape: 'button',
+    joinedInside: [['1', '2'], ['3', '4']]
   }
 }
 
@@ -361,7 +374,7 @@ const MODULE_PWR = /^(GND\d*|AGND|VIN|5V|3V3|VSYS|VBUS)$/
  * silkscreen's; a name printed twice gets its pin number (GND4, GND29).
  */
 function moduleFp(id: string, name: string, shape: FootprintShape, left: string[], right: string[], rows: number,
-  pcb: { w: number, l: number, before: number }, top: number, socket: boolean): Footprint {
+  pcb: { w: number, l: number, before: number }, top: number, socket: boolean, joinedInside?: string[][]): Footprint {
   const n = left.length
   const pins = [
     ...left.map((nm, i) => ({ name: nm, dx: 0, dy: i })),
@@ -374,7 +387,7 @@ function moduleFp(id: string, name: string, shape: FootprintShape, left: string[
       rect: { x: (rows * PITCH) / 2 - pcb.w / 2, y: -pcb.before, w: pcb.w, h: pcb.l },
       heightMm: (socket ? MODULE_SOCKET_LIFT_MM : 0) + MODULE_SPACER_MM + MODULE_PCB_MM + top, side: 'top'
     },
-    shape, mark: 'pin1', module: { socket }
+    shape, mark: 'pin1', module: { socket }, ...(joinedInside ? { joinedInside } : {})
   }
 }
 
@@ -387,7 +400,9 @@ const range1 = (from: number, to: number, f: (i: number) => string) => range(fro
 const NANO = (socket: boolean) => moduleFp('module-nano', 'Arduino Nano', 'module-nano',
   ['D1/TX', 'D0/RX', 'RESET3', 'GND4', ...range1(2, 12, i => `D${i}`)],
   ['D13', '3V3', 'AREF', ...range1(0, 7, i => `A${i}`), '5V', 'RESET28', 'GND29', 'VIN'],
-  6, { w: 18, l: 43.18, before: 2.54 }, MODULE_TOP_MM.nano, socket)
+  6, { w: 18, l: 43.18, before: 2.54 }, MODULE_TOP_MM.nano, socket,
+  // Each name printed twice is one connection on the module.
+  [['GND4', 'GND29'], ['RESET3', 'RESET28']])
 /**
  * Raspberry Pi Pico (its datasheet's pinout): pin 1 GP0 at the USB end, down to GP15 (20);
  * GP16 (21) beside it, up to VBUS (40). Rows 0.7" apart; the PCB 21 x 51, centred on the pins.
@@ -395,7 +410,9 @@ const NANO = (socket: boolean) => moduleFp('module-nano', 'Arduino Nano', 'modul
 const PICO_LEFT = ['GP0', 'GP1', 'GND3', 'GP2', 'GP3', 'GP4', 'GP5', 'GND8', 'GP6', 'GP7', 'GP8', 'GP9', 'GND13', 'GP10', 'GP11', 'GP12', 'GP13', 'GND18', 'GP14', 'GP15']
 const PICO_RIGHT = ['GP16', 'GP17', 'GND23', 'GP18', 'GP19', 'GP20', 'GP21', 'GND28', 'GP22', 'RUN', 'GP26', 'GP27', 'AGND', 'GP28', 'ADC_VREF', '3V3', '3V3_EN', 'GND38', 'VSYS', 'VBUS']
 const PICO = (socket: boolean) => moduleFp('module-pico', 'Raspberry Pi Pico', 'module-pico', PICO_LEFT, PICO_RIGHT,
-  7, { w: 21, l: 51, before: (51 - 19 * PITCH) / 2 }, MODULE_TOP_MM.pico, socket)
+  7, { w: 21, l: 51, before: (51 - 19 * PITCH) / 2 }, MODULE_TOP_MM.pico, socket,
+  // The numbered grounds are one plane. AGND is left out: it is the analogue reference's own pin.
+  [[...PICO_LEFT, ...PICO_RIGHT].filter(n => /^GND\d+$/.test(n))])
 
 /** The 8-pin Wi-Fi module's PCB, mm: across its header, along to the antenna, and past its outer pin row. */
 export const ESP01_PCB_MM = { w: 14.5, l: 24.75, edge: 1.5 }

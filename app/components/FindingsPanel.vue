@@ -2,7 +2,7 @@
 // The live check: runCheck on every board change, grouped like the CLI. Clicking a finding
 // highlights its holes on both sides (click it again to clear). Ends with the advisory.
 import type { BoardFile } from '~core/schema'
-import { runCheck, type CheckResult, type Finding } from '~core/check'
+import { proposedCuts, runCheck, type CheckResult, type Finding } from '~core/check'
 import { ADVISORY, groupFindings, statsLine } from '~~/cli/format'
 import { lockedAttrs } from '~/utils/boardView'
 
@@ -12,6 +12,8 @@ const props = defineProps<{
   locked?: boolean
   /** Why it is off; the 3D view's reason by default. */
   lockedTitle?: string
+  /** The view role: no "Add joint" or "Cut at …" at all (they are not this visitor's to use). */
+  viewOnly?: boolean
   /** The check of `board`, when the page has already run it (it also counts the errors for the tab). */
   check?: CheckResult
 }>()
@@ -21,6 +23,13 @@ const selected = defineModel<Finding | null>('selected', { default: null })
 
 const check = computed(() => props.check ?? runCheck(props.board))
 const groups = computed(() => groupFindings(check.value.findings))
+/** What the check could not look at (parts but no nets: a board built by hand), from the result itself. */
+const notes = computed(() => check.value.notes)
+/** "Cut at …" cuts the middle of the proposed holes (the page does the same with the finding). */
+const cutAt = (f: Finding) => {
+  const hs = proposedCuts(f)
+  return hs[Math.floor((hs.length - 1) / 2)]
+}
 const byTag = (tag: string) => groups.value.find(g => g.tag === tag)?.findings ?? []
 
 const CAUTIONS = [
@@ -70,6 +79,15 @@ watch(check, (c) => {
     </h2>
     <p class="mb-3 font-mono text-xs text-muted">
       {{ statsLine(check.stats) }}
+    </p>
+
+    <p
+      v-for="note in notes"
+      :key="note"
+      class="mb-3 rounded border border-warning/40 bg-warning/10 p-2 text-xs"
+      role="note"
+    >
+      {{ note }}
     </p>
 
     <section
@@ -124,7 +142,7 @@ watch(check, (c) => {
               {{ f.message }}
             </button>
             <UButton
-              v-if="f.rule === 'missingJoint'"
+              v-if="f.rule === 'missingJoint' && !viewOnly"
               class="mt-0.5"
               size="xs"
               variant="soft"
@@ -134,12 +152,12 @@ watch(check, (c) => {
               @click="locked || emit('add-joint', f)"
             />
             <UButton
-              v-if="f.rule === 'cutProposal' && f.holes.length && f.message.includes('Cut at')"
+              v-if="cutAt(f) && !viewOnly"
               class="mt-0.5"
               size="xs"
               variant="soft"
               icon="i-lucide-scissors"
-              :label="`Cut at ${f.holes[Math.floor((f.holes.length - 1) / 2)]}`"
+              :label="`Cut at ${cutAt(f)}`"
               v-bind="lockedAttrs(locked, undefined, lockedTitle)"
               @click="locked || emit('add-cut', f)"
             />
@@ -152,7 +170,7 @@ watch(check, (c) => {
       v-if="!sections.length"
       class="text-xs text-muted"
     >
-      No findings.
+      {{ notes.length ? 'No findings from what could be checked.' : 'No findings.' }}
     </p>
     <p class="mt-3 border-t border-default pt-2 text-xs font-medium">
       {{ ADVISORY }}

@@ -20,7 +20,8 @@ import {
 import { CANVAS_CONTEXT } from '~/utils/canvasContext'
 import { isTyping } from '~/composables/useTools'
 
-export interface CanvasFrame { id: Side, title: string, rect: Rect }
+/** `short`: the title where the frame is too narrow for it (zoomed out, a small window). */
+export interface CanvasFrame { id: Side, title: string, short?: string, rect: Rect }
 
 const props = defineProps<{
   frames: CanvasFrame[]
@@ -357,14 +358,21 @@ const frameStyle = (r: Rect) => {
       <section
         v-for="f in frames"
         :key="f.id"
-        class="absolute"
+        class="@container absolute"
         :style="frameStyle(f.rect)"
       >
+        <!-- The whole title where the frame is wide enough for it (28rem), else the short one: never cut mid-word. -->
         <h2
           class="absolute bottom-full left-0 mb-1 max-w-full truncate text-sm font-medium text-muted"
           :title="f.title"
         >
-          {{ f.title }}
+          <template v-if="f.short">
+            <span class="@md:hidden">{{ f.short }}</span>
+            <span class="hidden @md:inline">{{ f.title }}</span>
+          </template>
+          <template v-else>
+            {{ f.title }}
+          </template>
         </h2>
         <div class="size-full rounded-sm bg-default shadow-sm">
           <slot

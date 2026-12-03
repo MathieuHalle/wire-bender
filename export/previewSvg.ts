@@ -12,6 +12,7 @@ import {
   type PlacedPart, type Rect
 } from '../core/footprints'
 import { holeMm, parseHole, type Hole } from '../core/holes'
+import { beforeBracket, VALUE_LABEL_MAX } from '../core/partLabel'
 import { COLORS } from '../core/scene3d/dims'
 import { GLASS_DIODE, ledColor } from '../core/scene3d/parts'
 import { BAND_COLORS, resistorBands } from '../core/scene3d/resistorBands'
@@ -43,8 +44,6 @@ const LABEL_MAX = 30
 /** The caption's smaller text (the board line, the mark), px; and the room between those two. */
 const CAPTION_SMALL = 21
 const MARK_GAP = 30
-/** A value longer than this is left to the parts list. */
-const VALUE_MAX = 10
 /** A reference on the board is cut to this many characters (the parts list has it whole). */
 const REF_MAX = 12
 /** No label reaches further from its part than this many times its text size (22 characters and a gap). */
@@ -394,10 +393,8 @@ function drawPart(pp: PlacedPart, pitch: number): Drawn {
 
 /** A part's value as a label: without what is said in brackets; '' when too long to sit on a board. */
 function shortValue(value: string | undefined): string {
-  const text = clip(value)
-  const bracket = text.indexOf('(')
-  const v = printable(bracket < 0 ? text : text.slice(0, bracket))
-  return [...v].length <= VALUE_MAX ? v : ''
+  const v = printable(beforeBracket(clip(value)))
+  return [...v].length <= VALUE_LABEL_MAX ? v : ''
 }
 
 interface Label { box: Box, svg: string }

@@ -3,10 +3,12 @@
 // sides, and orientation marks (pin 1, TO-220 tab, diode stripe, a metal can's tab). A part lit as a whole
 // (`part:<ref>`, hovered in the Layers tab) is ringed. The Move tool dims the held part
 // (`dimKey`) and draws its copy in a single colour when it cannot go there (`tint`). The part
-// selected in Inspect (`selectedRef`) gets a blue outline, on both sides.
+// selected in Inspect (`selectedRef`) gets a blue outline, on both sides. Each part is labelled
+// with its reference, and its value where that fits inside the body (core/partLabel.ts).
 import { holeMm } from '~core/holes'
 import type { BoardFile, Side } from '~core/schema'
 import { canTabDir, type PlacedPart } from '~core/footprints'
+import { fitPartLabel, labelRoom, LABEL_LINE_EM } from '~core/partLabel'
 import { netColor, type Geo, type Lit } from '~/utils/boardView'
 
 const props = defineProps<{
@@ -116,7 +118,8 @@ const parts = computed(() => props.placed.map((p) => {
   }
 
   const body = g.rect(r)
-  const font = Math.min(1.8, Math.max(0.8, Math.min(r.w, r.h) * 0.45))
+  const label = fitPartLabel(p.part, labelRoom(body, round), Math.min(1.8, Math.max(0.8, Math.min(r.w, r.h) * 0.45)))
+  const font = label.font
   const two = p.fp.twoLead && pinPts.length === 2
   return {
     ref: p.part.ref,
@@ -129,6 +132,8 @@ const parts = computed(() => props.placed.map((p) => {
     round,
     c: v(centre),
     font,
+    // The label's lines, centred on the body: each with its own baseline.
+    lines: label.lines.map((l, i) => ({ ...l, y: v(centre).y + (i - (label.lines.length - 1) / 2) * LABEL_LINE_EM * font })),
     marks,
     // Lead wire from a to b on top: under a lying body, looped over for a standing one.
     lead: two ? `M${v(pinPts[0]!).x} ${v(pinPts[0]!).y}L${v(pinPts[1]!).x} ${v(pinPts[1]!).y}` : null,
@@ -317,24 +322,37 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
       </template>
     </template>
 
-    <text
+    <!-- Runs of white space in SVG text draw as one space: the value follows the reference by one. -->
+    <template
       v-for="p in parts"
       :key="`t${p.ref}`"
-      :x="p.c.x"
-      :y="p.c.y"
-      :transform="upright ? `rotate(${-upright} ${p.c.x} ${p.c.y})` : undefined"
-      :font-size="p.font"
-      text-anchor="middle"
-      dominant-baseline="central"
-      font-weight="600"
-      :fill="ink(top ? '#16201b' : '#5b6a62')"
-      :fill-opacity="(top ? 1 : 0.8) * p.op"
-      stroke="#ffffff"
-      stroke-width="0.35"
-      :stroke-opacity="0.85 * p.op"
-      paint-order="stroke"
     >
-      {{ p.ref }}
-    </text>
+      <text
+        v-for="(l, i) in p.lines"
+        :key="i"
+        :x="p.c.x"
+        :y="l.y"
+        :transform="upright ? `rotate(${-upright} ${p.c.x} ${p.c.y})` : undefined"
+        :font-size="p.font"
+        text-anchor="middle"
+        dominant-baseline="central"
+        font-weight="600"
+        :fill="ink(top ? '#16201b' : '#5b6a62')"
+        :fill-opacity="(top ? 1 : 0.8) * p.op"
+        stroke="#ffffff"
+        stroke-width="0.35"
+        :stroke-opacity="0.85 * p.op"
+        paint-order="stroke"
+      >
+        {{ l.ref }}
+        <tspan
+          v-if="l.value"
+          font-weight="500"
+          :fill="ink(top ? '#3c4a42' : '#5b6a62')"
+        >
+          {{ l.value }}
+        </tspan>
+      </text>
+    </template>
   </g>
 </template>

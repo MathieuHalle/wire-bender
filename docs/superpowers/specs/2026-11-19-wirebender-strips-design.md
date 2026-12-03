@@ -177,6 +177,21 @@ with red `+` and blue `-` lines. Its holes are grouped in fives, with a space be
   hole), `idleCut` (caution: the same net on both sides, or nothing on one side). Free holes
   exclude wire ends, bottom trail ends and joints, and leg-fold targets.
 - The Cut tool (C) only shows on a stripboard; Cut at … on a proposal cuts its middle hole.
+- 2026-12-03, after the first browser test (a DIP-8 placed by hand across four strips got "No
+  findings"): `pinsJoined` (warning) needs no nets. One uncut piece of strip under two pins of
+  the same part, where at least one of the two has no net: "Pins joined: … Cut at …, unless they
+  are meant to be joined", with the same free holes and the same Cut at … button as
+  `cutProposal`; a two-lead part is "Shorted out: …". Both pins on one net: meant, nothing.
+  Both on different nets: `short` and `cutProposal` already say it, so nothing more. On a
+  breadboard it says to move the part (no cuts there). And the Findings panel of a board with
+  parts but not one net says that only placement, spacing and strips were looked at. The editor
+  has no way to give a pin a net (the part card edits ref, value and label): open.
+- 2026-12-03, review of that change: pins a footprint joins inside the part (`joinedInside`: a
+  tact switch's 1-2 and 3-4, a Nano's two grounds and two resets, a Pico's numbered grounds)
+  never raise `pinsJoined` between themselves. On a breadboard only a part with two rows of
+  pins three or more holes apart is told to go across the channel; the others to turn. The
+  no-nets note is in the check's result (`notes`), so the CLI, the API and `check_board` carry
+  it as the panel does.
 - New board: "Holes: pads or strips" for Custom; the API and MCP take `copper: "strips"`.
 
 ## Step 4: no-go zones, cutouts and mounting holes (my calls)

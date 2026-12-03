@@ -218,8 +218,19 @@ describe('the last change is the head revision, not the last time the board was 
     const room = openRoom(db, b.id)!
     room.join('peer-1', 'Visitor', { update: () => {}, awareness: () => {} }, { role: 'view', viaLink: true, authorId: null })
     room.leave('peer-1')
-    expect(getBoardRow(db, b.id)!.updatedAt).toBeGreaterThan(changed)
+    // Nothing changed, so nothing was written (since 2026-12-03: tests/server/lastSaved.test.ts).
+    expect(getBoardRow(db, b.id)!.updatedAt).toBe(changed)
     expect(sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now()))).toBe(before)
+
+    // And were it written, the sitemap would not mind: `updated_at` moved forward by hand (as a
+    // save used to move it) leaves the board listed, with the same <lastmod>.
+    db.update(boards).set({ updatedAt: Date.now() }).where(eq(boards.id, b.id)).run()
+    resetSitemap()
+    expect(getBoardRow(db, b.id)!.updatedAt).toBeGreaterThan(changed)
+    const moved = sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now()))
+    expect(locs(moved)).toEqual([`${BASE}/b/${b.linkId}`])
+    expect(lastmod(moved)).toBe(new Date(changed).toISOString())
+    expect(moved).toBe(before)
 
     // API calls that read, or open the room and change nothing: the check, the bench sheet, a refused write.
     db.update(boards).set({ updatedAt: changed }).where(eq(boards.id, b.id)).run()
@@ -228,7 +239,7 @@ describe('the last change is the head revision, not the last time the board was 
     expect(api.benchBoard(db, req, undefined, 'lr', 'json').status).toBe(200)
     expect(api.putBoard(db, req, JSON.stringify({ board: fixture, baseRevision: 99 })).status).toBe(409)
     expect(getBoardRow(db, b.id)!.head).toBe(1)
-    expect(getBoardRow(db, b.id)!.updatedAt).toBeGreaterThan(changed)
+    expect(getBoardRow(db, b.id)!.updatedAt).toBe(changed)
     expect(sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now()))).toBe(before)
     // A sharing change is not a change of the board either.
     expect(regenerateLink(db, req, BASE).status).toBe(200)

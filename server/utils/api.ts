@@ -342,7 +342,7 @@ export function checkBoard(db: Db, req: BoardRequest): ApiResult {
     if (!stored) return notFound()
     const result = runCheck(stored.board)
     // The summary first: a reader that stops early has the line that matters.
-    const notes = checkNotes(stored.board, result.stats.nets)
+    const notes = [...result.notes, ...checkNotes(stored.board, result.stats.nets)]
     return ok({ statsLine: statsLine(result.stats), stats: result.stats, ...(notes.length ? { notes } : {}), findings: result.findings, advisory: ADVISORY })
   })
 }

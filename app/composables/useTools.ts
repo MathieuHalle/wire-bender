@@ -10,10 +10,11 @@ import { movePart, moveWire, moveWireEnd, pickAt, type Bend, type MoveResult, ty
 import { holeExists } from '~core/boardShape'
 import { addGridCutout, addMountingHole, addZone, removeFeatureAt, type FeatureEdit, type MountSize } from '~core/editFeatures'
 import { isStripboard } from '~core/strips'
-import { PLACING_START, placePreview, type PlaceChoice, type PlacePreview, type Placing } from '../utils/place'
+import { PLACING_START, abandonedNote, placePreview, type PlaceChoice, type PlacePreview, type Placing } from '../utils/place'
 import { FOOTPRINTS } from '~core/footprints'
 import { deletePart, editPart, type PartEdit, type PartFields } from '~core/placeParts'
 import type { Tool } from '~/utils/boardView'
+import { TOOL_KEYS, toolOnBoard } from '../utils/keys'
 import { stable } from '#shared/yboard'
 import type { LiveBoard } from './useLiveBoard'
 
@@ -42,8 +43,6 @@ export interface ToolDeps {
 
 /** A second click this soon on the hole where a drawing just ended is the rest of a double click. */
 const DOUBLE_CLICK_MS = 500
-
-const TOOL_KEYS: Record<string, Tool> = { h: 'navigate', i: 'inspect', p: 'pencil', e: 'erase', j: 'joint', m: 'move', a: 'place', c: 'cut', b: 'block' }
 
 /** What the Move tool holds: the pick, the side it was picked on, where it would land, how it is turned and bent. */
 export interface Held {
@@ -364,9 +363,18 @@ export function createTools(deps: ToolDeps) {
     placing.value = { ...placing.value, leadA: null }
   }
 
-  /** Place tool: the pointer over a top hole moves the copy there. */
+  /**
+   * Place tool: the pointer over a top hole moves the copy there. Off the top side (`null`: over
+   * the side panel, the bottom, the canvas around the board) the copy is put away, so the outline
+   * of the next part does not stay where the last one went. A two-lead part with lead a set keeps
+   * its copy: it shows where lead a is.
+   */
   function onPlaceHover(side: Side, hole: Hole | null) {
-    if (tool.value !== 'place' || side !== 'top' || !hole || locked()) return
+    if (tool.value !== 'place' || side !== 'top' || locked()) return
+    if (!hole) {
+      if (placing.value.target && !placing.value.leadA) placing.value = { ...placing.value, target: null }
+      return
+    }
     const t = placing.value.target
     if (!t || t.col !== hole.col || t.row !== hole.row) placing.value = { ...placing.value, target: hole }
   }
@@ -383,9 +391,23 @@ export function createTools(deps: ToolDeps) {
     placing.value = { ...placing.value, flip: !placing.value.flip }
   }
 
-  /** Place tool, Esc: a two-lead part goes back to lead a; true when there was one to go back from. */
+  /**
+   * A two-lead part with lead a set and no lead b is being given up: says that nothing was
+   * placed (browser test, 2026-12-02: an LED was lost this way without a word). `choice` is the
+   * part it was (the watcher of a new choice passes the old one).
+   */
+  function sayAbandoned(how: 'tool' | 'esc' | 'choice', choice: PlaceChoice | null = placeChoice.value) {
+    const a = placing.value.leadA
+    const b = deps.board.value
+    if (!a || !b || !choice) return
+    const ref = placePreview(b, choice, { ...placing.value, target: a })?.ref
+    if (ref) deps.notify(abandonedNote(ref, a, how))
+  }
+
+  /** Place tool, Esc: a two-lead part goes back to lead a (and says nothing was placed); true when there was one to go back from. */
   function placeBack(): boolean {
     if (!placing.value.leadA) return false
+    sayAbandoned('esc')
     placing.value = { ...placing.value, leadA: null }
     return true
   }
@@ -512,9 +534,8 @@ export function createTools(deps: ToolDeps) {
     }
     const t = TOOL_KEYS[key]
     // A breadboard has no solder: no Joint tool. Only a stripboard has strips to cut.
-    if (t === 'joint' && deps.board.value?.board.type === 'breadboard') return
-    if (t === 'cut' && !(deps.board.value && isStripboard(deps.board.value.board))) return
-    if (t) tool.value = t
+    const b = deps.board.value?.board
+    if (t && toolOnBoard(t, { breadboard: b?.type === 'breadboard', stripboard: !!b && isStripboard(b) })) tool.value = t
   }
 
   // Switching tool ends the drawing and puts back what Move holds.
@@ -526,11 +547,13 @@ export function createTools(deps: ToolDeps) {
     endDrawing()
     blockStart.value = null
     cancel()
+    sayAbandoned('tool')
     placing.value = { ...PLACING_START }
     selected.value = null
   }, { flush: 'sync' })
   // A new choice starts at its lead a, turned as the last one was.
-  watch(placeChoice, () => {
+  watch(placeChoice, (_now, before) => {
+    sayAbandoned('choice', before)
     placing.value = { ...placing.value, leadA: null, flip: false }
   }, { flush: 'sync' })
   // Undo, a reload or an outside edit can take the drawn trail away.

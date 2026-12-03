@@ -2,7 +2,8 @@
 // The Place tool's picker, in the Edit tab: search the library, pick a part and its size.
 // The last five parts placed come first (this browser only: a convenience, not board state).
 import { CATALOGUE_BY_ID, CATEGORIES, searchCatalogue, type CatalogueEntry } from '~core/catalogue'
-import type { PlaceChoice } from '~/utils/place'
+import { FOOTPRINTS } from '~core/footprints'
+import { placeHelp, type PlaceChoice } from '~/utils/place'
 
 const props = defineProps<{
   /** The last choice set down: it goes to the front of the recent list. */
@@ -63,6 +64,14 @@ const recentLabel = (c: PlaceChoice) => {
   const s = e.sizes.find(x => x.footprint === c.footprint)!
   return e.sizes.length > 1 ? `${e.name}, ${s.label}` : e.name
 }
+/** A touch screen: the copy follows no pointer, so placing takes a tap to aim and a tap to set down. */
+const coarse = ref(false)
+onMounted(() => {
+  coarse.value = window.matchMedia?.('(pointer: coarse)').matches ?? false
+})
+/** What placing the chosen part takes: one click, or one per lead. */
+const help = computed(() => placeHelp(!!(choice.value && FOOTPRINTS[choice.value.footprint]?.twoLead), coarse.value))
+
 const isPicked = (c: PlaceChoice) => choice.value?.entry === c.entry && choice.value?.footprint === c.footprint
 </script>
 
@@ -92,7 +101,7 @@ const isPicked = (c: PlaceChoice) => choice.value?.entry === c.entry && choice.v
         aria-label="Size"
       />
       <p class="text-xs text-muted">
-        Click a hole on the top side, then click it again to place.
+        {{ help }}
       </p>
     </div>
     <div

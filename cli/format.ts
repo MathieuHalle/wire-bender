@@ -33,7 +33,7 @@ export function statsLine(stats: CheckResult['stats']): string {
     + `${n(stats.warnings, 'warning')}, ${n(stats.cautions, 'caution')}`
 }
 
-/** One line per finding, harmless cautions collapsed unless `all`, then stats, then the advisory. */
+/** One line per finding, harmless cautions collapsed unless `all`, then the result's notes, the stats, and the advisory last. */
 export function formatCheck(result: CheckResult, opts: { all?: boolean } = {}): string[] {
   const lines: string[] = []
   for (const g of groupFindings(result.findings)) {
@@ -43,6 +43,7 @@ export function formatCheck(result: CheckResult, opts: { all?: boolean } = {}): 
     }
     for (const f of g.findings) lines.push(`${g.tag} ${f.message}`)
   }
+  for (const note of result.notes) lines.push(`NOTE ${note}`)
   lines.push(statsLine(result.stats), ADVISORY)
   return lines
 }
