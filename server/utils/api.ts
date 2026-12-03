@@ -15,12 +15,13 @@ import { statsLine, ADVISORY } from '../../cli/format'
 import { tickKey } from '../../export/benchHtml'
 import type { Db } from '../db'
 import { benchResponse, fileStem } from './bench'
-import { access, allows, ownerName, recordVisit, type Access, type Role } from './boardAccess'
+import { access, allows, recordVisit, type Access, type Role } from './boardAccess'
 import { boardOverviewSvg } from '../../export/svg'
-import { MAX_BOARD_BYTES, MAX_BODY_BYTES, boardBytes, createBoard, getBoard, getBoardRow, getRevision, listBoards, listRevisions, listShared } from './boards'
+import { MAX_BOARD_BYTES, MAX_BODY_BYTES, boardBytes, createBoard, getBoard, getBoardRow, getRevision, listBoards, listRevisions, newBoardVisibility, sharedVisits, type SharedInfo } from './boards'
 import { openRoom, type Room } from './rooms'
 import { judgeTags, tagsOf, writeTags } from './tags'
 import { authorIdOf, type Who } from './who'
+import { authorsShown, ownerShown, viewerOf } from './whoSees'
 
 /** The largest request body, in bytes, that the API accepts (also the live board's cap). */
 
@@ -101,6 +102,9 @@ const PRESET_ERROR = `preset: must be one of ${PRESET_IDS.join(', ')}`
  *
  * `tags` (optional) are the new board's tags, held to the rules of `PUT .../tags` for `who`
  * (utils/tags.ts); a refused list makes no board.
+ *
+ * The board starts private in a premium account, viewable by link in any other
+ * (`newBoardVisibility`); in public mode the answer says which, as `visibility`.
  */
 export function createOrImport(
   db: Db, text: string, author = AUTHOR, ownerId = 'local', tokenId: string | null = null, fits: (bytes: number) => ApiResult | null = () => null,
@@ -135,17 +139,55 @@ export function createOrImport(
   const full = fits(2 * boardBytes(parsed.board))
   if (full) return full
   // The tags go in with the board, in one transaction: never a board without the tags it was made with.
-  const made = createBoard(db, parsed.board, importing ? 'import' : 'create', author, ownerId, ownerId, undefined, tokenId, tags?.ok ? tags.tags : [])
+  const visibility = newBoardVisibility(who)
+  const made = createBoard(db, parsed.board, importing ? 'import' : 'create', author, ownerId, ownerId, undefined, tokenId, tags?.ok ? tags.tags : [], visibility)
   // From a preset not yet checked against a real board: the answer says so, for a script or an assistant to pass on.
   const preset = fromPreset ? BOARD_PRESETS.find(x => x.id === json.preset) : undefined
   const note = preset ? unverifiedNote(preset) : null
-  return ok({ id: made.id, head: made.head, ...(note ? { note } : {}) })
+  // Local mode has no sharing to describe.
+  return ok({ id: made.id, head: made.head, ...(who.kind === 'user' ? { visibility } : {}), ...(note ? { note } : {}) })
 }
 
-/** `GET /api/boards?list=`: `userId`'s own boards (`mine`, the default), those in their `trash`, or the boards `shared` with them. */
-export function listBoardsResponse(db: Db, userId = 'local', list: unknown = 'mine'): ApiResult {
-  if (list === 'mine' || list === 'trash') return ok(listBoards(db, userId, list))
-  if (list === 'shared') return ok(listShared(db, userId))
+/**
+ * `who`'s "Shared with me": the boards they opened by link, most recently opened first, each
+ * as the board read would answer them now (`access`, with the link passwords this session has
+ * entered). A link that no longer opens for them (private, trashed, its owner gone) is not
+ * listed. A link whose password is not entered stays, so the person can find it again and
+ * enter the password (a session's unlock ends with the session), but as `locked`: no name,
+ * no owner, no role, exactly what `GET /api/boards/<link>` gives away (401). Otherwise the role
+ * is the one they have, and the owner's name is the one that role may see (utils/whoSees.ts).
+ */
+export function listShared(db: Db, who: Who, unlocked: readonly string[] = []): SharedInfo[] {
+  if (who.kind === 'anonymous') return []
+  const list: SharedInfo[] = []
+  for (const v of sharedVisits(db, who.userId)) {
+    const a = access(db, who, v.key, unlocked)
+    if (!a.ok) {
+      if (a.status === 401) list.push({ key: v.key, name: null, owner: null, role: 'locked', lastOpened: v.lastOpened })
+      continue
+    }
+    // A link never gives the owner's role, and the owner's own boards are not in this list.
+    if (a.role === 'owner') continue
+    const name = getBoardRow(db, a.boardId)?.name ?? null
+    list.push({ key: v.key, name, owner: ownerShown(db, viewerOf(who, a.role), a.boardId)?.name ?? null, role: a.role, lastOpened: v.lastOpened })
+  }
+  return list
+}
+
+/** An asker given as an account id (tests, the local user): that account, with no token. */
+const askerOf = (asker: Who | string): Who => typeof asker !== 'string'
+  ? asker
+  : asker === 'local' ? { kind: 'local', userId: 'local', author: AUTHOR } : { kind: 'user', userId: asker, author: '', isAdmin: false, isPremium: false }
+
+/**
+ * `GET /api/boards?list=`: the asker's own boards (`mine`, the default), those in their `trash`, or the boards
+ * `shared` with them (`listShared`; `unlocked` is the session's entered link passwords).
+ */
+export function listBoardsResponse(db: Db, asker: Who | string = 'local', list: unknown = 'mine', unlocked: readonly string[] = []): ApiResult {
+  const who = askerOf(asker)
+  if (who.kind === 'anonymous') return ok([])
+  if (list === 'mine' || list === 'trash') return ok(listBoards(db, who.userId, list))
+  if (list === 'shared') return ok(listShared(db, who, unlocked))
   return invalid('list: must be mine, shared or trash')
 }
 
@@ -211,7 +253,11 @@ function written(room: Room, who: Who, revision: number): number {
   return revision
 }
 
-/** `GET /api/boards/:key`: to anyone but the owner by board id, `id` is the key they used. */
+/**
+ * `GET /api/boards/:key`: to anyone but the owner by board id, `id` is the key they used.
+ * `owner` is the owner's name as the asker may see it (utils/whoSees.ts), or null: a visitor
+ * who may only view gets the display name, never the account name. `visibility` is the owner's.
+ */
 export function getBoardResponse(db: Db, req: BoardRequest): ApiResult {
   return withAccess(db, req, 'view', (a) => {
     const stored = getBoard(db, a.boardId)
@@ -222,7 +268,8 @@ export function getBoardResponse(db: Db, req: BoardRequest): ApiResult {
       id: a.viaLink ? req.key : a.boardId,
       role: a.role,
       signInToEdit: a.signInToEdit,
-      owner: { name: ownerName(db, a.boardId) },
+      owner: ownerShown(db, viewerOf(req.who, a.role), a.boardId),
+      ...(a.role === 'owner' ? { visibility: getBoardRow(db, a.boardId)?.visibility } : {}),
       tags: tagsOf(db, a.boardId),
       forkedFrom: a.role === 'owner' ? forkedFrom(db, req, a.boardId) : null
     })
@@ -418,7 +465,7 @@ export const undoBoard = (db: Db, req: BoardRequest): ApiResult => change(db, re
 export const redoBoard = (db: Db, req: BoardRequest): ApiResult => change(db, req, (r, author, authorId, tokenId) => r.redo(author, authorId, tokenId), 'nothing to redo')
 
 export function listRevisionsResponse(db: Db, req: BoardRequest): ApiResult {
-  return withAccess(db, req, 'view', a => ok(listRevisions(db, a.boardId)))
+  return withAccess(db, req, 'view', a => ok(listRevisions(db, a.boardId, authorsShown(db, viewerOf(req.who, a.role), a.boardId))))
 }
 
 /** A revision number from a URL segment, or `null` if it is not a positive integer. */

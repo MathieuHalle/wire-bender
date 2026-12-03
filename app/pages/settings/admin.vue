@@ -13,6 +13,8 @@ useHead({ title: 'Server Admin · WireBender' })
 interface Account {
   id: string
   name: string
+  /** The name the account shows the public, if it chose one. */
+  displayName: string | null
   avatar: string | null
   providers: Provider[]
   boards: number
@@ -52,7 +54,7 @@ async function downloadEvery() {
 
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { dateStyle: 'medium' })
 
-async function change(a: Account, body: { premium?: boolean, suspended?: boolean, admin?: boolean }) {
+async function change(a: Account, body: { premium?: boolean, suspended?: boolean, admin?: boolean, displayName?: null }) {
   busy.value = a.id
   try {
     const updated = await $fetch<Account>(`/api/admin/users/${encodeURIComponent(a.id)}`, { method: 'PATCH', body })
@@ -207,6 +209,22 @@ async function changeBoard(body: { hidden?: boolean, tags?: string[] }) {
                       v-if="a.id === me?.user?.id"
                       class="text-muted"
                     >(you)</span>
+                  </p>
+                  <p
+                    v-if="a.displayName"
+                    class="flex items-center gap-1 text-xs"
+                    title="The public display name: what visitors of this account's boards see"
+                  >
+                    <span class="truncate">Shown as: {{ a.displayName }}</span>
+                    <UButton
+                      size="xs"
+                      color="neutral"
+                      variant="ghost"
+                      label="Clear"
+                      title="Remove this public display name. The person can choose another."
+                      :disabled="busy === a.id"
+                      @click="change(a, { displayName: null })"
+                    />
                   </p>
                   <p class="text-xs text-muted">
                     {{ a.providers.map(p => LABEL[p]).join(', ') || 'no sign-in' }}

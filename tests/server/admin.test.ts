@@ -10,7 +10,8 @@ import { closeDb, useDb } from '../../server/db'
 import { boardTags, boards, users } from '../../server/db/schema'
 import { signIn } from '../../server/utils/accounts'
 import { access, recordVisit, type Access } from '../../server/utils/boardAccess'
-import { createBoard, listShared } from '../../server/utils/boards'
+import { listShared as sharedOf } from '../../server/utils/api'
+import { createBoard } from '../../server/utils/boards'
 import { openRoom, type PeerLink } from '../../server/utils/rooms'
 import type { NodeReqLike } from '../../server/utils/peerAddress'
 import { whoIs, type SessionData, type Who } from '../../server/utils/who'
@@ -90,6 +91,9 @@ const patchAs = (asId: string | null, id: string, body: unknown) => {
 
 const row = (id: string) => useDb().select().from(users).where(eq(users.id, id)).get()!
 
+/** `userId`'s "Shared with me". */
+const listShared = (db: ReturnType<typeof useDb>, userId: string) => sharedOf(db, { kind: 'user', userId, author: '', isAdmin: false, isPremium: false })
+
 describe('admin routes', () => {
   it('non-admin gets 404 from admin routes', async () => {
     account('Admin', 1, true)
@@ -126,9 +130,9 @@ describe('admin routes', () => {
     signIn(useDb(), 'google', { id: 'g-bob', name: 'Bob' }, bob)
     const e = call('GET', '/api/admin/users', admin)
     expect(await list(e)).toEqual([
-      { id: bob, name: 'Bob', avatar: null, providers: ['github', 'google'], boards: 1, createdAt: 300, isPremium: false, isAdmin: false, suspendedAt: null, deletedAt: null },
-      { id: cy, name: 'Cy', avatar: null, providers: ['github'], boards: 0, createdAt: 200, isPremium: false, isAdmin: false, suspendedAt: null, deletedAt: null },
-      { id: admin, name: 'Admin', avatar: null, providers: ['github'], boards: 0, createdAt: 100, isPremium: true, isAdmin: true, suspendedAt: null, deletedAt: null }
+      { id: bob, name: 'Bob', displayName: null, avatar: null, providers: ['github', 'google'], boards: 1, createdAt: 300, isPremium: false, isAdmin: false, suspendedAt: null, deletedAt: null },
+      { id: cy, name: 'Cy', displayName: null, avatar: null, providers: ['github'], boards: 0, createdAt: 200, isPremium: false, isAdmin: false, suspendedAt: null, deletedAt: null },
+      { id: admin, name: 'Admin', displayName: null, avatar: null, providers: ['github'], boards: 0, createdAt: 100, isPremium: true, isAdmin: true, suspendedAt: null, deletedAt: null }
     ])
   })
 
@@ -151,7 +155,7 @@ describe('admin routes', () => {
     }
     // Nothing of a refused body was applied.
     expect(row(bob)).toMatchObject({ isAdmin: 0, isPremium: 0 })
-    expect(await patchAs(admin, bob, { isAdmin: true }).result).toEqual({ errors: ['isAdmin: not something an admin can change (premium, suspended, admin)'] })
+    expect(await patchAs(admin, bob, { isAdmin: true }).result).toEqual({ errors: ['isAdmin: not something an admin can change (premium, suspended, admin, displayName)'] })
     for (const id of ['nobody', 'local']) {
       const p = patchAs(admin, id, { premium: true })
       expect(await p.result).toEqual({ error: 'not found' })
@@ -210,6 +214,41 @@ describe('admin routes', () => {
     await patchAs(admin, bob, { suspended: false }).result
     expect(access(useDb(), cyWho, linkId, [])).toMatchObject({ ok: true, role: 'edit' })
     expect(listShared(useDb(), cy)).toHaveLength(1)
+  })
+
+  it('an admin clears a public display name, and can only clear it; its live peers join again', async () => {
+    const admin = account('Admin', 1, true)
+    const bob = account('Bob', 2)
+    useDb().update(users).set({ displayName: 'Something rude' }).where(eq(users.id, bob)).run()
+    const { id } = createBoard(useDb(), fixture, 'import', 'Bob', bob, bob)
+    const closed: number[] = []
+    openRoom(useDb(), id)!.join('bob-peer', 'Bob', { update: () => {}, awareness: () => {}, close: code => closed.push(code) }, { role: 'owner', viaLink: false, authorId: bob })
+
+    // Setting one is not an admin's to do: 422, nothing changed.
+    for (const value of ['Nicer name', '', true, 0, { name: 'x' }]) {
+      const set = patchAs(admin, bob, { displayName: value })
+      expect(await set.result, JSON.stringify(value)).toEqual({ errors: ['displayName: an admin can only clear it (send null)'] })
+      expect(set.e.status).toBe(422)
+    }
+    expect(row(bob).displayName).toBe('Something rude')
+    expect(closed).toEqual([])
+
+    // Anyone but an admin: the plain 404, nothing changed.
+    const stranger = patchAs(bob, bob, { displayName: null })
+    await stranger.result
+    expect(stranger.e.status).toBe(404)
+    expect(row(bob).displayName).toBe('Something rude')
+
+    const cleared = patchAs(admin, bob, { displayName: null })
+    expect(await cleared.result).toMatchObject({ id: bob, name: 'Bob', displayName: null })
+    expect(row(bob)).toMatchObject({ name: 'Bob', displayName: null, suspendedAt: null })
+    expect(closed).toEqual([4403])
+    // With another switch in the same call; clearing what is already empty closes no one.
+    expect(await patchAs(admin, bob, { displayName: null, premium: true }).result).toMatchObject({ displayName: null, isPremium: true })
+    expect(closed).toEqual([4403])
+    // The other keys are still refused by name.
+    expect(await patchAs(admin, bob, { name: 'x' }).result).toEqual({ errors: ['name: not something an admin can change (premium, suspended, admin, displayName)'] })
+    openRoom(useDb(), id)!.kickPeers(() => true)
   })
 
   it('admin can\'t suspend themselves', async () => {

@@ -98,6 +98,15 @@ its **tags** (links to their pages when the server has the browse page) and, whe
 `BoardPageInfo` (`tags`, `explore`, `report`), decided by the same access step; a locked,
 named or missing page has neither.
 
+## Names on a public page (owner, 2026-12-03)
+
+The page's own HTML and metadata never named the owner, and still do not. Once the board is
+live, the app showed "Viewing X by <account name>", an Owner line and the authors of the
+history to anyone with the link. Since 2026-12-03 a visitor who can only view is shown the
+public display name each account chose, or nothing; see
+`2026-12-03-wirebender-display-name-and-private-default-design.md`. A premium account's new
+boards also start Private, so they have no public page until their owner shares them.
+
 ## Indexing and the sitemap (owner, 2026-12-01)
 
 The owner's decision: "Every public board will be indexed so they show up on search engines."

@@ -9,6 +9,7 @@ import { onTokensRevoked } from '../../../utils/tokenEvents'
 import { MESSAGE_AWARENESS, MESSAGE_SYNC, handleMessage, message } from '../../../utils/liveMessage'
 import { CLOSE_ACCESS, CLOSE_NO_BOARD, openRoom, type Received, type Room } from '../../../utils/rooms'
 import { wsBoardId } from '../../../utils/wsBoardId'
+import { publicPresenceOf } from '../../../utils/whoSees'
 
 /** The parts of a crossws peer this handler uses. */
 interface WsPeer {
@@ -141,7 +142,7 @@ function join(peer: WsPeer): void {
       joined.delete(peer.id)
       peer.close(code, reason)
     }
-  }, { role: a.role, viaLink: a.viaLink, authorId: authorIdOf(w.who), tokenId: tokenId ?? null, presence: presenceOf(useDb(), w.who) })
+  }, { role: a.role, viaLink: a.viaLink, authorId: authorIdOf(w.who), tokenId: tokenId ?? null, presence: presenceOf(useDb(), w.who), publicPresence: publicPresenceOf(useDb(), w.who) })
   recordVisit(useDb(), w.who, a, a.key!)
   peer.send(message((e) => {
     encoding.writeVarUint(e, MESSAGE_SYNC)

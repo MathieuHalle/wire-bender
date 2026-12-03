@@ -176,6 +176,8 @@ describe('requests made with a token', () => {
     const id = board(ann)
     const cases: [string, string][] = [
       ['DELETE', '/api/me'],
+      // Who the account appears as (its name, its public display name) is never a token's to change.
+      ['PATCH', '/api/me'],
       ['POST', '/api/me/restore'],
       ['DELETE', `/api/boards/${id}`],
       ['PATCH', `/api/boards/${id}/sharing`],
@@ -252,6 +254,67 @@ describe('requests made with a token', () => {
     const r = await call(route.get!, 'GET', `/api/boards/${id}`, { headers: { ...bearer('wb_' + 'B'.repeat(43)), cookie: SESSION_COOKIE }, params: { id } })
     expect(r).toMatchObject({ status: 401, body: { error: 'Invalid token.' } })
     expect(readSession).not.toHaveBeenCalled()
+  })
+
+  it('the public display name: set and cleared by the signed-in person, never by a token', async () => {
+    const patch = (await import('../../server/api/me.patch')).default as Handler
+    const ann = newUser('Ann')
+    const { token } = mint(ann)
+    const row = () => useDb().select().from(users).where(eq(users.id, ann)).get()!
+    session = { user: { id: ann } }
+    const cookie = { cookie: SESSION_COOKIE }
+
+    const set = await call(patch, 'PATCH', '/api/me', { headers: cookie, body: { displayName: '  Ann   K ' } })
+    expect(set.status).toBe(200)
+    expect(set.body).toMatchObject({ user: { id: ann, name: 'Ann', displayName: 'Ann K' } })
+    expect(row()).toMatchObject({ name: 'Ann', displayName: 'Ann K' })
+
+    // A token, with or without the person's cookie beside it: refused by the middleware, and by the route itself.
+    for (const headers of [bearer(token), { ...bearer(token), ...cookie }]) {
+      for (const body of [{ displayName: 'Robot' }, { displayName: null }, { name: 'Robot' }]) {
+        const viaMiddleware = await call(patch, 'PATCH', '/api/me', { headers, body })
+        expect(viaMiddleware).toMatchObject({ status: 403, body: { error: 'Not allowed with a token.' } })
+        const e = makeEvent('PATCH', '/api/me', { headers, body })
+        expect(await patch(e)).toEqual({ error: 'Not allowed with a token.' })
+        expect(e.status).toBe(403)
+      }
+    }
+    expect(row()).toMatchObject({ name: 'Ann', displayName: 'Ann K' })
+    // The token still reads who it is, the display name included.
+    expect((await call(route.me!, 'GET', '/api/me', { headers: bearer(token) })).body).toMatchObject({ user: { displayName: 'Ann K' } })
+
+    // A refused value changes nothing, and says why; a name sent with it is not written either.
+    const bad = await call(patch, 'PATCH', '/api/me', { headers: cookie, body: { name: 'Annie', displayName: 'Admin' } })
+    expect(bad).toMatchObject({ status: 422, body: { errors: ['displayName: this name is reserved; choose another'] } })
+    expect(row()).toMatchObject({ name: 'Ann', displayName: 'Ann K' })
+
+    // The account name alone, as before: the display name stays.
+    expect((await call(patch, 'PATCH', '/api/me', { headers: cookie, body: { name: 'Annie' } })).body).toMatchObject({ user: { name: 'Annie', displayName: 'Ann K' } })
+    // Clearing it: empty or null.
+    expect((await call(patch, 'PATCH', '/api/me', { headers: cookie, body: { displayName: '' } })).body).toMatchObject({ user: { name: 'Annie', displayName: null } })
+    expect(row().displayName).toBeNull()
+    await call(patch, 'PATCH', '/api/me', { headers: cookie, body: { displayName: 'Ann K' } })
+    expect((await call(patch, 'PATCH', '/api/me', { headers: cookie, body: { displayName: null } })).body).toMatchObject({ user: { displayName: null } })
+    // Signed out: 401.
+    session = {}
+    expect((await call(patch, 'PATCH', '/api/me', { body: { displayName: 'Nobody' } })).status).toBe(401)
+  })
+
+  it('a premium account\'s token creates private boards; without premium the next one is view, read fresh each request', async () => {
+    const ann = newUser('Ann')
+    useDb().update(users).set({ isPremium: 1 }).where(eq(users.id, ann)).run()
+    const { token } = mint(ann)
+    const first = await call(route.create!, 'POST', '/api/boards', { headers: bearer(token), body: { board: fixture } })
+    expect(first.body).toMatchObject({ head: 1, visibility: 'private' })
+    const firstId = (first.body as { id: string }).id
+    expect(useDb().select().from(boards).where(eq(boards.id, firstId)).get()!.visibility).toBe('private')
+
+    useDb().update(users).set({ isPremium: 0 }).where(eq(users.id, ann)).run()
+    const second = await call(route.create!, 'POST', '/api/boards', { headers: bearer(token), body: { board: fixture } })
+    expect(second.body).toMatchObject({ visibility: 'view' })
+    expect(useDb().select().from(boards).where(eq(boards.id, (second.body as { id: string }).id)).get()!.visibility).toBe('view')
+    // The private board stays private.
+    expect(useDb().select().from(boards).where(eq(boards.id, firstId)).get()!.visibility).toBe('private')
   })
 
   it('a valid token with another user\'s cookie acts as the token\'s user', async () => {
@@ -434,6 +497,7 @@ describe('requests made with a token', () => {
     useDb().update(boards).set({ trashedAt: Date.now() }).where(eq(boards.id, id)).run()
     const routes: [Promise<{ default: unknown }>, string, string][] = [
       [import('../../server/api/me.delete'), 'DELETE', '/api/me'],
+      [import('../../server/api/me.patch'), 'PATCH', '/api/me'],
       [import('../../server/api/me/restore.post'), 'POST', '/api/me/restore'],
       [import('../../server/api/boards/[id].delete'), 'DELETE', `/api/boards/${id}`],
       [import('../../server/api/admin/users.get'), 'GET', '/api/admin/users'],

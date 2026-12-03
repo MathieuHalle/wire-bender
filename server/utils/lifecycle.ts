@@ -14,7 +14,7 @@ import { and, eq, inArray, isNotNull, isNull, lt, ne } from 'drizzle-orm'
 import type { Db } from '../db'
 import { boardTags, boards, identities, linkVisits, revisions, tokens, users } from '../db/schema'
 import { invalid, notFound, parseBody, withAccess, withOwner, type ApiResult, type BoardRequest } from './api'
-import { boardBytes, createBoard, getBoard, getBoardRow } from './boards'
+import { boardBytes, createBoard, getBoard, getBoardRow, newBoardVisibility } from './boards'
 import { resetListings } from './listable'
 import { boardCount, boardLimitOf, storageRefusal } from './limits'
 import { closeRoom, kickAccount, kickNonOwnerPeers } from './rooms'
@@ -95,7 +95,8 @@ export function withCreateLimit(db: Db, who: Who, make: (fits: Fits) => ApiResul
 /**
  * `POST /api/boards/:key/fork`: a new board of the signed-in asker's, at the source's current
  * board (live edits not yet committed included), with one `fork` revision and no history. On
- * the asker's own board it is a duplicate named `<name> (copy)`. Needs view.
+ * the asker's own board it is a duplicate named `<name> (copy)`. Needs view. It starts as any
+ * new board of the asker's does (`newBoardVisibility`); in public mode the answer says so.
  */
 export function fork(db: Db, req: BoardRequest, now = Date.now()): ApiResult {
   return withAccess(db, req, 'view', (a) => {
@@ -111,8 +112,10 @@ export function fork(db: Db, req: BoardRequest, now = Date.now()): ApiResult {
       // Stored twice: the board and its one revision.
       const full = fits(2 * boardBytes(board))
       if (full) return full
-      const { id } = createBoard(db, board, 'fork', who.author, who.userId, who.userId, { summary: `forked from ${name}`, forkedFrom: a.boardId, forkedFromLink: a.viaLink ? req.key : null }, who.token?.id)
-      return { status: 200, body: { id } }
+      // The forker's account decides, never the source's setting (a premium account's copy of a public board is private).
+      const visibility = newBoardVisibility(who)
+      const { id } = createBoard(db, board, 'fork', who.author, who.userId, who.userId, { summary: `forked from ${name}`, forkedFrom: a.boardId, forkedFromLink: a.viaLink ? req.key : null }, who.token?.id, [], visibility)
+      return { status: 200, body: who.kind === 'user' ? { id, visibility } : { id } }
     }, now)
   })
 }

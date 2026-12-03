@@ -8,7 +8,7 @@ import { placePart } from '~core/footprints'
 import { buildConnectivity } from '~core/connectivity'
 import { drawingEnd } from '~core/edit'
 import { isStripboard } from '~core/strips'
-import { jointSide, LOCKED_TITLE, makeGeo, PAUSED_TITLE, pageKey, RETURN_KEY, returnEntry, SIGN_IN_TITLE, sideBox, sideFrames, VIEW_TITLE, type View } from '~/utils/boardView'
+import { jointSide, LOCKED_TITLE, makeGeo, PAUSED_TITLE, pageKey, RETURN_KEY, returnEntry, shareButton, SIGN_IN_TITLE, sideBox, sideFrames, VIEW_TITLE, visitingTitle, type View } from '~/utils/boardView'
 import { NO_ACCESS } from '~/composables/useLiveBoard'
 import { fallbackAlert } from '~/utils/board3dFallback'
 import { defaultPanel, loadPanel, savePanel, type PanelState, type PanelTab } from '~/utils/sidePanel'
@@ -450,6 +450,10 @@ const frames = computed(() => {
 /** "Share": the owner's, in public mode only (local mode offers none). It opens the Sharing tab. */
 const canShare = computed(() => isPublic.value && role.value === 'owner' && shell.value === 'board')
 const hiddenTabs = computed<PanelTab[]>(() => hiddenTabsFor({ canShare: canShare.value, viewOnly: viewOnly.value }))
+/** The link's setting as last known: read with the board, then whatever the Sharing tab changed it to. */
+const visibility = ref<'view' | 'edit' | 'private' | undefined>()
+watch(() => meta.value?.visibility, v => (visibility.value = v), { immediate: true })
+const share = computed(() => shareButton(visibility.value))
 function openSharing() {
   panel.value.open = true
   panel.value.tab = 'sharing'
@@ -614,8 +618,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           v-if="canShare"
           size="xs"
           variant="ghost"
-          icon="i-lucide-share-2"
-          label="Share"
+          :icon="share.icon"
+          :label="share.label"
+          :title="share.title"
           @click="openSharing"
         />
       </div>
@@ -667,7 +672,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       color="neutral"
       variant="subtle"
       :icon="viewOnly ? 'i-lucide-eye' : 'i-lucide-pencil'"
-      :title="`Viewing ${board?.name ?? meta.name} by ${meta.owner.name}.`"
+      :title="visitingTitle(board?.name ?? meta.name, meta.owner)"
       :description="signedIn ? 'The owner can see that you opened this board.' : undefined"
     >
       <template
@@ -1131,6 +1136,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             :board-id="id"
             :active="panel.open && panel.tab === 'sharing'"
             :peer-count="peers.length"
+            @visibility="visibility = $event"
           />
         </template>
       </SidePanel>

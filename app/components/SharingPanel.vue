@@ -18,6 +18,9 @@ type Visibility = 'view' | 'edit' | 'private'
 interface Person { name: string, lastOpened: number, current: boolean, here: boolean }
 interface Sharing { visibility: Visibility, hasPassword: boolean, link: string, canUsePremium: boolean, people: Person[] }
 
+/** The link's setting, whenever it is read or changed here: the page's Share button says "Private" from it. */
+const emit = defineEmits<{ visibility: [Visibility] }>()
+
 const sharing = ref<Sharing | null>(null)
 const error = ref<string | null>(null)
 const busy = ref(false)
@@ -91,6 +94,7 @@ const items = computed(() => [
 const visibility = ref<Visibility | undefined>()
 watch(() => sharing.value?.visibility, (v) => {
   visibility.value = v
+  if (v) emit('visibility', v)
 }, { immediate: true })
 watch(visibility, async (v) => {
   const saved = sharing.value?.visibility

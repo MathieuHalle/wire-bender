@@ -44,7 +44,10 @@ export type Role = 'owner' | 'edit' | 'view'
 export interface BoardMeta {
   role: Role
   name: string
-  owner: { name: string }
+  /** The owner as this asker may see them: the account name for a collaborator, the public display name for a visitor who may only view, or null (none set). */
+  owner: { name: string } | null
+  /** The link's setting, for the owner only. */
+  visibility?: 'view' | 'edit' | 'private'
   /** An edit link opened signed out: view now, edit after signing in. */
   signInToEdit: boolean
   forkedFrom: { key: string, name: string } | null
@@ -413,7 +416,7 @@ export type LiveBoard = ReturnType<typeof createLiveBoard>
 async function fetchRole(key: string, unpaired: () => void): Promise<RoleRead> {
   try {
     const r = await $fetch<BoardMeta>(`/api/boards/${encodeURIComponent(key)}`)
-    return { ok: true, info: { role: r.role, name: r.name, owner: r.owner, signInToEdit: r.signInToEdit, forkedFrom: r.forkedFrom ?? null } }
+    return { ok: true, info: { role: r.role, name: r.name, owner: r.owner ?? null, visibility: r.visibility, signInToEdit: r.signInToEdit, forkedFrom: r.forkedFrom ?? null } }
   } catch (e) {
     const { statusCode, data } = e as { statusCode?: number, data?: { password?: unknown } }
     if (statusCode === 401 && data?.password === true) return { ok: false, reason: 'password' }

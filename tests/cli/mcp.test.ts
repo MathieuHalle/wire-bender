@@ -66,6 +66,15 @@ describe('mcp server', () => {
     expect(replace.description).toMatch(/409/)
   })
 
+  it('create_board says what the answer\'s visibility means, so the person can be told', async () => {
+    const { client } = await connect(() => ({ status: 200, json: {} }))
+    const create = (await client.listTools()).tools.find(t => t.name === 'create_board')!
+    expect(create.description).toContain('`visibility`')
+    expect(create.description).toContain('`private` (only the person)')
+    expect(create.description).toContain('may appear in search engines')
+    expect(create.description).toContain('Tell the person which it is')
+  })
+
   it('create_board names the presets not yet checked against a real board, and what to compare', async () => {
     const { client } = await connect(() => ({ status: 200, json: {} }))
     const create = (await client.listTools()).tools.find(t => t.name === 'create_board')!

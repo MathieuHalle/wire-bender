@@ -6,6 +6,7 @@ import { sameItems, stable } from '#shared/yboard'
 import type { Db } from '../db'
 import { boardTags, boards, linkVisits, revisions, users, type BoardVisibility, type RevisionHow } from '../db/schema'
 import { LIST_QUIET_MS, listingFacts, resetListings } from './listable'
+import type { Who } from './who'
 
 /** The largest board, as stored (compact JSON, defaults filled in), in bytes (spec §13); the live socket keeps to it too. */
 export const MAX_BOARD_BYTES = 2_000_000
@@ -34,8 +35,15 @@ export interface BoardInfo {
   tags: string[]
 }
 
-/** A board in "Shared with me": reached by its link only, so it carries the link id, never the board id. */
-export interface SharedInfo { key: string, name: string, owner: string, role: 'view' | 'edit', lastOpened: number }
+/**
+ * A board in "Shared with me", as its visitor may see it now (utils/api.ts `listShared`):
+ * reached by its link only, so it carries the link id, never the board id. `role` is what the
+ * link gives this asker today, by the same decision as the board read; `locked` is a link
+ * whose password this session has not entered: then `name` and `owner` are null, as the board
+ * read would say nothing of the board either. `owner` is the owner's name as this visitor may
+ * see it (utils/whoSees.ts), or null.
+ */
+export interface SharedInfo { key: string, name: string | null, owner: string | null, role: 'view' | 'edit' | 'locked', lastOpened: number }
 export interface RevisionInfo { n: number, createdAt: number, author: string, how: RevisionHow, target: number | null, summary: string, imported: boolean }
 
 /** A row's tags as one text, for a list query: `group_concat` of its `board_tags` rows (by `board_tags_board_idx`). */
@@ -60,13 +68,26 @@ function revisionBoard(db: Db, id: string, n: number): BoardFile | null {
 /** A fork's revision 1: its summary, the board it was forked from and the link it came by (null by board id). */
 export interface ForkOf { summary: string, forkedFrom: string, forkedFromLink: string | null }
 
-/** Insert a new board with revision 1, and its `tags` (already judged: utils/tags.ts) in the same transaction. */
-export function createBoard(db: Db, board: BoardFile, how: 'create' | 'import' | 'fork', author: string, ownerId = 'local', authorId?: string | null, fork?: ForkOf, tokenId?: string | null, tags: readonly string[] = []): { id: string, head: 1 } {
+/**
+ * What a new board of `who`'s starts as (owner, 2026-12-03): private in a premium account,
+ * "anyone with the link can view" in any other, which cannot have private boards. The flag is
+ * the account's at this request (utils/who.ts reads the row every time), also for a token or
+ * a connection. The local user's boards keep `view`: local mode has no sharing. Every path
+ * that makes a board asks this, and nothing else decides: new, import, bundle import, fork
+ * and duplicate (whatever the source's setting), an assistant's `create_board`.
+ */
+export const newBoardVisibility = (who: Who): BoardVisibility => who.kind === 'user' && who.isPremium ? 'private' : 'view'
+
+/**
+ * Insert a new board with revision 1, and its `tags` (already judged: utils/tags.ts) in the same transaction.
+ * `visibility` is `newBoardVisibility(<who makes it>)`.
+ */
+export function createBoard(db: Db, board: BoardFile, how: 'create' | 'import' | 'fork', author: string, ownerId = 'local', authorId?: string | null, fork?: ForkOf, tokenId?: string | null, tags: readonly string[] = [], visibility: BoardVisibility = 'view'): { id: string, head: 1 } {
   const id = randomUUID()
   const now = Date.now()
   const stored = JSON.stringify(withRevision(board, 1))
   db.transaction((tx) => {
-    tx.insert(boards).values({ id, name: board.name, createdAt: now, updatedAt: now, current: stored, head: 1, ownerId, linkId: randomUUID(), forkedFrom: fork?.forkedFrom ?? null, forkedFromLink: fork?.forkedFromLink ?? null, changedAt: now, ...listingFacts(board) }).run()
+    tx.insert(boards).values({ id, name: board.name, createdAt: now, updatedAt: now, current: stored, head: 1, ownerId, linkId: randomUUID(), visibility, forkedFrom: fork?.forkedFrom ?? null, forkedFromLink: fork?.forkedFromLink ?? null, changedAt: now, ...listingFacts(board) }).run()
     tx.insert(revisions).values({ boardId: id, n: 1, createdAt: now, author, how, target: null, summary: fork?.summary ?? summarize(null, board), board: stored, authorId: authorId ?? null, tokenId: tokenId ?? null }).run()
     if (tags.length > 0) tx.insert(boardTags).values(tags.map(tag => ({ tag, boardId: id }))).run()
   })
@@ -157,30 +178,40 @@ export function listBoards(db: Db, ownerId: string, which: 'mine' | 'trash'): Bo
     .map(b => ({ ...b, hasPassword: b.hasPassword === 1, tags: tagsFromText(b.tags) }))
 }
 
+/** A visit behind "Shared with me": the link the board was opened by, and when. */
+export interface SharedVisit { key: string, boardId: string, lastOpened: number }
+
 /**
- * `userId`'s "Shared with me": the boards they opened by link whose link still opens, most
- * recently opened first. A visit keeps the link id it was made with, so a regenerated link
- * drops out; so do private and trashed boards, and those of a deleted or suspended account. A link
- * password does not: the board asks for it when opened.
+ * The boards `userId` opened by a link that is still the board's link, most recently opened
+ * first: the candidates for "Shared with me". A visit keeps the link id it was made with, so a
+ * regenerated link drops out; private and trashed boards and those of a deleted or suspended
+ * account are left out here already. What each row may say, and whether it shows at all, is
+ * decided per asker by the board access step (utils/api.ts `listShared`), never from the
+ * board's setting alone.
  */
-export function listShared(db: Db, userId: string): SharedInfo[] {
-  return db.select({ key: boards.linkId, name: boards.name, owner: users.name, role: boards.visibility, lastOpened: linkVisits.lastOpened })
+export function sharedVisits(db: Db, userId: string): SharedVisit[] {
+  return db.select({ key: boards.linkId, boardId: boards.id, lastOpened: linkVisits.lastOpened })
     .from(linkVisits)
     .innerJoin(boards, and(eq(boards.id, linkVisits.boardId), eq(boards.linkId, linkVisits.linkId)))
     .innerJoin(users, eq(users.id, boards.ownerId))
     .where(and(eq(linkVisits.userId, userId), ne(boards.ownerId, userId), ne(boards.visibility, 'private'), isNull(boards.trashedAt), isNull(users.deletedAt), isNull(users.suspendedAt)))
-    .orderBy(desc(linkVisits.lastOpened)).all() as SharedInfo[]
+    .orderBy(desc(linkVisits.lastOpened)).all()
 }
 
+/** A revision's author as the asker may see it (utils/whoSees.ts `authorsShown`); the stored text when no one says otherwise. */
+export type AuthorShown = (r: { author: string, authorId: string | null }) => string
+
 /**
- * Newest first, without the board JSON. An undo or redo is summarised `undo of #N by <author
+ * Newest first, without the board JSON. `shown` maps each author for the asker, the one in an
+ * undo's summary too. An undo or redo is summarised `undo of #N by <author
  * of #N>` (ruling R1), from that revision's stored author: the token or account that made it
  * may be gone since.
  */
-export function listRevisions(db: Db, id: string): RevisionInfo[] {
+export function listRevisions(db: Db, id: string, shown: AuthorShown = r => r.author): RevisionInfo[] {
   const list = db.select({
-    n: revisions.n, createdAt: revisions.createdAt, author: revisions.author, how: revisions.how, target: revisions.target, summary: revisions.summary, imported: revisions.imported
-  }).from(revisions).where(eq(revisions.boardId, id)).orderBy(desc(revisions.n)).all().map(r => ({ ...r, imported: r.imported === 1 }))
+    n: revisions.n, createdAt: revisions.createdAt, author: revisions.author, authorId: revisions.authorId, how: revisions.how, target: revisions.target, summary: revisions.summary, imported: revisions.imported
+  }).from(revisions).where(eq(revisions.boardId, id)).orderBy(desc(revisions.n)).all()
+    .map(({ authorId, ...r }) => ({ ...r, author: shown({ author: r.author, authorId }), imported: r.imported === 1 }))
   const authorOf = new Map(list.map(r => [r.n, r.author]))
   return list.map(r => withUndoSummary(r, r.target === null ? undefined : authorOf.get(r.target)))
 }

@@ -179,7 +179,7 @@ async function downloadBundle() {
           >{{ meta.forkedFrom.name }}</NuxtLink>
         </dd>
       </template>
-      <template v-if="meta && !isOwner">
+      <template v-if="meta && !isOwner && meta.owner">
         <dt class="text-muted">
           Owner
         </dt>

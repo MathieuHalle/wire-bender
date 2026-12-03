@@ -4,6 +4,7 @@ import * as Y from 'yjs'
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
 import { parseBoard, type BoardFile } from '~core/schema'
 import { undoState } from '#shared/undoState'
+import { NEUTRAL_PEER, NEUTRAL_TOKEN } from '#shared/displayName'
 import { RECORDS, SECTION_NAMES, boardToDoc, docToBoard, itemKey, sameItems, unknownSingles, withItems, writeBoard } from '#shared/yboard'
 import type { Db } from '../db'
 import { onTokensRevoked } from './tokenEvents'
@@ -85,9 +86,16 @@ export interface Presence { name: string, avatar?: string, kind?: 'token' }
 
 /**
  * How a peer joins: its access, the account its edits are by, and its presence. Without
- * `presence` (local mode) the peer names itself (`Local · <device>`).
+ * `presence` (local mode) the peer names itself (`Local · <device>`). `publicPresence` is who
+ * it is to a peer that may only view (utils/whoSees.ts `publicPresenceOf`): the display name
+ * or `Guest`, never an avatar or a token's name; without one it is `Guest` to them.
  */
-export interface JoinOptions extends PeerAccess { authorId?: string | null, tokenId?: string | null, presence?: Presence }
+export interface JoinOptions extends PeerAccess { authorId?: string | null, tokenId?: string | null, presence?: Presence, publicPresence?: Presence }
+
+/** A presence colour as it is relayed: a hex colour, nothing a name fits in. */
+const COLOR = /^#[0-9a-f]{3,8}$/i
+/** The longest name a peer may give itself in presence (local mode: `Local · <device>`), in code points. */
+export const MAX_PRESENCE_NAME = 80
 
 /** Access changed, or never allowed this: a view peer tried to edit. */
 export const CLOSE_ACCESS = 4403
@@ -174,6 +182,9 @@ function createCollision(server: Y.Doc, copy: Y.Doc, before: Map<number, number>
  */
 interface Group { author: string, authorId: string | null, tokenId: string | null, timer: ReturnType<typeof setTimeout>, keys: Set<string> }
 
+/** A joined peer. */
+interface Peer { author: string, authorId: string | null, tokenId: string | null, link: PeerLink, clients: Set<number>, access: PeerAccess, presence?: Presence, publicPresence?: Presence }
+
 const groupKey = (author: string, authorId: string | null, tokenId: string | null): string => JSON.stringify([authorId, tokenId, author])
 const rooms = new Map<string, Room>()
 
@@ -223,6 +234,17 @@ export function kickAccount(userId: string, boardIds: ReadonlySet<string>): void
   }
 }
 
+/**
+ * An account's public display name changed or was cleared (by the person, or by an admin):
+ * its peers in every open room, the ones there in person, are closed with CLOSE_ACCESS. Each
+ * reconnects at once and joins again with the presence read fresh, so a peer that may only
+ * view never keeps a name that was taken back. (Restamping in place would need the server to
+ * advance a client's presence clock, which that client's next update would then lose to.)
+ */
+export function accountPresenceChanged(userId: string): void {
+  for (const room of [...rooms.values()]) room.kickPeers((_, authorId, tokenId) => authorId === userId && tokenId === null)
+}
+
 /** Close code for a board that no longer exists. */
 export const CLOSE_NO_BOARD = 4404
 
@@ -240,7 +262,7 @@ export class Room {
   readonly awareness = new Awareness(this.doc)
   private board: BoardFile
   private head: number
-  private readonly peers = new Map<string, { author: string, authorId: string | null, tokenId: string | null, link: PeerLink, clients: Set<number>, access: PeerAccess, presence?: Presence }>()
+  private readonly peers = new Map<string, Peer>()
   private readonly groups = new Map<string, Group>()
   /** Each token's server-made presence entry, by token id: its reserved client id and expiry. */
   private readonly tokens = new Map<string, { client: number, timer: ReturnType<typeof setTimeout> }>()
@@ -270,30 +292,57 @@ export class Room {
       }
       const changed = [...added, ...updated, ...removed]
       const message = encodeAwarenessUpdate(this.awareness, changed)
-      for (const [peerId, peer] of this.peers) if (peerId !== origin) safely(() => peer.link.awareness(message))
+      for (const [peerId, peer] of this.peers) {
+        if (peerId !== origin) safely(() => peer.link.awareness(peer.access.role === 'view' ? this.publicAwareness(changed, peer) : message))
+      }
     })
   }
 
   /**
-   * Overwrite the name, avatar and kind in client `c`'s presence with `presence`. Without one
-   * (local mode: the device names itself) only a `kind` the client claimed is dropped.
+   * The presence of `clients` as a peer that may only view is sent it (spec 2026-12-03 display
+   * name): for each, `{ user: { name, color, kind? } }` and nothing else of its state. The name
+   * is the peer's public one (its display name or `Guest`; a token is `A script or assistant`),
+   * and there is never an avatar: the account names, the provider's avatar addresses and the
+   * token names stay with the peers that may edit. A copy of the viewer's own account (another
+   * tab) is sent as it is: an account sees its own name.
+   */
+  private publicAwareness(clients: readonly number[], to: Peer): Uint8Array {
+    const tokenClients = new Set([...this.tokens.values()].map(t => t.client))
+    return encodeEntries(clients.map((client) => {
+      const clock = this.awareness.meta.get(client)?.clock ?? 0
+      const state = this.awareness.states.get(client)
+      if (!state) return { client, clock, state: 'null' }
+      const of = [...this.peers.values()].find(p => p.clients.has(client))
+      if (of && of.authorId !== null && of.authorId === to.authorId) return { client, clock, state: JSON.stringify(state) }
+      const sent = typeof state.user === 'object' && state.user !== null ? state.user as Record<string, unknown> : {}
+      const shown: Presence = tokenClients.has(client) ? { name: NEUTRAL_TOKEN, kind: 'token' } : of?.publicPresence ?? { name: NEUTRAL_PEER }
+      const user: Record<string, unknown> = { name: shown.name }
+      if (typeof sent.color === 'string' && COLOR.test(sent.color)) user.color = sent.color
+      if (shown.kind) user.kind = shown.kind
+      return { client, clock, state: JSON.stringify({ user }) }
+    }))
+  }
+
+  /**
+   * Make client `c`'s presence what the room relays: `{ user: { name, color?, avatar?, kind? } }`
+   * and nothing else, whatever the client sent and whatever its role. The name, avatar and
+   * kind are `presence`'s (the server's word for who the peer is); without one (local mode:
+   * the device names itself) the name is the client's, cut to MAX_PRESENCE_NAME, and it has no
+   * avatar or kind. The colour is the client's if it is a hex colour. Any other field of the
+   * state or of `user` (a title, a second name, a cursor) is dropped: nothing a client invents
+   * is passed on as part of a person's identity.
    */
   private stamp(c: number, presence: Presence | undefined): void {
     const state = this.awareness.states.get(c)
     if (!state) return
-    const sent = typeof state.user === 'object' && state.user !== null ? state.user as Record<string, unknown> : null
-    if (!presence) {
-      if (sent && 'kind' in sent) {
-        const { kind: _kind, ...user } = sent
-        this.awareness.states.set(c, { ...state, user })
-      }
-      return
-    }
-    const { avatar: _avatar, kind: _kind, ...rest } = sent ?? {}
-    const user: Record<string, unknown> = { ...rest, name: presence.name }
-    if (presence.avatar) user.avatar = presence.avatar
-    if (presence.kind) user.kind = presence.kind
-    this.awareness.states.set(c, { ...state, user })
+    const sent = typeof state.user === 'object' && state.user !== null ? state.user as Record<string, unknown> : {}
+    const user: Record<string, unknown> = {}
+    if (presence) user.name = presence.name
+    else if (typeof sent.name === 'string') user.name = [...sent.name].slice(0, MAX_PRESENCE_NAME).join('')
+    if (typeof sent.color === 'string' && COLOR.test(sent.color)) user.color = sent.color
+    if (presence?.avatar) user.avatar = presence.avatar
+    if (presence?.kind) user.kind = presence.kind
+    this.awareness.states.set(c, { user })
   }
 
   /**
@@ -334,14 +383,15 @@ export class Room {
   }
 
   /**
-   * Add a peer. It is sent the presence of everyone already here; the doc itself comes
-   * through the sync protocol. A peer joined without `access` is the owner by board id.
+   * Add a peer. It is sent the presence of everyone already here (a peer that may only view:
+   * their public presence, `publicAwareness`); the doc itself comes through the sync protocol. A peer joined without `access` is the owner by board id.
    */
   join(peerId: string, author: string, link: PeerLink, options: JoinOptions = { role: 'owner', viaLink: false }): void {
-    const { authorId = null, tokenId = null, role, viaLink, presence } = options
-    this.peers.set(peerId, { author, authorId, tokenId, link, clients: new Set(), access: { role, viaLink }, presence })
+    const { authorId = null, tokenId = null, role, viaLink, presence, publicPresence } = options
+    const peer: Peer = { author, authorId, tokenId, link, clients: new Set(), access: { role, viaLink }, presence, publicPresence }
+    this.peers.set(peerId, peer)
     const present = [...this.awareness.getStates().keys()]
-    if (present.length > 0) safely(() => link.awareness(encodeAwarenessUpdate(this.awareness, present)))
+    if (present.length > 0) safely(() => link.awareness(role === 'view' ? this.publicAwareness(present, peer) : encodeAwarenessUpdate(this.awareness, present)))
   }
 
   /** A joined peer's role and how it came, or null. */
@@ -478,9 +528,9 @@ export class Room {
   }
 
   /** Every peer `which` picks leaves at once and is closed with CLOSE_ACCESS. */
-  kickPeers(which: (access: PeerAccess, authorId: string | null) => boolean): void {
+  kickPeers(which: (access: PeerAccess, authorId: string | null, tokenId: string | null) => boolean): void {
     for (const [peerId, peer] of [...this.peers]) {
-      if (!which(peer.access, peer.authorId)) continue
+      if (!which(peer.access, peer.authorId, peer.tokenId)) continue
       this.leave(peerId)
       safely(() => peer.link.close?.(CLOSE_ACCESS, 'access changed'))
     }
