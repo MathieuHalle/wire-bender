@@ -1,5 +1,6 @@
 // Navigation rules for the dashboard: which board lists and settings tabs each mode shows,
 // where `/` sends you, and the wording of sign-in errors. Pure: no Vue.
+import { SIGN_IN_FIRST, dashboardTarget, isDashboardPath, loginPath, type Asker } from '#shared/dashboard'
 import type { Me } from '../composables/useMe'
 
 export type BoardList = 'mine' | 'shared' | 'trash'
@@ -25,6 +26,62 @@ export function needsLogin(me: Me): boolean {
 /** The user the account menu shows: only public mode has accounts; local mode's `Local` row is not one. */
 export function menuUser(me: Me): Me['user'] {
   return me.mode === 'public' ? me.user : null
+}
+
+/**
+ * What the foot of the sidebar shows, from the mode the server states: the account menu
+ * (public mode, signed in), a sign-in link (public mode, nobody signed in), or local mode's
+ * `Local` control. Nothing while who is asking is not known: an unknown user is never taken
+ * for local mode.
+ */
+export type AccountControl = 'account' | 'sign-in' | 'local'
+export function accountControl(me: Me | null): AccountControl | null {
+  if (!me) return null
+  if (me.mode === 'local') return 'local'
+  return me.user ? 'account' : 'sign-in'
+}
+
+/** Who is asking, as the dashboard's rule reads it (shared/dashboard.ts): a `me` that could not be loaded is unknown. */
+export function askerOf(me: Me | null): Asker {
+  if (!me) return null
+  // Local mode only answers /api/me to this computer and paired devices.
+  if (me.mode === 'local') return { mode: 'local', trusted: true }
+  return { mode: 'public', user: me.user ? { isAdmin: me.user.isAdmin } : null, ended: me.ended }
+}
+
+/**
+ * Where a link to the dashboard page `path` goes instead, or null to show it. `rendered`:
+ * the server drew this very page for this browser, so it already let it in; a `me` that then
+ * fails to load (the network) changes nothing. Followed inside the app, a page is never
+ * drawn for an unknown asker.
+ */
+export function dashboardStep(path: string, me: Me | null, rendered = false): string | null {
+  if (!me && rendered) return null
+  return dashboardTarget(path, askerOf(me))
+}
+
+/**
+ * An API call from an open page was refused with `status` and `body`: where the page goes,
+ * or null to let the caller show its error. A 401 that says the account is suspended goes to
+ * the sign-in page with that message, from any page; an ordinary "Sign in first." (signed
+ * out in another tab, a session that ran out) leaves a dashboard page for the sign-in page.
+ */
+export function apiRefusalTarget(status: number | undefined, body: unknown, path: string): string | null {
+  if (status !== 401 || typeof body !== 'object' || body === null) return null
+  const { error, reason } = body as { error?: unknown, reason?: unknown }
+  if (reason === 'suspended') return loginPath({ ended: 'suspended' })
+  return error === SIGN_IN_FIRST && isDashboardPath(path) ? loginPath({ next: path }) : null
+}
+
+/**
+ * `me` was read again while a page was open (the window came back into view): where the page
+ * goes when the session it had is over, or null. Only a tab that was signed in, or a
+ * dashboard page, is moved: a visitor looking at a shared board stays on it.
+ */
+export function sessionOverTarget(before: Me | null, now: Me | null, path: string): string | null {
+  if (!now || !needsLogin(now) || path === '/login') return null
+  if (!before?.user && !isDashboardPath(path)) return null
+  return loginPath({ next: isDashboardPath(path) ? path : null, ended: now.ended })
 }
 
 /** Where `/` goes: the page to return to, else the boards; null shows the signed-out home page. */
@@ -74,6 +131,15 @@ export const SIGN_IN_ERRORS: Record<string, string> = {
 /** The text for an error code; an unknown code reads as a sign-in that did not finish. */
 export function signInError(code: string | null): string | null {
   return code ? SIGN_IN_ERRORS[code] ?? SIGN_IN_ERRORS.oauth! : null
+}
+
+/**
+ * What the sign-in page says under a suspended account's message: how to reach whoever runs
+ * this server, when it has a contact address (`contactEmail` of /api/me); else null.
+ */
+export function suspendedContact(code: string | null, address: string | null | undefined): { text: string, address: string, href: string } | null {
+  if (code !== 'suspended' || !address) return null
+  return { text: 'To ask about it, write to', address, href: `mailto:${address}?subject=${encodeURIComponent('My WireBender account is suspended')}` }
 }
 
 /** How each board list shows in the sidebar and the search. */

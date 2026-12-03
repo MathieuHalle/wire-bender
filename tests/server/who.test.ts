@@ -83,8 +83,9 @@ describe('checkMode', () => {
 /** whoIs with an in-memory session. */
 function asker(session: SessionData = {}) {
   const clear = vi.fn(async () => {})
+  const end = vi.fn(async () => {})
   const read = vi.fn(async () => session)
-  return { clear, read, deps: (mode: 'local' | 'public') => ({ mode, db, sessionCookie: 'nuxt-auth-session', readSession: read, clearSession: clear }) }
+  return { clear, end, read, deps: (mode: 'local' | 'public') => ({ mode, db, sessionCookie: 'nuxt-auth-session', readSession: read, clearSession: clear, endSession: end }) }
 }
 
 /** A public-mode request that carries a session cookie (its sealed value is the session above). */
@@ -145,8 +146,26 @@ describe('whoIs', () => {
     db.update(users).set({ suspendedAt: Date.now() }).where(eq(users.id, r.userId)).run()
     const a = asker({ user: { id: r.userId } })
     expect(await whoIs(signedIn(), a.deps('public'))).toEqual({ kind: 'anonymous' })
-    expect(a.clear).toHaveBeenCalledOnce()
+    // Signed out: the session is replaced by the mark of why, which names no one as signed in.
+    expect(a.end).toHaveBeenCalledExactlyOnceWith(expect.anything(), { reason: 'suspended', user: r.userId })
+    expect(a.clear).not.toHaveBeenCalled()
     expect(signIn(db, 'github', { id: '42', name: 'Ada' })).toEqual({ ok: false, reason: 'suspended' })
+  })
+
+  it('a session that ended by suspension says so while the account is suspended, and never names a user', async () => {
+    const r = signIn(db, 'github', { id: '42', name: 'Ada' })
+    if (!r.ok) throw new Error('sign-in failed')
+    db.update(users).set({ suspendedAt: Date.now() }).where(eq(users.id, r.userId)).run()
+    expect(await resolveSession(signedIn(), asker({ user: { id: r.userId } }).deps('public'))).toEqual({ who: { kind: 'anonymous' }, account: null, pendingDeletion: false, ended: 'suspended' })
+    const marked = asker({ ended: { reason: 'suspended', user: r.userId } })
+    expect(await resolveSession(signedIn(), marked.deps('public'))).toEqual({ who: { kind: 'anonymous' }, account: null, pendingDeletion: false, ended: 'suspended' })
+    expect(marked.end).not.toHaveBeenCalled()
+    // Lifted, an unknown account, or a mark of another shape: an ordinary signed-out visitor.
+    for (const session of [{ ended: { reason: 'suspended', user: 'nobody' } }, { ended: 'suspended' }, { ended: null }, { ended: { reason: 'suspended' } }]) {
+      expect(await resolveSession(signedIn(), asker(session).deps('public'))).toEqual({ who: { kind: 'anonymous' }, account: null, pendingDeletion: false })
+    }
+    db.update(users).set({ suspendedAt: null }).where(eq(users.id, r.userId)).run()
+    expect(await resolveSession(signedIn(), marked.deps('public'))).toEqual({ who: { kind: 'anonymous' }, account: null, pendingDeletion: false })
   })
 
   it('an unknown session user is anonymous and the session is cleared', async () => {

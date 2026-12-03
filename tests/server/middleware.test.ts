@@ -160,12 +160,73 @@ describe('access middleware, public mode', () => {
   beforeEach(publicMode)
 
   it('anonymous may read pages, /api/me, /auth/* and board reads', async () => {
-    for (const url of ['/', '/settings/account', '/b/abc', '/api/me', '/auth/github', '/auth/google?code=1&state=2', '/api/boards/abc', '/api/boards/abc/check', '/api/boards/abc/revisions/2', '/_nuxt/entry.js']) {
+    for (const url of ['/', '/login', '/explore', '/trash', '/b/abc', '/api/me', '/auth/github', '/auth/google?code=1&state=2', '/api/boards/abc', '/api/boards/abc/check', '/api/boards/abc/revisions/2', '/_nuxt/entry.js']) {
       const e = publicEvent('GET', url)
       expect(await middleware(e), url).toBeUndefined()
       expect(e.context.who, url).toEqual({ kind: 'anonymous' })
       expect(e.context.author, url).toBeUndefined()
     }
+  })
+
+  // Two-account browser test, 2026-12-03: the signed-in frame was drawn for a browser with no session.
+  const DASHBOARD = ['/boards', '/boards/shared', '/boards/trash', '/settings', '/settings/account', '/settings/connections', '/settings/admin']
+
+  it('a signed-out request for a dashboard page is sent to /login by the server, with the way back', async () => {
+    for (const url of DASHBOARD) {
+      for (const method of ['GET', 'HEAD']) {
+        expect(await middleware(publicEvent(method, url)), `${method} ${url}`).toEqual({ redirect: `/login?next=${encodeURIComponent(url)}`, status: 302 })
+      }
+    }
+    // No session cookie at all, a query string, a trailing slash: the same.
+    expect(await middleware(event('GET', '/boards', '203.0.113.9', { host: 'wire.example.org' }))).toEqual({ redirect: '/login?next=%2Fboards', status: 302 })
+    expect(await middleware(publicEvent('GET', '/boards/trash?x=1'))).toEqual({ redirect: '/login?next=%2Fboards%2Ftrash', status: 302 })
+    expect(await middleware(publicEvent('GET', '/settings/'))).toEqual({ redirect: '/login?next=%2Fsettings%2F', status: 302 })
+  })
+
+  it('signed in, the dashboard pages are rendered; the admin\'s tab only for the admin', async () => {
+    const id = newUser('Ada')
+    session = { user: { id } }
+    for (const url of DASHBOARD.filter(u => u !== '/settings/admin')) expect(await middleware(publicEvent('GET', url)), url).toBeUndefined()
+    expect(await middleware(publicEvent('GET', '/settings/admin'))).toEqual({ redirect: '/settings/account', status: 302 })
+    useDb().update(users).set({ isAdmin: 1 }).where(eq(users.id, id)).run()
+    expect(await middleware(publicEvent('GET', '/settings/admin'))).toBeUndefined()
+  })
+
+  it('local mode: this computer gets every dashboard page with no sign-in; a device that is not paired goes to pairing', async () => {
+    vi.stubEnv('WIREBENDER_MODE', 'local')
+    for (const url of DASHBOARD) {
+      expect(await middleware(event('GET', url)), url).toBeUndefined()
+      expect(await middleware(event('GET', url, '192.168.1.20', { host: 'localhost:3002' })), url).toEqual({ redirect: '/pair', status: 302 })
+    }
+  })
+
+  it('a suspended account is told: its pages go to /login?error=suspended and the API says why, to that browser only', async () => {
+    const id = newUser()
+    useDb().update(users).set({ suspendedAt: Date.now() }).where(eq(users.id, id)).run()
+    session = { user: { id } }
+    // Whichever request finds out first: here an API call from a page already open.
+    const api = publicEvent('GET', '/api/boards?list=trash')
+    expect(await middleware(api)).toEqual({ error: 'Sign in first.', reason: 'suspended' })
+    expect(api.status).toBe(401)
+    // Signed out: the session keeps no user, only why it ended.
+    expect(session).toEqual({ ended: { reason: 'suspended', user: id } })
+    expect(await middleware(publicEvent('GET', '/boards/trash'))).toEqual({ redirect: '/login?error=suspended', status: 302 })
+    expect(await middleware(publicEvent('POST', '/api/boards'))).toEqual({ error: 'Sign in first.', reason: 'suspended' })
+    const me = publicEvent('GET', '/api/me')
+    expect(await middleware(me)).toBeUndefined()
+    expect(me.context.who).toEqual({ kind: 'anonymous' })
+    // A stranger (no session, or a mark naming no suspended account) learns nothing.
+    session = {}
+    expect(await middleware(publicEvent('POST', '/api/boards'))).toEqual({ error: 'Sign in first.' })
+    for (const forged of [{ ended: { reason: 'suspended', user: 'nobody' } }, { ended: 'suspended' }, { ended: { reason: 'other', user: id } }]) {
+      session = forged
+      expect(await middleware(publicEvent('POST', '/api/boards'))).toEqual({ error: 'Sign in first.' })
+    }
+    // The suspension lifted: the old mark says nothing any more (the person signs in again).
+    session = { ended: { reason: 'suspended', user: id } }
+    useDb().update(users).set({ suspendedAt: null }).where(eq(users.id, id)).run()
+    expect(await middleware(publicEvent('GET', '/boards'))).toEqual({ redirect: '/login?next=%2Fboards', status: 302 })
+    expect(await middleware(publicEvent('POST', '/api/boards'))).toEqual({ error: 'Sign in first.' })
   })
 
   it('anonymous writes need sign-in', async () => {
@@ -236,8 +297,11 @@ describe('access middleware, public mode', () => {
     const id = newUser()
     useDb().update(users).set({ suspendedAt: Date.now() }).where(eq(users.id, id)).run()
     session = { user: { id } }
-    expect(await middleware(publicEvent('POST', '/api/boards'))).toEqual({ error: 'Sign in first.' })
-    expect(cleared).toHaveBeenCalled()
+    const e = publicEvent('POST', '/api/boards')
+    expect(await middleware(e)).toMatchObject({ error: 'Sign in first.' })
+    expect(e.status).toBe(401)
+    expect(e.context.who).toEqual({ kind: 'anonymous' })
+    expect(session.user).toBeUndefined()
   })
 
   it('old page URLs redirect for anyone, in both modes', async () => {

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 // The shell of every dashboard page: a collapsible sidebar (boards, settings, help, account) and search.
 import type { NavigationMenuItem } from '@nuxt/ui'
-import { BOARD_LIST_LINKS, boardLists, menuUser, type BoardList } from '~/utils/nav'
+import { BOARD_LIST_LINKS, accountControl, boardLists, menuUser, type BoardList } from '~/utils/nav'
 
 const { me, load } = useMe()
 // Client only: a server-side /api/me has no session cookie and would hydrate as signed out.
 onMounted(() => void load())
+// The foot of the sidebar, from the server's stated mode; nothing while `me` is not known.
+const control = computed(() => accountControl(me.value))
 
 const links = computed<NavigationMenuItem[]>(() => [
   {
@@ -78,10 +80,22 @@ const help: NavigationMenuItem[] = [{
             tooltip
           />
           <AccountMenu
-            v-if="me"
+            v-if="me && (control === 'account' || control === 'local')"
             :user="menuUser(me)"
             :collapsed="collapsed"
             block
+          />
+          <UButton
+            v-else-if="control === 'sign-in'"
+            to="/login"
+            color="neutral"
+            variant="ghost"
+            icon="i-lucide-log-in"
+            :label="collapsed ? undefined : 'Sign in'"
+            :square="collapsed"
+            aria-label="Sign in"
+            block
+            class="justify-start"
           />
         </div>
       </template>
