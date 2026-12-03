@@ -4,6 +4,7 @@
 // owner's only, in public mode (GET/PATCH /api/boards/:id/sharing). Private and passwords
 // need premium; losing it keeps them, and they can still be removed. Every change closes
 // the link's open sessions, which reconnect with the new access.
+import { searchEnginesNote } from '~/utils/boardView'
 import { relativeTime } from '~/utils/history'
 
 const props = defineProps<{
@@ -215,7 +216,7 @@ function accessOf(p: Person, v: Visibility): string {
         </template>
       </URadioGroup>
       <p class="text-xs text-muted">
-        A board anyone can view may appear in search engines. A private board or a link with a password does not.
+        {{ searchEnginesNote(sharing) }}
       </p>
 
       <div
