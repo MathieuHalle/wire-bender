@@ -100,6 +100,8 @@ function cookieRule(event: H3Event, mode: Mode) {
 
 export default defineEventHandler((event) => {
   const mode = checkMode()
+  // Stated with every page rendered (app/plugins/serverMode.ts): the app knows it before `/api/me` loads.
+  event.context.mode = mode
   // The error page being rendered for a request already checked (server/utils/access.ts).
   if (ownErrorRender(event.path, event.context, event.node.req)) return
   cookieRule(event, mode)

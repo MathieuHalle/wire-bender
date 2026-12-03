@@ -208,7 +208,37 @@ describe('access middleware, public mode', () => {
     // No session cookie at all, a query string, a trailing slash: the same.
     expect(await middleware(event('GET', '/boards', '203.0.113.9', { host: 'wire.example.org' }))).toEqual({ redirect: '/login?next=%2Fboards', status: 302 })
     expect(await middleware(publicEvent('GET', '/boards/trash?x=1'))).toEqual({ redirect: '/login?next=%2Fboards%2Ftrash', status: 302 })
-    expect(await middleware(publicEvent('GET', '/settings/'))).toEqual({ redirect: '/login?next=%2Fsettings%2F', status: 302 })
+    // The way back is the page's normal path, which the login page accepts.
+    expect(await middleware(publicEvent('GET', '/settings/'))).toEqual({ redirect: '/login?next=%2Fsettings', status: 302 })
+    expect(await middleware(publicEvent('GET', '/boards/'))).toEqual({ redirect: '/login?next=%2Fboards', status: 302 })
+  })
+
+  // Review of pull request 13: the router matches without regard to case, so must the rule.
+  it('every spelling the router routes to a dashboard page is decided like the page', async () => {
+    for (const url of DASHBOARD) {
+      const spellings = [url.toUpperCase(), url.replace(/\/(\w)/g, (_, c: string) => `/${c.toUpperCase()}`), `${url}/`, `${url.toUpperCase()}/?x=1`]
+      for (const spelt of spellings) {
+        expect(await middleware(publicEvent('GET', spelt)), spelt).toEqual({ redirect: `/login?next=${encodeURIComponent(url)}`, status: 302 })
+      }
+    }
+    // Spellings that are no plain path never reach a page: refused before any rule (401 signed out, 404 signed in).
+    const odd = ['//boards', '/boards;x', '/boards/../settings/admin', '/%62oards', '/boards%2Fshared', '/boards%00', '/settings/%41dmin']
+    for (const url of odd) {
+      const e = publicEvent('GET', url)
+      expect(await middleware(e), url).toEqual({ error: 'Sign in first.' })
+      expect(e.status, url).toBe(401)
+    }
+    const id = newUser('Ada')
+    session = { user: { id } }
+    for (const url of ['/Settings/Admin', '/SETTINGS/ADMIN', '/settings/admin/', '/Settings/Admin/?tab=1']) {
+      expect(await middleware(publicEvent('GET', url)), url).toEqual({ redirect: '/settings/account', status: 302 })
+    }
+    for (const url of ['/Boards', '/BOARDS/shared', '/Settings/Account/']) expect(await middleware(publicEvent('GET', url)), url).toBeUndefined()
+    for (const url of odd) {
+      const e = publicEvent('GET', url)
+      expect(await middleware(e), url).toEqual({ error: 'not found' })
+      expect(e.status, url).toBe(404)
+    }
   })
 
   it('signed in, the dashboard pages are rendered; the admin\'s tab only for the admin', async () => {

@@ -1,6 +1,6 @@
 // Navigation rules for the dashboard: which board lists and settings tabs each mode shows,
 // where `/` sends you, and the wording of sign-in errors. Pure: no Vue.
-import { SIGN_IN_FIRST, dashboardTarget, isDashboardPath, loginPath, type Asker } from '#shared/dashboard'
+import { SIGN_IN_FIRST, dashboardPage, dashboardTarget, isDashboardPath, loginPath, type Asker } from '#shared/dashboard'
 import type { Me } from '../composables/useMe'
 
 export type BoardList = 'mine' | 'shared' | 'trash'
@@ -49,15 +49,33 @@ export function askerOf(me: Me | null): Asker {
   return { mode: 'public', user: me.user ? { isAdmin: me.user.isAdmin } : null, ended: me.ended }
 }
 
+/** `dashboardStep`'s answer while who is asking is still being read: decide nothing yet. */
+export const WAIT = Symbol('wait')
+
+/** What the app knows besides `me` when it decides a dashboard link. */
+export interface StepFacts {
+  /** The load of `/api/me` failed (the server could not be reached). */
+  failed?: boolean
+  /** The mode the server stated with the page it rendered (app/plugins/serverMode.ts); null when unknown. */
+  mode?: 'local' | 'public' | null
+  /** The server drew this very page for this browser, so it already let it in. */
+  rendered?: boolean
+}
+
 /**
- * Where a link to the dashboard page `path` goes instead, or null to show it. `rendered`:
- * the server drew this very page for this browser, so it already let it in; a `me` that then
- * fails to load (the network) changes nothing. Followed inside the app, a page is never
- * drawn for an unknown asker.
+ * Where a link to the dashboard page `path` goes instead, null to show it, or WAIT while
+ * `me` is still being read (the caller waits for it: nothing is decided on an unknown asker).
+ * With `me` loaded, the shared rule decides. Without it:
+ * - local mode (as the server stated it) shows the page, loaded or not: this computer's user
+ *   is never sent to a sign-in page local mode does not have;
+ * - a page the server rendered stays (it let this browser in; a network failure changes nothing);
+ * - a load that failed, in public mode or with the mode unknown, counts as signed out.
  */
-export function dashboardStep(path: string, me: Me | null, rendered = false): string | null {
-  if (!me && rendered) return null
-  return dashboardTarget(path, askerOf(me))
+export function dashboardStep(path: string, me: Me | null, facts: StepFacts = {}): string | null | typeof WAIT {
+  if (!isDashboardPath(path)) return null
+  if (me) return dashboardTarget(path, askerOf(me))
+  if (facts.mode === 'local' || facts.rendered) return null
+  return facts.failed ? dashboardTarget(path, null) : WAIT
 }
 
 /**
@@ -70,7 +88,8 @@ export function apiRefusalTarget(status: number | undefined, body: unknown, path
   if (status !== 401 || typeof body !== 'object' || body === null) return null
   const { error, reason } = body as { error?: unknown, reason?: unknown }
   if (reason === 'suspended') return loginPath({ ended: 'suspended' })
-  return error === SIGN_IN_FIRST && isDashboardPath(path) ? loginPath({ next: path }) : null
+  const page = dashboardPage(path)
+  return error === SIGN_IN_FIRST && page ? loginPath({ next: page }) : null
 }
 
 /**
@@ -80,8 +99,9 @@ export function apiRefusalTarget(status: number | undefined, body: unknown, path
  */
 export function sessionOverTarget(before: Me | null, now: Me | null, path: string): string | null {
   if (!now || !needsLogin(now) || path === '/login') return null
-  if (!before?.user && !isDashboardPath(path)) return null
-  return loginPath({ next: isDashboardPath(path) ? path : null, ended: now.ended })
+  const page = dashboardPage(path)
+  if (!before?.user && !page) return null
+  return loginPath({ next: page, ended: now.ended })
 }
 
 /** Where `/` goes: the page to return to, else the boards; null shows the signed-out home page. */
