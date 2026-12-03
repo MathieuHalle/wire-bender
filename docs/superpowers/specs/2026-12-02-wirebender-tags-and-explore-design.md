@@ -362,3 +362,137 @@ the tag editor (typing, suggestions, removing), the admin's switches on the card
 Settings, the links on the sign-in page and in the sidebar, and navigation between filters
 without a page load were only type-checked, linted and built. The signed-in session paths
 (owner, admin) are covered by tests with a stand-in session, not by a real sign-in.
+
+## The browse pages in the app's frame (added 2026-12-03)
+
+The owner, 2026-12-03: "The explorer route should have the same sidebar, no?" The pages were
+drawn in a bare frame of their own (the app's name, "Explore", a sign-in link), also for a
+signed-in person, who lost the sidebar and had no way back to their boards. Decided the same
+day: **one frame for everyone**. `/explore` and the tag pages use the dashboard layout; a
+guest gets a guest's version of its sidebar. This overrules "How it is served" and "Cost and
+abuse" above where they speak of the page's own header and of one `Cache-Control` for all,
+and the 2026-11-10 dashboard layout design where it says a signed-out visitor never sees the
+dashboard layout. Nothing else changes: the listings, who is listable, tags, the sitemap,
+the access rule and the database are as they were (no migration).
+
+**The sidebar by who is looking** (`sidebarNav`, `app/utils/nav.ts`, pure):
+
+| Who | Main entries | Foot | Search |
+|---|---|---|---|
+| A guest: nobody signed in; a suspended account; a deleted one; a session whose account is gone; a request made with a token; anyone the app could not identify | Explore (when the server has it), the configured entries | Help & docs, the configured foot links, **Sign in** | no |
+| An account (public mode, a valid session) | Boards (My boards, Shared with me, Trash), Explore, the configured entries, Settings | Help & docs, the configured foot links, the account menu | yes |
+| The local user (local mode) | Boards (My boards, Trash), the configured entries, Settings | Help & docs, the configured foot links, the `Local` control | yes |
+
+- A guest is given no entry that needs an account: not shown, not linked, not rendered. The
+  model marks those entries (`account`) and a test holds that a guest's list has none,
+  whatever the mode, the page, the setting and the configuration.
+- "Explore" is the current page on `/explore` and on every tag page, in any spelling the
+  router takes (`isExplorePath`). With the browse page off it is absent for everyone and the
+  pages are 404, drawn in the frame of who asks.
+- "Sign in" goes to `/login?next=<this page>` from a browse page (filter and page kept), and
+  the sign-in page's list of pages it may come back to (`returnPath`) gains `/explore`, a
+  tag's page and their `type`/`page` query.
+- An account waiting for its deletion is still sent to `/account/deleted` from every page,
+  these included.
+
+**Decided on the server.** `server/middleware/access.ts` already reads the session for every
+request and leaves who is asking on it. The page's payload now carries three things the
+server states with every page it renders (`app/plugins/serverMode.ts`): its mode (as
+before), who it drew the page for (`statedViewer`, `shared/dashboard.ts`: `account`, `guest`
+or `local`) and whether it has the browse page. The layout draws the sidebar from those
+during server rendering and again, identically, when the browser takes over; `/api/me` is
+still read only in the browser, after that, and from then on it decides (so signing out in
+the tab turns the sidebar into a guest's). The guest's HTML holds the whole listing and the
+guest's sidebar as plain links; nothing in it waits for client code.
+
+**The access rule is untouched.** Its list is still `/boards` and `/settings`; `/explore` is
+not on it and must stay public. What changed is the guard in `tests/shared/dashboard.test.ts`
+("every page drawn in the dashboard layout is under the rule"): it now names the two browse
+pages as the only pages in the layout that are public, so any other page given the layout
+must still be under the rule.
+
+**Caches.** The listing *data* is kept by the server for a minute, the same for everyone, as
+before. The rendered *page* is never kept by the server. For anything in front of it, the
+pages now answer:
+
+| Who | `Cache-Control` | `Vary` |
+|---|---|---|
+| A guest | `private, no-cache` (as before) | `Cookie` |
+| An account | `private, no-store` | `Cookie` |
+
+`private` already keeps both out of shared caches; `no-store` for an account means no copy
+of a page with a person's sidebar exists anywhere to be shown later (after signing out, on a
+shared computer); `Vary: Cookie` says why two answers for one address differ, for a cache
+that ignores the rest. A guest's page sets no cookie: the sidebar's remembered width and
+collapsed state (a cookie of the dashboard) are kept for an account or the local user only.
+
+**Entries an extending app adds.** App config, `wirebender.nav = { main: [], foot: [] }`,
+empty here. Layers merge their app configs (`defu`: lists joined, the extending app's first;
+seen in the generated `.nuxt/app.config.mjs` of an app extending this one). Each entry is
+`{ label, to, icon?, external? }`; `navLinks` checks it where it is used: a text label of 1
+to 60 characters; `to` a same-site path (one leading slash, no `//`, no backslash, no space)
+or an `https:` address without credentials; at most 12 a list. What does not fit is left
+out, a bad icon name is dropped and the entry kept, and nothing throws. An `https:` address
+or `external: true` opens in a new tab with `rel="noopener"` and carries "(opens in a new
+tab)" for a screen reader (as "Help & docs" now does). They go through the same menu as the
+app's own entries, so they are `<a href>` in the server's HTML.
+
+### Claude's calls (the owner can overrule any)
+
+- **Order for an account: Boards, Explore, the configured entries, Settings.** The person's
+  own things first, Settings last as before.
+- **The configured entries show in local mode.** They are only links.
+- **No search for a guest.** It searches a person's boards and lists the account's pages.
+- **"Help & docs" stays for a guest**, first in the foot; the configured foot links follow.
+- **A configured entry without an icon gets a plain one** (a page, or an arrow for one that
+  opens elsewhere): the collapsed sidebar shows icons only, so an entry without one could
+  not be reached there. The foot links are menu entries like the others, not small print.
+- **`external: true` on a same-site path opens it in a new tab**; an `https:` address always
+  does, whatever `external` says. `http:` is refused.
+- **`private, no-store` for an account's page; a guest's stays `private, no-cache`.**
+  `no-store` also keeps the page out of the browser's back/forward cache in some browsers,
+  so going back to it loads it again.
+- **A guest's page sets no cookie**, so a guest's collapsed sidebar is not remembered
+  between pages.
+- **A request with a token gets the guest's page.** A token is not a browser's session, and
+  nothing in the frame is for a script.
+- **With the browse page off, the 404 is drawn in the same frame** (a guest's or the
+  person's sidebar, without "Explore"), in local mode too, where it was the bare page.
+- **The `data-viewer` attribute** on the layout's root says who the frame was drawn for
+  (`account`, `guest`, `local`): for tests and for an extending app's styles. It names a
+  kind, never a person.
+- **The board page (`/b/<link>`) is not touched.** A visitor's view of a board is the
+  full-screen editor frame with its own toolbar; giving it a sidebar is a change to that
+  page's layout, not a small one. Its "Explore" button stays.
+- **The command palette also lists "Explore"** for a signed-in person, as it lists the
+  other sidebar pages.
+- **CI builds before it tests** (the two steps swapped), so the render test runs there.
+- **Icons.** "Explore" keeps the Lucide compass. The app's icons are not in the browser's
+  bundle (only the component library's own 43 are): the server holds the whole Lucide set
+  and the browser asks this server for the ones a page uses (`/api/_nuxt_icon/…`, open to
+  anyone), never another site first. That is how every icon of the sidebar already arrives.
+
+### Tested, and not
+
+- `tests/app/nav.test.ts`: the sidebar for each viewer, mode, setting and configuration; a
+  guest never gets an account entry; the configured entries, good and bad shapes; the
+  sign-in link's way back. `tests/app/returnPath.test.ts`: the browse pages as a way back.
+- `tests/shared/dashboard.test.ts`: who the server states it drew a page for; the browse
+  pages are no dashboard pages; the guard above.
+- `tests/server/exploreFrame.test.ts`: the access and browse middleware run together with a
+  stand-in session: no session, a valid one, suspended, deleted, waiting for deletion, a
+  missing user, a token; the setting on and off; local mode; the headers in each case.
+- `tests/server/exploreRender.test.ts`: the **built** server, started on a free port with a
+  seeded data folder and session cookies sealed as nuxt-auth-utils seals them: the guest's
+  and the signed-in person's HTML (entries as `<a href>`, cards, title, canonical, not
+  `noindex`, the current entry, no account name, no cookie for a guest), a guest fetched
+  right after a signed-in person, the headers, invalid sessions, the setting off, local
+  mode. It is **skipped without a fresh build** (`pnpm build` first); CI now builds before
+  it runs the tests, so it runs there.
+- **Not seen in a browser** (none on the build machine): how the pages look in the frame at
+  any width, the sidebar opening on a phone (the markup is the dashboard's own: the navbar's
+  "Open sidebar" button is in the HTML), the hand-over from the server's sidebar to the
+  browser's without a flicker, and the admin's Feature and Hide buttons on the cards (they
+  appear once `/api/me` has loaded, as before; their route is tested in the admin tests).
+  A configured entry was not rendered by a real extending app here: the model and the
+  layout's mapping of it are tested, and "Help & docs" is rendered through the same path.

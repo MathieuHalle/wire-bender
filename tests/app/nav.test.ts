@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Me } from '../../app/composables/useMe'
-import { SIGN_IN_ERRORS, WAIT, accountControl, apiRefusalTarget, askerOf, boardLists, dashboardStep, homeStep, homeTarget, listFailureTarget, menuUser, needsLogin, pendingDeletionTarget, sessionOverTarget, settingsTabs, signInError, suspendedContact } from '../../app/utils/nav'
+import { returnEntry, returnPath } from '../../app/utils/boardView'
+import { MAX_NAV_LINKS, SIGN_IN_ERRORS, WAIT, accountControl, apiRefusalTarget, askerOf, boardLists, dashboardStep, homeStep, homeTarget, listFailureTarget, menuUser, needsLogin, pendingDeletionTarget, sessionOverTarget, settingsTabs, navLinks, showsExplore, sidebarNav, signInError, suspendedContact, viewerNow, type SidebarEntry } from '../../app/utils/nav'
 
 const local: Me = { mode: 'local', user: null, providers: [] }
 const anon: Me = { mode: 'public', user: null, providers: ['github'] }
@@ -198,5 +199,153 @@ describe('navigation rules', () => {
     expect(signInError('suspended')).toBe(SIGN_IN_ERRORS.suspended)
     expect(signInError('nonsense')).toBe(SIGN_IN_ERRORS.oauth)
     expect(signInError('gone')).toBe(SIGN_IN_ERRORS.gone)
+  })
+})
+
+// One frame for everyone on the browse pages (2026-12-03): the sidebar is a person's or a guest's.
+describe('the sidebar, by who is looking', () => {
+  const facts = { mode: 'public' as const, explore: true, path: '/boards', extra: undefined }
+  const flat = (entries: SidebarEntry[]): SidebarEntry[] => entries.flatMap(e => [e, ...flat(e.children ?? [])])
+  const labels = (entries: SidebarEntry[]) => flat(entries).map(e => e.label)
+  const EXTRA = {
+    main: [{ label: 'Guides', to: '/guides', icon: 'i-lucide-book-open' }, { label: 'Open source', to: 'https://github.com/example/app' }],
+    foot: [{ label: 'Terms', to: '/terms' }, { label: 'Privacy', to: '/privacy' }]
+  }
+
+  it('who is looking: `me` once loaded, the server\'s word until then, a guest when nobody knows', () => {
+    expect(viewerNow(null, null)).toBe('guest')
+    expect(viewerNow(null, undefined)).toBe('guest')
+    for (const v of ['account', 'guest', 'local'] as const) expect(viewerNow(null, v)).toBe(v)
+    expect(viewerNow(ada, 'guest')).toBe('account')
+    expect(viewerNow(local, 'guest')).toBe('local')
+    // Signed out in this tab since the page was drawn: `me` wins over what the server stated.
+    expect(viewerNow(anon, 'account')).toBe('guest')
+    expect(viewerNow({ ...anon, ended: 'suspended' }, 'account')).toBe('guest')
+    // An account waiting for its deletion may only restore itself or sign out.
+    expect(viewerNow({ ...ada, user: { ...ada.user!, deletedAt: 5 } }, 'account')).toBe('guest')
+  })
+
+  it('a signed-in person: their sections, then Explore and the configured entries, Settings last', () => {
+    const nav = sidebarNav({ ...facts, viewer: 'account', extra: EXTRA })
+    expect(labels(nav.main)).toEqual(['Boards', 'My boards', 'Shared with me', 'Trash', 'Explore', 'Guides', 'Open source', 'Settings'])
+    expect(labels(nav.foot)).toEqual(['Help & docs', 'Terms', 'Privacy'])
+    expect(nav.control).toBe('account')
+    expect(nav.search).toBe(true)
+  })
+
+  it('a guest never gets an entry that needs an account, whatever else is true', () => {
+    for (const explore of [true, false]) {
+      for (const mode of ['public', 'local', null] as const) {
+        for (const path of ['/explore', '/explore/tag/fuzz?page=2', '/boards', '/settings/admin', '/']) {
+          for (const extra of [undefined, EXTRA, 'nonsense', { main: 7 }]) {
+            const nav = sidebarNav({ viewer: 'guest', mode, explore, path, extra })
+            const all = [...flat(nav.main), ...flat(nav.foot)]
+            const where = JSON.stringify({ explore, mode, path })
+            expect(all.filter(e => e.account), where).toEqual([])
+            expect(all.filter(e => /^\/(boards|settings)(\/|$)/.test(e.to)), where).toEqual([])
+            for (const l of ['Boards', 'My boards', 'Shared with me', 'Trash', 'Settings', 'Server Admin']) expect(labels(all), where).not.toContain(l)
+            expect(nav.search, where).toBe(false)
+            expect(nav.control, where).not.toBe('account')
+            expect(nav.control, where).not.toBe('local')
+          }
+        }
+      }
+    }
+    // A viewer that is none of the three is a guest too.
+    expect(labels(sidebarNav({ ...facts, viewer: 'nobody' as unknown as 'guest' }).main)).toEqual(['Explore'])
+  })
+
+  it('a guest: Explore, the configured entries, and a sign-in link that comes back to the page', () => {
+    const at = '/explore/tag/fuzz?type=stripboard&page=2'
+    const nav = sidebarNav({ ...facts, viewer: 'guest', path: at, extra: EXTRA })
+    expect(labels(nav.main)).toEqual(['Explore', 'Guides', 'Open source'])
+    expect(labels(nav.foot)).toEqual(['Help & docs', 'Terms', 'Privacy'])
+    expect(nav.control).toBe('sign-in')
+    expect(nav.signIn).toBe(`/login?next=${encodeURIComponent(at)}`)
+    // The sign-in page takes it back (app/utils/boardView.ts returnPath).
+    expect(returnPath(returnEntry(at, 1000), 1000)).toBe(at)
+    expect(sidebarNav({ ...facts, viewer: 'guest', path: '/explore#top' }).signIn).toBe('/login?next=%2Fexplore')
+    // From a page that is no browse page there is nowhere to come back to.
+    expect(sidebarNav({ ...facts, viewer: 'guest', path: '/somewhere' }).signIn).toBe('/login')
+    // No control for a guest unless the server is known to have a sign-in: never local mode's on a guess.
+    expect(sidebarNav({ ...facts, viewer: 'guest', mode: null }).control).toBeNull()
+    expect(sidebarNav({ ...facts, viewer: 'guest', mode: 'local' }).control).toBeNull()
+  })
+
+  it('Explore is there only on a server that has the page, and is the current page on it and on tag pages', () => {
+    for (const viewer of ['account', 'guest', 'local'] as const) {
+      expect(labels(sidebarNav({ ...facts, viewer, explore: false, extra: EXTRA }).main), viewer).not.toContain('Explore')
+      expect(labels(sidebarNav({ ...facts, viewer, explore: true }).main), viewer).toContain('Explore')
+    }
+    const active = (path: string) => sidebarNav({ ...facts, viewer: 'guest', path }).main.find(e => e.label === 'Explore')!.active
+    for (const p of ['/explore', '/explore/', '/Explore', '/explore?type=stripboard', '/explore/tag/fuzz', '/explore/tag/fuzz?page=2']) expect(active(p), p).toBe(true)
+    for (const p of ['/boards', '/explorer', '/b/explore', '/']) expect(active(p), p).toBe(false)
+    expect(showsExplore(null, null)).toBe(false)
+    expect(showsExplore(null, true)).toBe(true)
+    expect(showsExplore({ ...anon, explore: false }, true)).toBe(false)
+    expect(showsExplore({ ...anon, explore: true }, false)).toBe(true)
+    expect(showsExplore(anon, true)).toBe(true)
+  })
+
+  it('local mode: unchanged sections (no "Shared with me", no Explore); the configured entries show', () => {
+    const nav = sidebarNav({ viewer: 'local', mode: 'local', explore: false, path: '/boards', extra: EXTRA })
+    expect(labels(nav.main)).toEqual(['Boards', 'My boards', 'Trash', 'Guides', 'Open source', 'Settings'])
+    expect(labels(nav.foot)).toEqual(['Help & docs', 'Terms', 'Privacy'])
+    expect(nav.control).toBe('local')
+    expect(labels(sidebarNav({ viewer: 'local', mode: 'local', explore: false, path: '/boards' }).main)).toEqual(['Boards', 'My boards', 'Trash', 'Settings'])
+  })
+
+  it('a configured entry: a same-site path, or an https address that opens in a new tab', () => {
+    expect(navLinks(EXTRA.main)).toEqual([
+      { label: 'Guides', to: '/guides', icon: 'i-lucide-book-open' },
+      { label: 'Open source', to: 'https://github.com/example/app', external: true }
+    ])
+    expect(navLinks([{ label: '  Terms ', to: '/terms?v=2#top', external: true }])).toEqual([{ label: 'Terms', to: '/terms?v=2#top', external: true }])
+    // `external: false` cannot keep another site in this window; anything but `true` is not "external".
+    expect(navLinks([{ label: 'X', to: 'https://example.org/', external: false }, { label: 'Y', to: '/y', external: 'yes' }])).toEqual([{ label: 'X', to: 'https://example.org/', external: true }, { label: 'Y', to: '/y' }])
+    // An entry without an icon gets one in the sidebar (collapsed, it shows icons only).
+    const main = sidebarNav({ ...facts, viewer: 'guest', explore: false, extra: EXTRA }).main
+    expect(main.map(e => e.icon)).toEqual(['i-lucide-book-open', 'i-lucide-external-link'])
+    expect(sidebarNav({ ...facts, viewer: 'guest', extra: EXTRA }).foot.map(e => e.icon)).toEqual(['i-lucide-circle-help', 'i-lucide-file-text', 'i-lucide-file-text'])
+  })
+
+  it('configured entries with a bad shape are left out, and nothing throws', () => {
+    for (const raw of [undefined, null, 7, 'x', {}, { 0: { label: 'A', to: '/a' } }, () => []]) expect(navLinks(raw)).toEqual([])
+    const bad = [
+      null, 7, 'x', [], {},
+      { label: 'No target' },
+      { to: '/no-label' },
+      { label: '', to: '/empty' },
+      { label: '   ', to: '/blank' },
+      { label: 7, to: '/number' },
+      { label: { toString: () => 'Obj' }, to: '/object' },
+      { label: 'x'.repeat(61), to: '/long' },
+      { label: 'Script', to: 'javascript:alert(1)' },
+      { label: 'Script', to: ' javascript:alert(1)' },
+      { label: 'Data', to: 'data:text/html,x' },
+      { label: 'Plain http', to: 'http://example.org/' },
+      { label: 'Other host', to: '//example.org/x' },
+      { label: 'Other host', to: '/\\example.org' },
+      { label: 'Backslash', to: '\\\\example.org' },
+      { label: 'Relative', to: 'terms' },
+      { label: 'Space', to: '/a b' },
+      { label: 'Newline', to: '/a\nb' },
+      { label: 'Mail', to: 'mailto:a@example.org' },
+      { label: 'No host', to: 'https://' },
+      { label: 'Credentials', to: 'https://user:pw@example.org/' },
+      { label: 'Https space', to: 'https://example.org/a b' },
+      { label: 'Number', to: 5 },
+      { label: 'Long', to: `/${'a'.repeat(2001)}` }
+    ]
+    expect(navLinks(bad)).toEqual([])
+    expect(navLinks([...bad, { label: 'Good', to: '/good' }])).toEqual([{ label: 'Good', to: '/good' }])
+    // An icon that is no icon's name is dropped; the entry stays.
+    expect(navLinks([{ label: 'A', to: '/a', icon: 'x" onload="y' }, { label: 'B', to: '/b', icon: 7 }])).toEqual([{ label: 'A', to: '/a' }, { label: 'B', to: '/b' }])
+    const many = Array.from({ length: 40 }, (_, i) => ({ label: `L${i}`, to: `/l${i}` }))
+    expect(navLinks(many)).toHaveLength(MAX_NAV_LINKS)
+    const nav = sidebarNav({ ...facts, viewer: 'guest', extra: { main: bad, foot: 'x' } })
+    expect(labels(nav.main)).toEqual(['Explore'])
+    expect(labels(nav.foot)).toEqual(['Help & docs'])
+    for (const extra of [null, 7, 'x', [], { main: null, foot: {} }]) expect(labels(sidebarNav({ ...facts, viewer: 'account', extra }).main)).toEqual(['Boards', 'My boards', 'Shared with me', 'Trash', 'Explore', 'Settings'])
   })
 })

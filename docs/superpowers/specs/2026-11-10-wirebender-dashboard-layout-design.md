@@ -172,3 +172,11 @@ new tab) until there is a docs section. The API docs live in Settings › Connec
 - Whether board search in ⌘K reuses the loaded list or fetches it once on open.
 - Tests: the existing `tests/app` style (pure helpers) for redirect rules and which tabs
   show in which mode.
+
+## Later: the public browse pages use this layout (2026-12-03)
+
+`/explore` and `/explore/tag/<tag>` are drawn in the dashboard layout for everyone, with a
+guest's sidebar for a visitor who is not signed in (Explore, configured entries, Sign in;
+never Boards or Settings). See "The browse pages in the app's frame" in
+`2026-12-02-wirebender-tags-and-explore-design.md`. The dashboard's own pages (`/boards…`,
+`/settings…`) are still never rendered for a signed-out browser.

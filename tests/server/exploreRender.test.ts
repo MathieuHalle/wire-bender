@@ -1,0 +1,339 @@
+// The browse pages as the built server renders them (2026-12-03: one frame for everyone,
+// a person's sidebar or a guest's): the HTML a guest or a crawler is sent, the HTML a
+// signed-in person is sent, and the headers each leaves with. No browser: the HTML is read.
+//
+// This needs the app built (`pnpm build`): it starts `.output/server/index.mjs` on a free
+// port with a data folder seeded here, and signs in by sealing a session cookie the way
+// nuxt-auth-utils does (Nuxt's `useSession`: an iron seal of `{ nuxt: 1, id, data }` under a
+// key derived from `NUXT_APP_SECRET`). Without a build, or with one older than the sources,
+// it is skipped and says so. CI builds before it runs the tests (.github/workflows/ci.yml).
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { createServer } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { eq } from 'drizzle-orm'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { BoardFile } from '../../core/schema'
+import { openDb } from '../../server/db'
+import { boards, revisions, users } from '../../server/db/schema'
+import { signIn } from '../../server/utils/accounts'
+import * as api from '../../server/utils/api'
+import { getBoardRow } from '../../server/utils/boards'
+import { writeTags } from '../../server/utils/tags'
+
+const ROOT = path.resolve(__dirname, '../..')
+const SERVER = path.join(ROOT, '.output/server/index.mjs')
+const BUILT = path.join(ROOT, '.output/nitro.json')
+
+/** The newest change under a folder of sources. */
+function newest(dir: string): number {
+  return readdirSync(dir, { withFileTypes: true }).reduce((at, f) => {
+    const file = path.join(dir, f.name)
+    return Math.max(at, f.isDirectory() ? newest(file) : statSync(file).mtimeMs)
+  }, 0)
+}
+const sourcesAt = Math.max(...['app', 'server', 'shared', 'core'].map(d => newest(path.join(ROOT, d))), statSync(path.join(ROOT, 'nuxt.config.ts')).mtimeMs)
+const why = !existsSync(SERVER) || !existsSync(BUILT)
+  ? 'no build (run `pnpm build` first)'
+  : statSync(BUILT).mtimeMs < sourcesAt ? 'the build is older than the sources (run `pnpm build` again)' : null
+
+const SECRET = 'a-test-secret-of-at-least-32-characters-0123456789'
+const DAY = 24 * 60 * 60_000
+const fixture = JSON.parse(readFileSync(path.join(ROOT, 'tests/fixtures/channel-board-2.json'), 'utf8')) as BoardFile
+
+/** A session cookie for `data`, sealed as the server unseals it. */
+async function sessionCookie(data: object): Promise<string> {
+  const nuxt = path.dirname(createRequire(path.join(ROOT, 'package.json')).resolve('nuxt/package.json'))
+  const { seal } = await import(pathToFileURL(path.join(nuxt, 'dist/server/iron.js')).href) as { seal: (o: object, password: string, opts: { ttl: number }) => Promise<string> }
+  const enc = new TextEncoder()
+  const key = await crypto.subtle.importKey('raw', enc.encode(SECRET), 'HKDF', false, ['deriveBits'])
+  const bits = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('nuxt'), info: enc.encode('nuxt-session:nuxt-auth-session') }, key, 256)
+  const password = [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('')
+  return `nuxt-auth-session=${await seal({ nuxt: 1, id: crypto.randomUUID(), data }, password, { ttl: 30 * DAY })}`
+}
+
+const freePort = () => new Promise<number>((resolve, reject) => {
+  const s = createServer()
+  s.once('error', reject)
+  s.listen(0, () => {
+    const { port } = s.address() as { port: number }
+    s.close(() => resolve(port))
+  })
+})
+
+interface Running { base: string, child: ChildProcess, log: () => string }
+
+/** The built server on a free port with `env`; resolves once it answers. */
+async function start(dir: string, env: Record<string, string>): Promise<Running> {
+  const port = await freePort()
+  const base = `http://localhost:${port}`
+  let out = ''
+  const child = spawn(process.execPath, [SERVER], {
+    env: { PATH: process.env.PATH ?? '', PORT: String(port), WIREBENDER_DATA: dir, WIREBENDER_URL: base, NUXT_APP_SECRET: SECRET, NUXT_OAUTH_GITHUB_CLIENT_ID: 'x', NUXT_OAUTH_GITHUB_CLIENT_SECRET: 'x', ...env },
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+  child.stdout!.on('data', (d: Buffer) => (out += d.toString()))
+  child.stderr!.on('data', (d: Buffer) => (out += d.toString()))
+  for (let i = 0; i < 100; i++) {
+    if (child.exitCode !== null) break
+    try {
+      if ((await fetch(`${base}/api/health`)).ok) return { base, child, log: () => out }
+    } catch {
+      // Not listening yet.
+    }
+    await new Promise(r => setTimeout(r, 100))
+  }
+  child.kill()
+  throw new Error(`the server did not start:\n${out}`)
+}
+
+const stop = (r: Running | undefined) => new Promise<void>((resolve) => {
+  if (!r || r.child.exitCode !== null) return resolve()
+  r.child.once('exit', () => resolve())
+  r.child.kill()
+})
+
+interface Page { status: number, headers: Headers, html: string, hrefs: string[] }
+async function get(r: Running, url: string, cookie?: string): Promise<Page> {
+  const res = await fetch(`${r.base}${url}`, { redirect: 'manual', headers: cookie ? { cookie } : {} })
+  const html = await res.text()
+  return { status: res.status, headers: res.headers, html, hrefs: [...new Set([...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map(m => m[1]!))] }
+}
+/** The `<a>` tag that links to `href`, as written in the HTML. */
+const anchor = (p: Page, href: string) => [...p.html.matchAll(/<a\b[^>]*>/g)].map(m => m[0]).find(a => a.includes(`href="${href}"`))
+
+const ACCOUNT_LINKS = ['/boards', '/boards/shared', '/boards/trash', '/settings']
+const accountLinks = (p: Page) => p.hrefs.filter(h => /^\/(boards|settings)(\/|\?|$)/.test(h))
+
+describe.skipIf(why !== null)(`the browse pages as the server renders them${why ? ` (skipped: ${why})` : ''}`, () => {
+  let dir: string
+  let on: Running
+  const links: Record<string, string> = {}
+  const cookies: Record<string, string> = {}
+
+  beforeAll(async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'wirebender-render-'))
+    const db = openDb(dir)
+    const user = (name: string, set: Partial<typeof users.$inferInsert> = {}) => {
+      const r = signIn(db, 'github', { id: `gh-${name}`, name })
+      if (!r.ok) throw new Error('sign-in failed')
+      if (Object.keys(set).length > 0) db.update(users).set(set).where(eq(users.id, r.userId)).run()
+      return r.userId
+    }
+    const ada = user('Zebedee-Quux')
+    const admin = user('Root-Quux', { isAdmin: 1 })
+    const suspended = user('Sus-Quux', { suspendedAt: Date.now() })
+    const deleted = user('Del-Quux', { deletedAt: Date.now() })
+    let at = Date.now() - 3 * DAY
+    const board = (name: string, tags: string[], set: Partial<typeof boards.$inferInsert> = {}, old = true) => {
+      const r = api.createOrImport(db, JSON.stringify({ board: { ...fixture, name } }), 'Zebedee-Quux', ada)
+      if (r.status !== 200) throw new Error(`create failed: ${JSON.stringify(r.body)}`)
+      const id = (r.body as { id: string }).id
+      if (old) {
+        at += 1000
+        db.update(revisions).set({ createdAt: at }).where(eq(revisions.boardId, id)).run()
+        db.update(boards).set({ changedAt: at }).where(eq(boards.id, id)).run()
+      }
+      db.update(boards).set({ visibility: 'view', ...set }).where(eq(boards.id, id)).run()
+      writeTags(db, id, tags)
+      links[name] = `/b/${getBoardRow(db, id)!.linkId}`
+    }
+    board('Render Fuzz', ['fuzz', 'audio', 'featured'])
+    board('Render Mixer', ['audio', 'mixer'])
+    board('Render Private', ['fuzz'], { visibility: 'private' })
+    board('Render Fresh', ['fuzz'], {}, false)
+    db.$client.close()
+
+    cookies.ada = await sessionCookie({ user: { id: ada } })
+    cookies.admin = await sessionCookie({ user: { id: admin } })
+    cookies.suspended = await sessionCookie({ user: { id: suspended } })
+    cookies.deleted = await sessionCookie({ user: { id: deleted } })
+    cookies.pending = await sessionCookie({ user: { id: deleted }, pendingDeletion: true })
+    cookies.gone = await sessionCookie({ user: { id: 'no-such-user' } })
+    cookies.forged = 'nuxt-auth-session=Fe26.2**not-a-seal'
+    on = await start(dir, { WIREBENDER_MODE: 'public', WIREBENDER_EXPLORE: 'on', WIREBENDER_REPORT_EMAIL: 'report@example.org' })
+  }, 60_000)
+
+  afterAll(async () => {
+    await stop(on)
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** What every render of a listing must hold, whoever asks: nothing here needs client code. */
+  function listing(p: Page, url: string, cards: string[]) {
+    expect(p.status).toBe(200)
+    expect(p.headers.get('content-type')).toContain('text/html')
+    expect(p.html).toContain(`<link rel="canonical" href="${on.base}${url}">`)
+    expect(p.html).not.toContain('noindex')
+    for (const name of cards) {
+      expect(p.html, name).toContain(name)
+      expect(p.hrefs, name).toContain(links[name])
+      expect(p.html, name).toContain(`href="mailto:report@example.org?subject=`)
+    }
+    for (const name of ['Render Private', 'Render Fresh']) {
+      expect(p.html, name).not.toContain(name)
+      expect(p.hrefs, name).not.toContain(links[name])
+    }
+    // Never the owner, in either frame; and no account's name is in the first HTML at all.
+    expect(p.html).not.toContain('Quux')
+    // The entry for this page is the current one.
+    expect(anchor(p, '/explore')).toContain('aria-current="page"')
+    // The button that opens the sidebar on a phone (the dashboard's own pattern).
+    expect(p.html).toContain('aria-label="Open sidebar"')
+  }
+
+  function guestFrame(p: Page, back: string) {
+    expect(p.html).toContain('data-viewer="guest"')
+    expect(accountLinks(p)).toEqual([])
+    for (const text of ['My boards', 'Shared with me', 'Trash', 'Settings', 'Server Admin', 'Search']) expect(p.html, text).not.toContain(`>${text}<`)
+    expect(p.hrefs).toContain(`/login?next=${encodeURIComponent(back)}`)
+    expect(anchor(p, `/login?next=${encodeURIComponent(back)}`)).toContain('aria-label="Sign in"')
+    expect(p.headers.get('cache-control')).toBe('private, no-cache')
+    expect(p.headers.get('vary')).toBe('Cookie')
+  }
+
+  function accountFrame(p: Page) {
+    expect(p.html).toContain('data-viewer="account"')
+    expect(accountLinks(p)).toEqual(ACCOUNT_LINKS)
+    expect(p.hrefs.filter(h => h.startsWith('/login'))).toEqual([])
+    expect(p.headers.get('cache-control')).toBe('private, no-store')
+    expect(p.headers.get('vary')).toBe('Cookie')
+  }
+
+  it('a guest or a crawler: the whole listing, a guest\'s sidebar, indexable, and no cookie', async () => {
+    const p = await get(on, '/explore')
+    listing(p, '/explore', ['Render Fuzz', 'Render Mixer'])
+    guestFrame(p, '/explore')
+    expect(p.html).toContain('<title>Explore boards · WireBender</title>')
+    expect(p.html).toContain('>Featured<')
+    expect(p.html).toContain('>Recent<')
+    expect(p.headers.get('set-cookie')).toBeNull()
+    // The link out of the app opens apart, and says so to a screen reader.
+    const help = anchor(p, 'https://github.com/WireBenderNetOrg/wire-bender#readme')!
+    expect(help).toContain('target="_blank"')
+    expect(help).toContain('rel="noopener"')
+    expect(p.html).toContain('Help &amp; docs<span class="sr-only"> (opens in a new tab)</span>')
+  })
+
+  it('a signed-in person: the same listing in their sidebar, kept by nothing', async () => {
+    const p = await get(on, '/explore', cookies.ada)
+    listing(p, '/explore', ['Render Fuzz', 'Render Mixer'])
+    accountFrame(p)
+    for (const text of ['My boards', 'Shared with me', 'Trash', 'Settings', 'Explore']) expect(p.html, text).toContain(text)
+    const admin = await get(on, '/explore', cookies.admin)
+    listing(admin, '/explore', ['Render Fuzz', 'Render Mixer'])
+    accountFrame(admin)
+  })
+
+  it('a guest asking right after a signed-in person is sent the guest\'s page again', async () => {
+    const before = await get(on, '/explore')
+    const signedIn = await get(on, '/explore', cookies.ada)
+    const after = await get(on, '/explore')
+    accountFrame(signedIn)
+    guestFrame(after, '/explore')
+    listing(after, '/explore', ['Render Fuzz', 'Render Mixer'])
+    expect(after.hrefs).toEqual(before.hrefs)
+    expect(after.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('a tag\'s page, for both: its own title and canonical, the same frames', async () => {
+    const guest = await get(on, '/explore/tag/audio')
+    listing(guest, '/explore/tag/audio', ['Render Fuzz', 'Render Mixer'])
+    guestFrame(guest, '/explore/tag/audio')
+    expect(guest.html).toContain('<title>Boards tagged audio · WireBender</title>')
+    const one = await get(on, '/explore/tag/mixer', cookies.ada)
+    listing(one, '/explore/tag/mixer', ['Render Mixer'])
+    accountFrame(one)
+    expect(one.html).not.toContain('Render Fuzz')
+    // A filtered page keeps the filter in the way back from the sign-in page.
+    const filtered = await get(on, '/explore?type=stripboard')
+    expect(filtered.status).toBe(200)
+    guestFrame(filtered, '/explore?type=stripboard')
+  })
+
+  it('a session that is no valid sign-in gets the guest\'s page, never the app\'s sidebar', async () => {
+    for (const who of ['suspended', 'deleted', 'gone', 'forged'] as const) {
+      const p = await get(on, '/explore', cookies[who])
+      expect(p.status, who).toBe(200)
+      expect(p.html, who).toContain('data-viewer="guest"')
+      expect(accountLinks(p), who).toEqual([])
+      expect(p.headers.get('cache-control'), who).toBe('private, no-cache')
+      expect(p.html, who).toContain('Render Fuzz')
+    }
+    // An account waiting for its deletion is sent to its own page, as from every page.
+    const pending = await get(on, '/explore', cookies.pending)
+    expect(pending.status).toBe(302)
+    expect(pending.headers.get('location')).toBe('/account/deleted')
+  })
+
+  it('an address that is no page: 404, not indexable, in the frame of who asks', async () => {
+    const guest = await get(on, '/explore/tag/nobody-uses-this')
+    expect(guest.status).toBe(404)
+    expect(guest.html).toContain('noindex')
+    expect(guest.html).toContain('data-viewer="guest"')
+    expect(accountLinks(guest)).toEqual([])
+    const account = await get(on, '/explore?page=9', cookies.ada)
+    expect(account.status).toBe(404)
+    expect(account.html).toContain('data-viewer="account"')
+    expect(account.headers.get('cache-control')).toBe('private, no-store')
+  })
+
+  it('the dashboard\'s own pages are still the server\'s to refuse a guest', async () => {
+    for (const url of ACCOUNT_LINKS) {
+      const p = await get(on, url)
+      expect(p.status, url).toBe(302)
+      expect(p.headers.get('location'), url).toBe(`/login?next=${encodeURIComponent(url)}`)
+    }
+    const mine = await get(on, '/boards', cookies.ada)
+    expect(mine.status).toBe(200)
+    expect(mine.html).toContain('data-viewer="account"')
+    expect(mine.hrefs).toContain('/explore')
+    expect(anchor(mine, '/explore')).not.toContain('aria-current')
+  })
+
+  it('with the browse page off: 404 for both, and no entry in either sidebar', async () => {
+    await stop(on)
+    const off = await start(dir, { WIREBENDER_MODE: 'public', WIREBENDER_EXPLORE: 'off' })
+    try {
+      for (const url of ['/explore', '/explore/tag/audio']) {
+        const guest = await get(off, url)
+        expect(guest.status, url).toBe(404)
+        expect(guest.html, url).toContain('noindex')
+        expect(guest.html, url).not.toContain('Render Fuzz')
+        expect(guest.hrefs.filter(h => h.startsWith('/explore')), url).toEqual([])
+        expect(accountLinks(guest), url).toEqual([])
+        const account = await get(off, url, cookies.ada)
+        expect(account.status, url).toBe(404)
+        expect(account.hrefs.filter(h => h.startsWith('/explore')), url).toEqual([])
+        expect(accountLinks(account), url).toEqual(ACCOUNT_LINKS)
+      }
+      const mine = await get(off, '/boards', cookies.ada)
+      expect(mine.status).toBe(200)
+      expect(mine.hrefs.filter(h => h.startsWith('/explore'))).toEqual([])
+    } finally {
+      await stop(off)
+    }
+  }, 60_000)
+
+  it('local mode: no browse page and no entry; the sidebar is the local one', async () => {
+    await stop(on)
+    const localDir = mkdtempSync(path.join(os.tmpdir(), 'wirebender-render-local-'))
+    const local = await start(localDir, { WIREBENDER_MODE: 'local', WIREBENDER_EXPLORE: 'on' })
+    try {
+      const p = await get(local, '/explore')
+      expect(p.status).toBe(404)
+      expect(p.html).toContain('data-viewer="local"')
+      expect(p.hrefs.filter(h => h.startsWith('/explore'))).toEqual([])
+      const mine = await get(local, '/boards')
+      expect(mine.status).toBe(200)
+      expect(accountLinks(mine)).toEqual(['/boards', '/boards/trash', '/settings'])
+      expect(mine.hrefs.filter(h => h.startsWith('/explore') || h.startsWith('/login'))).toEqual([])
+    } finally {
+      await stop(local)
+      rmSync(localDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+})

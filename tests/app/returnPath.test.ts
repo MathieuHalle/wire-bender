@@ -25,4 +25,11 @@ describe('returnPath', () => {
     for (const p of ['/settings/evil', '/boards/x', '/boards?list=trash', '/settings/account?error=x', '/login', '/', '/boards/'])
       expect(returnPath(returnEntry(p, 1000), 1000), p).toBeNull()
   })
+
+  it('gives back the browse pages with their filter and page, nothing else under them', () => {
+    for (const p of ['/explore', '/explore?type=stripboard', '/explore?type=perfboard&page=3', '/explore/tag/guitar-pedal', '/explore/tag/fuzz?type=breadboard&page=2'])
+      expect(returnPath(returnEntry(p, 1000), 1000), p).toBe(p)
+    for (const p of ['/explore/', '/explorer', '/explore/tag/', '/explore/tag/a/b', '/explore/tag/FUZZ', '/explore?next=//evil.example', '/explore?x=https://evil.example', '/explore#x', '/explore/other', `/explore?${'a'.repeat(81)}`])
+      expect(returnPath(returnEntry(p, 1000), 1000), p).toBeNull()
+  })
 })

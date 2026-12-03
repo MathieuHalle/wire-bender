@@ -1,4 +1,4 @@
-# Every push to main and every pull request: lint, typecheck, tests, the app build, and the
+# Every push to main and every pull request: lint, typecheck, the app build, tests, and the
 # Docker image build (not pushed). The release workflow runs this first, too.
 name: CI
 
@@ -31,8 +31,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      # The build before the tests: tests/server/exploreRender.test.ts reads the pages the built
+      # server renders, and skips itself without a build.
       - run: pnpm build
+      - run: pnpm test
 
   image:
     runs-on: ubuntu-24.04

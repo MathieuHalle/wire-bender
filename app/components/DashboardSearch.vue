@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // The command palette: the user's boards (read once, when first opened) and the sidebar's destinations.
 import type { CommandPaletteGroup } from '@nuxt/ui'
-import { BOARD_LIST_LINKS, boardLists, type BoardList } from '~/utils/nav'
+import { BOARD_LIST_LINKS, EXPLORE_LINK, boardLists, showsExplore, type BoardList } from '~/utils/nav'
 
 const { me } = useMe()
+const serverExplore = useServerExplore()
 const open = ref(false)
 const boards = ref<{ label: string, icon: string, to: string }[]>([])
 let loaded = false
@@ -28,6 +29,7 @@ const groups = computed<CommandPaletteGroup[]>(() => [
     label: 'Go to',
     items: [
       ...(me.value ? boardLists(me.value) : ['mine', 'trash'] as BoardList[]).map(k => BOARD_LIST_LINKS[k]),
+      ...(showsExplore(me.value, serverExplore.value) ? [EXPLORE_LINK] : []),
       { label: 'Settings', to: '/settings', icon: 'i-lucide-settings' }
     ]
   }

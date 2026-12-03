@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { dashboardPage, dashboardTarget, isDashboardPath, loginPath, normalPath } from '../../shared/dashboard'
+import { dashboardPage, dashboardTarget, isDashboardPath, isExplorePath, loginPath, normalPath, statedViewer } from '../../shared/dashboard'
 
 const PAGES_DIR = path.resolve(__dirname, '../../app/pages')
 
@@ -52,9 +52,17 @@ describe('who is shown the dashboard', () => {
   })
 
   // Read from the pages directory, so a page added later is covered.
-  it('every page the app draws in the dashboard frame is decided, in every spelling', () => {
+  it('every page the app draws in the dashboard frame, but the public browse pages, is decided, in every spelling', () => {
     const pages = pageRoutes()
-    const framed = pages.filter(p => /layout:\s*'dashboard'/.test(p.source))
+    // Since 2026-12-03 the public browse pages are drawn in the same layout, for a guest with a
+    // guest's sidebar (app/utils/nav.ts `sidebarNav`, tested in tests/app/nav.test.ts). They are
+    // named here one by one: any other page given the layout must be under the rule, so a new
+    // account page cannot be drawn for a guest by forgetting it.
+    const PUBLIC_IN_FRAME = ['/explore', '/explore/tag/[tag]']
+    const inLayout = pages.filter(p => /layout:\s*'dashboard'/.test(p.source))
+    expect(inLayout.map(p => p.route)).toEqual(expect.arrayContaining(PUBLIC_IN_FRAME))
+    for (const route of PUBLIC_IN_FRAME) expect(isDashboardPath(route), route).toBe(false)
+    const framed = inLayout.filter(p => !PUBLIC_IN_FRAME.includes(p.route))
     expect(framed.length).toBeGreaterThanOrEqual(4)
     // A framed page, and every page nested under one (the settings tabs), is under the rule.
     const dashboard = pages.filter(p => framed.some(f => p.route === f.route || p.route.startsWith(`${f.route}/`)))
@@ -118,5 +126,28 @@ describe('who is shown the dashboard', () => {
     expect(loginPath()).toBe('/login')
     expect(loginPath({ next: '/boards/trash' })).toBe('/login?next=%2Fboards%2Ftrash')
     expect(loginPath({ next: '/boards', ended: 'suspended' })).toBe('/login?error=suspended')
+  })
+})
+
+describe('who the server says it drew a page for', () => {
+  it('public mode: only a browser\'s valid session is an account', () => {
+    expect(statedViewer('public', { kind: 'user' })).toBe('account')
+    for (const who of [undefined, null, { kind: 'anonymous' }, { kind: 'local' }, { kind: 'user', token: { id: 't', name: 'CI' } }]) expect(statedViewer('public', who), JSON.stringify(who)).toBe('guest')
+  })
+
+  it('local mode: this computer and paired devices, never an account', () => {
+    expect(statedViewer('local', { kind: 'local' })).toBe('local')
+    for (const who of [undefined, null, { kind: 'anonymous' }, { kind: 'user' }]) expect(statedViewer('local', who), JSON.stringify(who)).toBe('guest')
+  })
+
+  it('knows a browse page in any spelling, and that it is no dashboard page', () => {
+    for (const p of ['/explore', '/Explore/', '//explore', '/explore?page=2', '/explore/tag/fuzz', '/%65xplore/tag/fuzz#x']) {
+      expect(isExplorePath(p), p).toBe(true)
+      // The access rule's allow-list stays `/boards` and `/settings`: the browse pages are public.
+      expect(isDashboardPath(p), p).toBe(false)
+      expect(dashboardTarget(p, { mode: 'public', user: null }), p).toBeNull()
+      expect(dashboardTarget(p, null), p).toBeNull()
+    }
+    for (const p of ['/explorer', '/api/explore', '/b/explore', '/', '/boards']) expect(isExplorePath(p), p).toBe(false)
   })
 })

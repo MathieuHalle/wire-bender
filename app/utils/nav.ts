@@ -1,6 +1,6 @@
 // Navigation rules for the dashboard: which board lists and settings tabs each mode shows,
 // where `/` sends you, and the wording of sign-in errors. Pure: no Vue.
-import { SIGN_IN_FIRST, dashboardPage, dashboardTarget, isDashboardPath, loginPath, type Asker } from '#shared/dashboard'
+import { SIGN_IN_FIRST, dashboardPage, dashboardTarget, isDashboardPath, isExplorePath, loginPath, type Asker, type Viewer } from '#shared/dashboard'
 import type { Me } from '../composables/useMe'
 
 export type BoardList = 'mine' | 'shared' | 'trash'
@@ -167,4 +167,154 @@ export const BOARD_LIST_LINKS: Record<BoardList, { label: string, to: string, ic
   mine: { label: 'My boards', to: '/boards', icon: 'i-lucide-circuit-board' },
   shared: { label: 'Shared with me', to: '/boards/shared', icon: 'i-lucide-users' },
   trash: { label: 'Trash', to: '/boards/trash', icon: 'i-lucide-trash-2' }
+}
+
+/** The public browse page, as the sidebar and the search show it (only on a server that has it). */
+export const EXPLORE_LINK = { label: 'Explore', to: '/explore', icon: 'i-lucide-compass' }
+
+/**
+ * Whether the app shows its links to the browse page: what `/api/me` says once it is loaded,
+ * and until then what the server stated with the page it rendered (`stated`,
+ * app/plugins/serverMode.ts), so the link is in the first HTML. Unknown counts as off.
+ */
+export function showsExplore(me: Me | null, stated: boolean | null | undefined): boolean {
+  return me?.explore ?? stated ?? false
+}
+
+/**
+ * Who the sidebar is drawn for: from `/api/me` once it is loaded (an account waiting for its
+ * deletion is a guest: it may only restore itself or sign out), and until then who the
+ * server drew the page for (`stated`). Unknown is a guest: nobody is shown an account's
+ * entries on a guess.
+ */
+export function viewerNow(me: Me | null, stated: Viewer | null | undefined): Viewer {
+  if (!me) return stated ?? 'guest'
+  if (me.mode === 'local') return 'local'
+  return me.user && !me.user.deletedAt ? 'account' : 'guest'
+}
+
+/**
+ * A navigation entry an app that extends this one adds (app config `wirebender.nav`).
+ * `to` is a path of the same site or an `https:` address; `external` opens it in a new tab
+ * (always so for an `https:` address).
+ */
+export interface NavLink { label: string, to: string, icon?: string, external?: boolean }
+
+/** At most this many configured entries are shown in each place. */
+export const MAX_NAV_LINKS = 12
+const MAX_LABEL = 60
+const MAX_TO = 2000
+/** An icon of a bundled set, by its class name (`i-lucide-book-open`). */
+const ICON = /^i-[a-z0-9]+(?:-[a-z0-9]+)+$/
+/** A path of this site: one leading slash, then nothing that could lead elsewhere (no `//`, no backslash, no space or control character). */
+// eslint-disable-next-line no-control-regex
+const SITE_PATH = /^\/(?![/\\])[^\s\\\u0000-\u001f\u007f]*$/
+
+/** `to` as given if it is a same-site path or an `https:` address, else null (`javascript:`, `http:`, `//host`, anything odd). */
+function navTarget(to: unknown): { to: string, offSite: boolean } | null {
+  if (typeof to !== 'string' || to === '' || to.length > MAX_TO) return null
+  if (SITE_PATH.test(to)) return { to, offSite: false }
+  if (!/^https:\/\/[^\s\\]+$/i.test(to)) return null
+  try {
+    const u = new URL(to)
+    return u.protocol === 'https:' && u.hostname !== '' && u.username === '' && u.password === '' ? { to, offSite: true } : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The entries in a configured list (`wirebender.nav.main` or `.foot`) that can be shown, in
+ * order. The list comes from configuration, so nothing about it is trusted: anything that
+ * is not a list is no entries, and an entry without a text label, or whose `to` is neither a
+ * same-site path nor an `https:` address, is left out. An icon that is not an icon's name is
+ * dropped, the entry kept. Never throws.
+ */
+export function navLinks(raw: unknown): NavLink[] {
+  if (!Array.isArray(raw)) return []
+  const out: NavLink[] = []
+  for (const item of raw as unknown[]) {
+    if (out.length >= MAX_NAV_LINKS) break
+    if (typeof item !== 'object' || item === null) continue
+    const { label, to, icon, external } = item as Record<string, unknown>
+    const text = typeof label === 'string' ? label.trim() : ''
+    const target = navTarget(to)
+    if (text === '' || text.length > MAX_LABEL || !target) continue
+    out.push({
+      label: text,
+      to: target.to,
+      ...(typeof icon === 'string' && ICON.test(icon) ? { icon } : {}),
+      ...(target.offSite || external === true ? { external: true } : {})
+    })
+  }
+  return out
+}
+
+/** An entry of the sidebar. `account`: it leads to a page that needs an account (never given to a guest). */
+export interface SidebarEntry extends NavLink {
+  icon: string
+  account?: true
+  /** The current page (set where the router would not say so by itself). */
+  active?: boolean
+  children?: SidebarEntry[]
+}
+
+export interface SidebarFacts {
+  viewer: Viewer
+  /** The server's mode, null when unknown. */
+  mode: 'local' | 'public' | null
+  /** This server has the browse page. */
+  explore: boolean
+  /** The page being shown, with its query (`route.fullPath`). */
+  path: string
+  /** App config `wirebender.nav`, as found: `{ main, foot }`. */
+  extra?: unknown
+}
+
+export interface Sidebar {
+  main: SidebarEntry[]
+  /** Above the account control: help, then the configured foot links. */
+  foot: SidebarEntry[]
+  /** The foot's control: the account menu, local mode's, a sign-in link, or none (a guest while the mode is unknown). */
+  control: AccountControl | null
+  /** Where the sign-in link goes: back to this page afterwards when it is a browse page. */
+  signIn: string
+  /** The search (the person's boards and pages): not for a guest. */
+  search: boolean
+}
+
+export const HELP_LINK = { label: 'Help & docs', to: 'https://github.com/WireBenderNetOrg/wire-bender#readme', icon: 'i-lucide-circle-help', external: true }
+
+/** A configured entry with the icon it shows when it names none. */
+const withIcon = (l: NavLink): SidebarEntry => ({ ...l, icon: l.icon ?? (l.external ? 'i-lucide-external-link' : 'i-lucide-file-text') })
+
+/**
+ * What the sidebar holds, for who is looking.
+ * - A guest (nobody signed in; also a suspended account, one waiting for its deletion, a
+ *   session whose account is gone, and anyone the app could not identify): only public
+ *   entries. "Explore" on a server that has it, then the configured ones; at the foot a
+ *   sign-in link. Never Boards, Shared with me, Trash or Settings, and no search.
+ * - An account: Boards (My boards, Shared with me, Trash), Explore, the configured entries,
+ *   Settings last; the account menu at the foot.
+ * - The local user: the same without "Shared with me" (and without Explore: local mode
+ *   never has it); the configured entries show, they are only links.
+ */
+export function sidebarNav(f: SidebarFacts): Sidebar {
+  const extra = (typeof f.extra === 'object' && f.extra !== null ? f.extra : {}) as { main?: unknown, foot?: unknown }
+  const guest = f.viewer !== 'account' && f.viewer !== 'local'
+  const lists: BoardList[] = f.viewer === 'local' ? ['mine', 'trash'] : ['mine', 'shared', 'trash']
+  const main: SidebarEntry[] = [
+    ...(guest ? [] : [{ label: 'Boards', to: '/boards', icon: 'i-lucide-layout-grid', account: true as const, children: lists.map(k => ({ ...BOARD_LIST_LINKS[k], account: true as const })) }]),
+    ...(f.explore ? [{ ...EXPLORE_LINK, active: isExplorePath(f.path) }] : []),
+    ...navLinks(extra.main).map(withIcon),
+    ...(guest ? [] : [{ label: 'Settings', to: '/settings', icon: 'i-lucide-settings', account: true as const }])
+  ]
+  const control: AccountControl | null = f.viewer === 'local' ? 'local' : f.viewer === 'account' ? 'account' : f.mode === 'public' ? 'sign-in' : null
+  return {
+    main,
+    foot: [HELP_LINK, ...navLinks(extra.foot).map(withIcon)],
+    control,
+    signIn: loginPath({ next: isExplorePath(f.path) ? f.path.split('#')[0]! : null }),
+    search: !guest
+  }
 }
