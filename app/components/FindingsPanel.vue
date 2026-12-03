@@ -2,7 +2,7 @@
 // The live check: runCheck on every board change, grouped like the CLI. Clicking a finding
 // highlights its holes on both sides (click it again to clear). Ends with the advisory.
 import type { BoardFile } from '~core/schema'
-import { runCheck, type CheckResult, type Finding } from '~core/check'
+import { noNetsNote, proposedCuts, runCheck, type CheckResult, type Finding } from '~core/check'
 import { ADVISORY, groupFindings, statsLine } from '~~/cli/format'
 import { lockedAttrs } from '~/utils/boardView'
 
@@ -21,6 +21,13 @@ const selected = defineModel<Finding | null>('selected', { default: null })
 
 const check = computed(() => props.check ?? runCheck(props.board))
 const groups = computed(() => groupFindings(check.value.findings))
+/** Parts but no nets (a board built by hand): what the check could not look at. */
+const noNets = computed(() => noNetsNote(props.board))
+/** "Cut at …" cuts the middle of the proposed holes (the page does the same with the finding). */
+const cutAt = (f: Finding) => {
+  const hs = proposedCuts(f)
+  return hs[Math.floor((hs.length - 1) / 2)]
+}
 const byTag = (tag: string) => groups.value.find(g => g.tag === tag)?.findings ?? []
 
 const CAUTIONS = [
@@ -70,6 +77,14 @@ watch(check, (c) => {
     </h2>
     <p class="mb-3 font-mono text-xs text-muted">
       {{ statsLine(check.stats) }}
+    </p>
+
+    <p
+      v-if="noNets"
+      class="mb-3 rounded border border-warning/40 bg-warning/10 p-2 text-xs"
+      role="note"
+    >
+      {{ noNets }}
     </p>
 
     <section
@@ -134,12 +149,12 @@ watch(check, (c) => {
               @click="locked || emit('add-joint', f)"
             />
             <UButton
-              v-if="f.rule === 'cutProposal' && f.holes.length && f.message.includes('Cut at')"
+              v-if="cutAt(f)"
               class="mt-0.5"
               size="xs"
               variant="soft"
               icon="i-lucide-scissors"
-              :label="`Cut at ${f.holes[Math.floor((f.holes.length - 1) / 2)]}`"
+              :label="`Cut at ${cutAt(f)}`"
               v-bind="lockedAttrs(locked, undefined, lockedTitle)"
               @click="locked || emit('add-cut', f)"
             />
@@ -152,7 +167,7 @@ watch(check, (c) => {
       v-if="!sections.length"
       class="text-xs text-muted"
     >
-      No findings.
+      {{ noNets ? 'No findings from what could be checked.' : 'No findings.' }}
     </p>
     <p class="mt-3 border-t border-default pt-2 text-xs font-medium">
       {{ ADVISORY }}

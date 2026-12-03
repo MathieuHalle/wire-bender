@@ -9,7 +9,9 @@ import { buildContext, type Finding, type Severity } from './check/context'
 import { netRules } from './check/nets'
 import { placementRules } from './check/placement'
 import { spacingRules } from './check/spacing'
-import { cutRules } from './check/cuts'
+import { cutRules, joinedPinRules } from './check/cuts'
+
+export { proposedCuts } from './check/cuts'
 
 export type { AdjacencyLevel, Finding, RuleId, Severity } from './check/context'
 
@@ -32,9 +34,22 @@ function compareHoleNames(a: string | undefined, b: string | undefined): number 
   }
 }
 
+/**
+ * What to say beside the findings of a board that has parts but not one pin on a net: the check
+ * compares the wiring with the nets, so there it only looked at where things sit. Null otherwise.
+ * (The editor has no way to type a net yet: they come with the board, from the API, an assistant
+ * or an imported file. The text says so; change it when that changes.)
+ */
+export function noNetsNote(board: BoardFile): string | null {
+  if (!board.parts.length || board.parts.some(p => Object.values(p.pins).some(n => n !== null))) return null
+  return 'No pin on this board has a net, so the check could only look at placement, spacing and strips. '
+    + 'It cannot tell which pins should be connected, so it reports no missing connection and no short between nets. '
+    + 'The editor cannot give a pin a net yet: nets come with a board written by an assistant, through the API or in an imported file.'
+}
+
 export function runCheck(board: BoardFile): CheckResult {
   const ctx = buildContext(board)
-  const findings = [...netRules(ctx), ...placementRules(ctx), ...spacingRules(ctx), ...cutRules(ctx)]
+  const findings = [...netRules(ctx), ...placementRules(ctx), ...spacingRules(ctx), ...cutRules(ctx), ...joinedPinRules(ctx)]
   findings.sort((a, b) =>
     SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity)
     || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0)
