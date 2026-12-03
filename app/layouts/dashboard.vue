@@ -5,6 +5,7 @@
 // entries and a sign-in link. An app that extends this one adds entries in its app config
 // (`wirebender.nav`, app/app.config.ts).
 import type { NavigationMenuItem } from '@nuxt/ui'
+import { statedViewer } from '#shared/dashboard'
 import { menuUser, showsExplore, sidebarNav, viewerNow, type SidebarEntry } from '~/utils/nav'
 
 const { me, load } = useMe()
@@ -16,6 +17,14 @@ const serverMode = useServerMode()
 const serverViewer = useServerViewer()
 const serverExplore = useServerExplore()
 const appConfig = useAppConfig()
+// Who the server draws this page for goes into the payload here and nowhere else: only pages
+// in this layout differ by viewer, and they leave with `Vary: Cookie` and a private cache
+// header (server/middleware/access.ts for the account's pages, explore.ts for the browse pages).
+if (import.meta.server) {
+  const context = useRequestEvent()?.context
+  const mode = context?.mode
+  serverViewer.value = mode === 'local' || mode === 'public' ? statedViewer(mode, context?.who as { kind: string, token?: unknown } | undefined) : 'guest'
+}
 
 const viewer = computed(() => viewerNow(me.value, serverViewer.value))
 // The sidebar's width and collapsed state are remembered in a cookie, for a person of this

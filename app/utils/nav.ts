@@ -1,6 +1,6 @@
 // Navigation rules for the dashboard: which board lists and settings tabs each mode shows,
 // where `/` sends you, and the wording of sign-in errors. Pure: no Vue.
-import { SIGN_IN_FIRST, dashboardPage, dashboardTarget, isDashboardPath, isExplorePath, loginPath, type Asker, type Viewer } from '#shared/dashboard'
+import { SIGN_IN_FIRST, dashboardPage, dashboardTarget, isDashboardPath, isExplorePath, loginPath, normalPath, type Asker, type Viewer } from '#shared/dashboard'
 import type { Me } from '../composables/useMe'
 
 export type BoardList = 'mine' | 'shared' | 'trash'
@@ -289,6 +289,18 @@ export const HELP_LINK = { label: 'Help & docs', to: 'https://github.com/WireBen
 const withIcon = (l: NavLink): SidebarEntry => ({ ...l, icon: l.icon ?? (l.external ? 'i-lucide-external-link' : 'i-lucide-file-text') })
 
 /**
+ * The way back to a browse page after signing in, or null for any other page: its normal
+ * path (shared/dashboard.ts `normalPath`, the dashboard rule's own: `/Explore/` is
+ * `/explore`), which is the spelling the sign-in page accepts (returnPath), with the query
+ * (the filter and the page) as written and no fragment.
+ */
+export function exploreReturn(path: string): string | null {
+  if (!isExplorePath(path)) return null
+  const query = path.split('#')[0]!.split('?').slice(1).join('?')
+  return `${normalPath(path)}${query ? `?${query}` : ''}`
+}
+
+/**
  * What the sidebar holds, for who is looking.
  * - A guest (nobody signed in; also a suspended account, one waiting for its deletion, a
  *   session whose account is gone, and anyone the app could not identify): only public
@@ -314,7 +326,7 @@ export function sidebarNav(f: SidebarFacts): Sidebar {
     main,
     foot: [HELP_LINK, ...navLinks(extra.foot).map(withIcon)],
     control,
-    signIn: loginPath({ next: isExplorePath(f.path) ? f.path.split('#')[0]! : null }),
+    signIn: loginPath({ next: exploreReturn(f.path) }),
     search: !guest
   }
 }

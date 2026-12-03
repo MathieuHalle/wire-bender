@@ -8,7 +8,7 @@
 // key derived from `NUXT_APP_SECRET`). Without a build, or with one older than the sources,
 // it is skipped and says so. CI builds before it runs the tests (.github/workflows/ci.yml).
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import os from 'node:os'
@@ -107,6 +107,19 @@ const anchor = (p: Page, href: string) => [...p.html.matchAll(/<a\b[^>]*>/g)].ma
 
 const ACCOUNT_LINKS = ['/boards', '/boards/shared', '/boards/trash', '/settings']
 const accountLinks = (p: Page) => p.hrefs.filter(h => /^\/(boards|settings)(\/|\?|$)/.test(h))
+
+/** How many `<h1>` a page has. */
+const h1s = (p: Page) => [...p.html.matchAll(/<h1\b/g)].length
+
+// Without a fresh build nothing below can run. Under CI that is an error (the workflow
+// builds first: a skip there would pass with nothing checked); elsewhere it is skipped, and says why.
+describe.runIf(why !== null)('the browse pages as the server renders them: the build', () => {
+  it(`is there and newer than the sources, or the rendered pages are not checked: ${why}`, () => {
+    if (process.env.CI) expect.fail(`tests/server/exploreRender.test.ts cannot run: ${why}`)
+    // Straight to the terminal: the test runner keeps a passing test's console output to itself.
+    writeSync(2, `\n[exploreRender] the rendered pages were NOT checked: ${why}\n`)
+  })
+})
 
 describe.skipIf(why !== null)(`the browse pages as the server renders them${why ? ` (skipped: ${why})` : ''}`, () => {
   let dir: string
@@ -294,6 +307,59 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
     expect(anchor(mine, '/explore')).not.toContain('aria-current')
   })
 
+  it('one <h1> a page, the listing\'s own; the navbar\'s name is not a heading', async () => {
+    for (const [url, heading] of [['/explore', 'Explore boards'], ['/explore/tag/audio', 'Boards tagged audio'], ['/explore/tag/nobody-uses-this', 'Page not found']] as const) {
+      for (const cookie of [undefined, cookies.ada]) {
+        const p = await get(on, url, cookie)
+        expect(h1s(p), url).toBe(1)
+        expect(p.html.match(/<h1\b[^>]*>([^<]*)</)![1]!.trim(), url).toBe(heading)
+        expect(p.html, url).toContain('>Explore</span>')
+      }
+    }
+  })
+
+  it('a guest who wrote the address another way still comes back to the page after signing in', async () => {
+    const slash = await get(on, '/explore/')
+    expect(slash.status).toBe(200)
+    expect(slash.hrefs).toContain('/login?next=%2Fexplore')
+    // A spelling the server's own check does not read as the page is sent to the page's one
+    // address, for everyone alike: never drawn (in a frame that differs by viewer) undecided.
+    for (const [url, to] of [['/Explore', '/explore'], ['/EXPLORE?type=stripboard', '/explore?type=stripboard'], ['/Explore/Tag/audio', '/explore/tag/audio']] as const) {
+      for (const cookie of [undefined, cookies.ada]) {
+        const p = await get(on, url, cookie)
+        expect(p.status, url).toBe(301)
+        expect(p.headers.get('location'), url).toBe(to)
+      }
+    }
+  })
+
+  // Review of pull request 14: the viewer was stated in every page's payload, so pages that
+  // are public and were the same for everyone differed by session, with no cache headers.
+  it('a public page is byte for byte the same for a guest and a signed-in person; a page that differs says so to caches', async () => {
+    const board = links['Render Fuzz']!
+    const same = ['/', '/login', board, '/logout', '/setup', '/Explore', '/explore/nothing', '/no-such-page']
+    const differs = ['/explore', '/explore/tag/audio', '/explore/tag/nobody-uses-this', '/boards', '/boards/trash', '/settings/account']
+    const seen: string[] = []
+    for (const url of [...same, ...differs]) {
+      const guest = await get(on, url)
+      // The owner of the board, and someone who is not.
+      for (const who of ['ada', 'admin'] as const) {
+        const account = await get(on, url, cookies[who])
+        if (guest.html === account.html && guest.status === account.status) continue
+        seen.push(url)
+        for (const p of [guest, account]) {
+          expect(p.headers.get('vary') ?? '', `${url} (${who})`).toMatch(/\bcookie\b/i)
+          expect(p.headers.get('cache-control') ?? '', `${url} (${who})`).toMatch(/\b(private|no-store)\b/)
+        }
+      }
+      // Nothing but a dashboard-layout page says who it was drawn for.
+      if (same.includes(url)) expect(guest.html, url).not.toContain('server-viewer')
+    }
+    expect([...new Set(seen)]).toEqual(differs)
+    // Twice the same guest fetch is the same page: the comparison above compares viewers, not requests.
+    expect((await get(on, '/explore')).html).toBe((await get(on, '/explore')).html)
+  })
+
   it('with the browse page off: 404 for both, and no entry in either sidebar', async () => {
     await stop(on)
     const off = await start(dir, { WIREBENDER_MODE: 'public', WIREBENDER_EXPLORE: 'off' })
@@ -301,6 +367,8 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
       for (const url of ['/explore', '/explore/tag/audio']) {
         const guest = await get(off, url)
         expect(guest.status, url).toBe(404)
+        expect(h1s(guest), url).toBe(1)
+        expect(guest.html, url).not.toContain('>Explore<')
         expect(guest.html, url).toContain('noindex')
         expect(guest.html, url).not.toContain('Render Fuzz')
         expect(guest.hrefs.filter(h => h.startsWith('/explore')), url).toEqual([])
@@ -327,6 +395,9 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
       expect(p.status).toBe(404)
       expect(p.html).toContain('data-viewer="local"')
       expect(p.hrefs.filter(h => h.startsWith('/explore'))).toEqual([])
+      // Nothing in the frame names a page local mode does not have.
+      expect(h1s(p)).toBe(1)
+      expect(p.html).not.toContain('>Explore<')
       const mine = await get(local, '/boards')
       expect(mine.status).toBe(200)
       expect(accountLinks(mine)).toEqual(['/boards', '/boards/trash', '/settings'])

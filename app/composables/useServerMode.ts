@@ -14,7 +14,7 @@ export function useServerMode() {
  * Who the server drew the page for (shared/dashboard.ts `statedViewer`), from the session it
  * read before rendering: the sidebar in the first HTML is that person's or a guest's, and
  * the browser hydrates the same one before `/api/me` loads. Null only if no page of this
- * server was rendered for this tab.
+ server was rendered for this tab.
  */
 export function useServerViewer() {
   return useState<Viewer | null>('server-viewer', () => null)

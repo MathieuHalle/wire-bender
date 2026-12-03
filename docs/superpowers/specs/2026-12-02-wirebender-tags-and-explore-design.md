@@ -396,10 +396,11 @@ the access rule and the database are as they were (no migration).
   these included.
 
 **Decided on the server.** `server/middleware/access.ts` already reads the session for every
-request and leaves who is asking on it. The page's payload now carries three things the
-server states with every page it renders (`app/plugins/serverMode.ts`): its mode (as
-before), who it drew the page for (`statedViewer`, `shared/dashboard.ts`: `account`, `guest`
-or `local`) and whether it has the browse page. The layout draws the sidebar from those
+request and leaves who is asking on it. With every page it renders the server states, in the
+page's payload, what is the same for everyone (`app/plugins/serverMode.ts`): its mode (as
+before) and whether it has the browse page. Who it drew the page for (`statedViewer`,
+`shared/dashboard.ts`: `account`, `guest` or `local`) is stated by the dashboard layout
+alone, so only pages in that layout differ by viewer. The layout draws the sidebar from those
 during server rendering and again, identically, when the browser takes over; `/api/me` is
 still read only in the browser, after that, and from then on it decides (so signing out in
 the tab turns the sidebar into a guest's). The guest's HTML holds the whole listing and the
@@ -496,3 +497,30 @@ app's own entries, so they are `<a href>` in the server's HTML.
   appear once `/api/me` has loaded, as before; their route is tested in the admin tests).
   A configured entry was not rendered by a real extending app here: the model and the
   layout's mapping of it are tested, and "Help & docs" is rendered through the same path.
+
+### Review of pull request 14 (2026-12-03)
+
+- **Only a page in the dashboard layout differs by viewer.** The first version stated the
+  viewer in every page's payload, so `/`, the sign-in page and a board's page, the same for
+  everyone until then and sent without cache headers, differed by session. The viewer is
+  now stated by the layout (`app/layouts/dashboard.vue`) and by nothing else; those pages
+  are byte for byte the same for a guest and a signed-in person again, as is any page of an
+  extending app outside the layout. A tab that began on such a page and follows a link to a
+  browse page draws a guest's sidebar until `/api/me` has loaded.
+- **Every answer that differs by viewer says so.** The account's own pages (`/boards…`,
+  `/settings…`) now leave with `Cache-Control: private, no-store` and `Vary: Cookie`
+  (`server/middleware/access.ts`; they sent neither), and a guest's redirect from them
+  gains `Vary: Cookie` beside its `no-store`. The rule's list of pages is unchanged.
+- **One `<h1>` a page**: the listing's own. The navbar's "Explore" is plain text, and is
+  absent on a server without the browse page (local mode's 404 names nothing).
+- **The way back from signing in is the page's normal path** (`exploreReturn`): `/Explore`
+  comes back as `/explore`, which the sign-in page accepts.
+- **The render test fails under `CI` without a fresh build**; elsewhere it skips and prints why.
+- The render test now also holds: `/`, `/login`, `/logout`, `/setup` and a public board's
+  page are byte for byte the same for a guest, the board's owner and another account; every
+  page whose body differs carries `Vary: Cookie` and `private` or `no-store`.
+- **Another spelling of a browse page goes to its one address** (`/Explore`, `/EXPLORE/Tag/fuzz`:
+  `301`, the same for everyone; Claude's call). Found while fixing the above: the server's
+  check read only the address as written, the router took the other spellings too, and the
+  page was drawn as "Page not found" with status 200 and no cache headers, now in a frame
+  that differs by viewer. What the router reads as no page (`/explore/other`) is still its.

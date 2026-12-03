@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Me } from '../../app/composables/useMe'
 import { returnEntry, returnPath } from '../../app/utils/boardView'
-import { MAX_NAV_LINKS, SIGN_IN_ERRORS, WAIT, accountControl, apiRefusalTarget, askerOf, boardLists, dashboardStep, homeStep, homeTarget, listFailureTarget, menuUser, needsLogin, pendingDeletionTarget, sessionOverTarget, settingsTabs, navLinks, showsExplore, sidebarNav, signInError, suspendedContact, viewerNow, type SidebarEntry } from '../../app/utils/nav'
+import { MAX_NAV_LINKS, SIGN_IN_ERRORS, WAIT, accountControl, exploreReturn, apiRefusalTarget, askerOf, boardLists, dashboardStep, homeStep, homeTarget, listFailureTarget, menuUser, needsLogin, pendingDeletionTarget, sessionOverTarget, settingsTabs, navLinks, showsExplore, sidebarNav, signInError, suspendedContact, viewerNow, type SidebarEntry } from '../../app/utils/nav'
 
 const local: Me = { mode: 'local', user: null, providers: [] }
 const anon: Me = { mode: 'public', user: null, providers: ['github'] }
@@ -205,6 +205,27 @@ describe('navigation rules', () => {
 // One frame for everyone on the browse pages (2026-12-03): the sidebar is a person's or a guest's.
 describe('the sidebar, by who is looking', () => {
   const facts = { mode: 'public' as const, explore: true, path: '/boards', extra: undefined }
+
+  // Review of pull request 14: `/Explore` gave `next=/Explore`, which the sign-in page refuses.
+  it('the way back from signing in is the page\'s normal path, which the sign-in page accepts', () => {
+    const cases: [string, string][] = [
+      ['/Explore', '/explore'],
+      ['/explore/', '/explore'],
+      ['//EXPLORE//', '/explore'],
+      ['/%65xplore', '/explore'],
+      ['/Explore/Tag/fuzz/', '/explore/tag/fuzz'],
+      ['/EXPLORE?type=stripboard&page=2', '/explore?type=stripboard&page=2'],
+      ['/explore/tag/fuzz/?page=2#top', '/explore/tag/fuzz?page=2']
+    ]
+    for (const [path, back] of cases) {
+      expect(exploreReturn(path), path).toBe(back)
+      expect(sidebarNav({ ...facts, viewer: 'guest', path }).signIn, path).toBe(`/login?next=${encodeURIComponent(back)}`)
+      expect(returnPath(returnEntry(back, 1000), 1000), path).toBe(back)
+    }
+    for (const path of ['/', '/boards', '/explorer', '/b/explore']) expect(exploreReturn(path), path).toBeNull()
+    // A query the sign-in page would not take back is refused there, not here: the board list after signing in.
+    expect(returnPath(returnEntry(exploreReturn('/explore?next=//evil.example')!, 1000), 1000)).toBeNull()
+  })
   const flat = (entries: SidebarEntry[]): SidebarEntry[] => entries.flatMap(e => [e, ...flat(e.children ?? [])])
   const labels = (entries: SidebarEntry[]) => flat(entries).map(e => e.label)
   const EXTRA = {

@@ -216,7 +216,18 @@ describe('who a browse page is drawn for, and what may keep it', () => {
   })
 
   it('the browse pages are not dashboard pages: a guest is never sent to sign in from them', async () => {
-    for (const url of ['/explore', '/Explore', '/explore/tag/fuzz']) expect((await ask(event(url, {}))).stopped, url).toBeUndefined()
+    for (const url of ['/explore', '/explore/', '/explore/tag/fuzz']) expect((await ask(event(url, {}))).stopped, url).toBeUndefined()
+    // Another spelling goes to the page's one address, the same for a guest and an account.
+    session = { user: { id: newUser() } }
+    for (const [url, to] of [['/Explore', '/explore'], ['/EXPLORE/Tag/fuzz?page=2', '/explore/tag/fuzz?page=2']] as const) {
+      for (const e of [event(url, {}), event(url)]) {
+        expect((await ask(e)).stopped, url).toEqual({ redirect: to, status: 301 })
+        expect(e.context.explore, url).toBeUndefined()
+      }
+    }
+    // What the router reads as no page is left to it.
+    for (const url of ['/explore/other', '/Explore/tag/a/b', '/explorer']) expect((await ask(event(url, {}))).stopped, url).toBeUndefined()
+    session = {}
     for (const url of ['/boards', '/settings/account']) expect((await ask(event(url, {}))).stopped, url).toEqual({ redirect: `/login?next=${encodeURIComponent(url)}`, status: 302 })
   })
 

@@ -1,4 +1,4 @@
-import { statedViewer } from '#shared/dashboard'
+import { normalPath, statedViewer } from '#shared/dashboard'
 import { useDb } from '../db'
 import { explore, exploreAsk, explorePageTag } from '../utils/explore'
 import { exploreOn, reportEmail } from '../utils/exploreSettings'
@@ -26,7 +26,16 @@ export default defineEventHandler((event) => {
   // Stated with every page rendered (app/plugins/serverMode.ts): the sidebar's entry is in the first HTML.
   event.context.exploreOn = on
   const tag = explorePageTag(event.method, event.path)
-  if (tag === null) return
+  if (tag === null) {
+    // Another spelling of a browse page (`/Explore`, `//explore/tag/fuzz`): the app's router
+    // would draw the page for it, in a frame that differs by viewer, with nothing decided
+    // here. It is sent to the page's one address instead, the same answer for everyone.
+    const [written, ...query] = event.path.split('?')
+    const normal = normalPath(written!)
+    const to = `${encodeURI(normal)}${query.length ? `?${query.join('?')}` : ''}`
+    if (normal !== written && explorePageTag(event.method, to) !== null) return sendRedirect(event, to, 301)
+    return
+  }
   const base = publicBase()
   const asked = on && base !== null ? exploreAsk(tag === '' ? null : tag, getQuery(event)) : null
   if (asked && !asked.ok && asked.redirect) return sendRedirect(event, asked.redirect, 301)

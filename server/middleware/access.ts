@@ -1,5 +1,5 @@
 import type { H3Event } from 'h3'
-import { SIGN_IN_FIRST, dashboardTarget } from '#shared/dashboard'
+import { SIGN_IN_FIRST, dashboardTarget, isDashboardPath } from '#shared/dashboard'
 import { TOKEN_REFUSED, gate, legacyRedirect, ownErrorRender, publicGate, refusal, tokenRefusal } from '../utils/access'
 import { cookieSecure, enforceCookieSecure, type CookieRes } from '../utils/cookieSecure'
 import { mcpChallengeFor } from '../utils/mcpHttp'
@@ -75,10 +75,20 @@ async function signedIn(event: H3Event) {
   const g = publicGate(event.method, event.path, s.who.kind === 'user', s.pendingDeletion)
   if (g === 'pass') {
     if (event.method !== 'GET' && event.method !== 'HEAD') return
-    const to = dashboardTarget(event.path.split('?')[0]!, { mode: 'public', user: s.who.kind === 'user' ? { isAdmin: s.who.isAdmin } : null, ended: s.ended })
-    if (!to) return
+    const page = event.path.split('?')[0]!
+    const to = dashboardTarget(page, { mode: 'public', user: s.who.kind === 'user' ? { isAdmin: s.who.isAdmin } : null, ended: s.ended })
+    if (!to) {
+      // A dashboard page shown to its account: the page is that person's (the sidebar the
+      // server draws, and who it says it drew it for), so nothing keeps it for anyone else.
+      if (isDashboardPath(page)) {
+        setResponseHeader(event, 'cache-control', 'private, no-store')
+        setResponseHeader(event, 'vary', 'Cookie')
+      }
+      return
+    }
     // Who is signed in decides this answer: no cache may hand it to another browser.
     setResponseHeader(event, 'cache-control', 'no-store')
+    setResponseHeader(event, 'vary', 'Cookie')
     return sendRedirect(event, to, 302)
   }
   if (g === 'account') return sendRedirect(event, '/account/deleted', 302)
