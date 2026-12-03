@@ -10,6 +10,7 @@ import { tokenRefusal } from '../../server/utils/access'
 import { signIn } from '../../server/utils/accounts'
 import { access, resetUnlocks, unlockLink, withUnlocked } from '../../server/utils/boardAccess'
 import { createBoard, getBoardRow } from '../../server/utils/boards'
+import { trashBoard } from '../../server/utils/lifecycle'
 import { openRoom, type PeerLink } from '../../server/utils/rooms'
 import { PREMIUM_NEEDED, getSharing, getSharingPassword, patchSharing, regenerateLink } from '../../server/utils/sharing'
 import type { Who } from '../../server/utils/who'
@@ -238,6 +239,92 @@ describe('PATCH sharing', () => {
     expect(access(db, bob, b.linkId, list)).toMatchObject({ ok: true })
     expect((await patch(pam, b.id, { password: null })).status).toBe(200)
     expect(access(db, bob, b.linkId, [])).toMatchObject({ ok: true })
+  })
+})
+
+// Two-account browser test, 2026-12-03, "Not tested": the owner changes who may open the
+// board while a visitor has it open. The visitor's live connection ends at once (4403), and
+// what the visitor's page reads when it asks again (app/composables/useLiveBoard.ts reads the
+// role before every reconnect) is the new answer: nothing, a password prompt, or the new role.
+describe('a visitor has the board open when its owner changes who may open it', () => {
+  const CLOSED = [{ code: 4403, reason: 'access changed' }]
+
+  /** A premium owner's board on `visibility`, with the owner (by board id) and a signed-in visitor (by the link) in its room. */
+  function open(visibility: 'view' | 'edit') {
+    const pam = user('Pam', true)
+    const bob = user('Bob')
+    const b = board(pam.userId, { visibility })
+    const owner = joinPeer(b.id, 'owner', false, 'owner')
+    const visitor = joinPeer(b.id, 'visitor', true, visibility)
+    const room = openRoom(db, b.id)!
+    /** The visitor is out of the room, the owner is not; a late message of the visitor's is refused. */
+    const gone = () => {
+      expect(visitor).toEqual(CLOSED)
+      expect(owner).toEqual([])
+      expect(room.peerAccess('visitor')).toBeNull()
+      expect(room.peerAccess('owner')).toEqual({ role: 'owner', viaLink: false })
+      expect(room.receive('visitor', 'visitor', new Uint8Array([0, 0]))).toMatchObject({ ok: false })
+    }
+    return { pam, bob, b, owner, visitor, room, gone }
+  }
+
+  it('to Private: the connection ends at once and the link is the 404 of an unknown one', async () => {
+    for (const from of ['view', 'edit'] as const) {
+      const { pam, bob, b, room, gone } = open(from)
+      expect((await patch(pam, b.id, { visibility: 'private' })).status).toBe(200)
+      gone()
+      expect(access(db, bob, b.linkId, [])).toEqual({ ok: false, status: 404 })
+      expect(access(db, { kind: 'anonymous' }, b.linkId, [])).toEqual({ ok: false, status: 404 })
+      expect(access(db, pam, b.id, [])).toMatchObject({ ok: true, role: 'owner' })
+      room.leave('owner')
+    }
+  })
+
+  it('a password added: the connection ends at once and the link asks for the password', async () => {
+    const { pam, bob, b, room, gone } = open('view')
+    expect((await patch(pam, b.id, { password: 'secret' })).status).toBe(200)
+    gone()
+    expect(access(db, bob, b.linkId, [])).toEqual({ ok: false, status: 401 })
+    // With the password the visitor is back, by a new connection.
+    const r = await unlockLink(db, b.linkId, 'secret', '203.0.113.9', verify)
+    if (r.status !== 200 || !r.entry) throw new Error('unlock failed')
+    expect(access(db, bob, b.linkId, withUnlocked([], r.entry))).toMatchObject({ ok: true, role: 'view', viaLink: true })
+    room.leave('owner')
+  })
+
+  it('moved to the trash: the connection ends at once and the link is a 404', () => {
+    const { pam, bob, b, room, gone } = open('edit')
+    expect(trashBoard(db, { key: b.id, who: pam }).status).toBe(200)
+    gone()
+    expect(access(db, bob, b.linkId, [])).toEqual({ ok: false, status: 404 })
+    room.leave('owner')
+  })
+
+  it('View to Edit and back: each change ends the connection, and the next one has the new role', async () => {
+    const { pam, bob, b, owner, visitor, room } = open('view')
+    expect(access(db, bob, b.linkId, [])).toMatchObject({ ok: true, role: 'view' })
+
+    expect((await patch(pam, b.id, { visibility: 'edit' })).status).toBe(200)
+    expect(visitor).toEqual(CLOSED)
+    expect(room.peerAccess('visitor')).toBeNull()
+    expect(access(db, bob, b.linkId, [])).toMatchObject({ ok: true, role: 'edit', signInToEdit: false })
+    // Signed out, the same link still only views, and says a sign-in would edit.
+    expect(access(db, { kind: 'anonymous' }, b.linkId, [])).toMatchObject({ ok: true, role: 'view', signInToEdit: true })
+
+    // The visitor's page connects again with the role it read.
+    const again = joinPeer(b.id, 'visitor-2', true, 'edit')
+    expect(room.peerAccess('visitor-2')).toEqual({ role: 'edit', viaLink: true })
+    expect((await patch(pam, b.id, { visibility: 'view' })).status).toBe(200)
+    expect(again).toEqual(CLOSED)
+    expect(room.peerAccess('visitor-2')).toBeNull()
+    expect(access(db, bob, b.linkId, [])).toMatchObject({ ok: true, role: 'view', signInToEdit: false })
+    expect(owner).toEqual([])
+    // A change that changes nothing closes no one.
+    const third = joinPeer(b.id, 'visitor-3', true, 'view')
+    expect((await patch(pam, b.id, { visibility: 'view' })).status).toBe(200)
+    expect(third).toEqual([])
+    room.leave('visitor-3')
+    room.leave('owner')
   })
 })
 
