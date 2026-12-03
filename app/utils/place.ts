@@ -56,7 +56,7 @@ export function placePreview(board: BoardFile, choice: PlaceChoice | null, s: Pl
   return { result: addPart(board, part), ref, part }
 }
 
-/** The line under the canvas in the Place tool. */
+/** The line under the canvas in the Place tool. A two-lead part says which of its two clicks is next. */
 export function placeHint(choice: PlaceChoice | null, s: Placing, preview: PlacePreview | null, twoLead: boolean): string {
   if (!choice) return 'Place: pick a part in the Edit tab'
   const name = FOOTPRINTS[choice.footprint]?.name ?? choice.footprint
@@ -64,8 +64,31 @@ export function placeHint(choice: PlaceChoice | null, s: Placing, preview: Place
   const ref = preview?.ref ?? ''
   if (twoLead) {
     return s.leadA
-      ? `Placing ${ref} (${name}): click lead b, Esc to go back to lead a`
-      : `Placing ${ref} (${name}): click lead a, R to turn`
+      ? `Placing ${ref} (${name}): lead a is at ${holeName(s.leadA)}, click the hole for lead b to place (click 2 of 2), Esc to go back to lead a`
+      : `Placing ${ref} (${name}): click the hole for lead a (click 1 of 2, lead b comes next), R to turn`
   }
   return `Placing ${ref} (${name}): click to place, R to rotate, X to flip`
+}
+
+/**
+ * The picker's help under the chosen part: what placing it takes. A part with a fixed shape goes
+ * down with one click; a two-lead part (a resistor, an LED, a capacitor) takes one click per
+ * lead. On a touch screen (`coarse`) the copy does not follow a pointer: the first tap on a hole
+ * puts the copy there and the second, on the same hole, sets it down.
+ */
+export function placeHelp(twoLead: boolean, coarse = false): string {
+  if (twoLead) {
+    return coarse
+      ? 'Two leads, one after the other, on the top side: tap the hole for lead a, then tap it again (or "Lead a here"); then the same for lead b. Nothing is placed until lead b is set.'
+      : 'Two clicks on the top side: the hole for lead a, then the hole for lead b. Nothing is placed until the second click; Esc goes back to lead a.'
+  }
+  return coarse
+    ? 'Tap a hole on the top side to put the copy there, then tap it again (or "Place") to place it.'
+    : 'Move the pointer over the top side and click a hole to place it. R turns it, X flips it.'
+}
+
+/** Said when a two-lead part with only lead a set is given up (another tool, Esc, another part): nothing was placed. */
+export function abandonedNote(ref: string, leadA: Hole, how: 'tool' | 'esc' | 'choice'): string {
+  const why = `${ref} was not placed: lead a was set at ${holeName(leadA)}, lead b never was`
+  return how === 'esc' ? `${why}. Click the hole for lead a to start again.` : `${why}. A two-lead part takes two clicks.`
 }

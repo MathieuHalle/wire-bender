@@ -10,7 +10,7 @@ import { movePart, moveWire, moveWireEnd, pickAt, type Bend, type MoveResult, ty
 import { holeExists } from '~core/boardShape'
 import { addGridCutout, addMountingHole, addZone, removeFeatureAt, type FeatureEdit, type MountSize } from '~core/editFeatures'
 import { isStripboard } from '~core/strips'
-import { PLACING_START, placePreview, type PlaceChoice, type PlacePreview, type Placing } from '../utils/place'
+import { PLACING_START, abandonedNote, placePreview, type PlaceChoice, type PlacePreview, type Placing } from '../utils/place'
 import { FOOTPRINTS } from '~core/footprints'
 import { deletePart, editPart, type PartEdit, type PartFields } from '~core/placeParts'
 import type { Tool } from '~/utils/boardView'
@@ -382,9 +382,23 @@ export function createTools(deps: ToolDeps) {
     placing.value = { ...placing.value, flip: !placing.value.flip }
   }
 
-  /** Place tool, Esc: a two-lead part goes back to lead a; true when there was one to go back from. */
+  /**
+   * A two-lead part with lead a set and no lead b is being given up: says that nothing was
+   * placed (browser test, 2026-12-02: an LED was lost this way without a word). `choice` is the
+   * part it was (the watcher of a new choice passes the old one).
+   */
+  function sayAbandoned(how: 'tool' | 'esc' | 'choice', choice: PlaceChoice | null = placeChoice.value) {
+    const a = placing.value.leadA
+    const b = deps.board.value
+    if (!a || !b || !choice) return
+    const ref = placePreview(b, choice, { ...placing.value, target: a })?.ref
+    if (ref) deps.notify(abandonedNote(ref, a, how))
+  }
+
+  /** Place tool, Esc: a two-lead part goes back to lead a (and says nothing was placed); true when there was one to go back from. */
   function placeBack(): boolean {
     if (!placing.value.leadA) return false
+    sayAbandoned('esc')
     placing.value = { ...placing.value, leadA: null }
     return true
   }
@@ -524,11 +538,13 @@ export function createTools(deps: ToolDeps) {
     endDrawing()
     blockStart.value = null
     cancel()
+    sayAbandoned('tool')
     placing.value = { ...PLACING_START }
     selected.value = null
   }, { flush: 'sync' })
   // A new choice starts at its lead a, turned as the last one was.
-  watch(placeChoice, () => {
+  watch(placeChoice, (_now, before) => {
+    sayAbandoned('choice', before)
     placing.value = { ...placing.value, leadA: null, flip: false }
   }, { flush: 'sync' })
   // Undo, a reload or an outside edit can take the drawn trail away.
