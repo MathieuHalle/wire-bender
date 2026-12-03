@@ -191,20 +191,26 @@ describe('GET /api/me body', () => {
       limits: { boards: { count: 0, limit: null }, storage: null },
       providers: [],
       explore: false,
-      reportEmail: null
+      reportEmail: null,
+      contactEmail: null
     })
     // Local mode has no browse page and no public pages, whatever the settings say.
-    expect(meBody(db, 'local', local, [], { WIREBENDER_EXPLORE: 'on', WIREBENDER_REPORT_EMAIL: 'abuse@wb.example' })).toMatchObject({ explore: false, reportEmail: null })
+    expect(meBody(db, 'local', local, [], { WIREBENDER_EXPLORE: 'on', WIREBENDER_REPORT_EMAIL: 'abuse@wb.example', WIREBENDER_CONTACT_EMAIL: 'admin@wb.example' })).toMatchObject({ explore: false, reportEmail: null, contactEmail: null })
   })
 
   it('public mode: the signed-in user, or null, and the configured providers', () => {
     const a = userId(signIn(db, 'github', { id: '42', name: 'Ada' }))
     const signedIn = { who: { kind: 'user' as const, userId: a, author: 'Ada', isAdmin: false, isPremium: false }, account: null, pendingDeletion: false }
     expect(meBody(db, 'public', signedIn, ['github', 'google'])).toMatchObject({ mode: 'public', user: { id: a, name: 'Ada', providers: ['github'] }, providers: ['github', 'google'] })
-    expect(meBody(db, 'public', anonymous, ['google'], {})).toEqual({ mode: 'public', user: null, limits: null, providers: ['google'], explore: false, reportEmail: null })
+    expect(meBody(db, 'public', anonymous, ['google'], {})).toEqual({ mode: 'public', user: null, limits: null, providers: ['google'], explore: false, reportEmail: null, contactEmail: null })
     // The browse page and the report address are settings, both off by default.
     expect(meBody(db, 'public', anonymous, ['google'], { WIREBENDER_EXPLORE: 'on', WIREBENDER_REPORT_EMAIL: 'abuse@wb.example' }))
-      .toMatchObject({ explore: true, reportEmail: 'abuse@wb.example' })
+      .toMatchObject({ explore: true, reportEmail: 'abuse@wb.example', contactEmail: 'abuse@wb.example' })
+    // The contact address is its own setting; alone, it turns no report link on.
+    expect(meBody(db, 'public', anonymous, ['google'], { WIREBENDER_CONTACT_EMAIL: 'admin@wb.example' })).toMatchObject({ reportEmail: null, contactEmail: 'admin@wb.example' })
+    // A session that ended by suspension says so; nothing else carries the field.
+    expect(meBody(db, 'public', { ...anonymous, ended: 'suspended' }, ['google'], {})).toMatchObject({ user: null, ended: 'suspended' })
+    expect(meBody(db, 'public', anonymous, ['google'], {})).not.toHaveProperty('ended')
   })
 
   it('isOnlyAdmin is true for the one active admin only (R13)', () => {

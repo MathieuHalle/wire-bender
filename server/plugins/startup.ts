@@ -3,7 +3,7 @@ import { setupNotice } from '../utils/accounts'
 import { insecureCookieWarning } from '../utils/cookieSecure'
 import { schedulePurge } from '../utils/lifecycle'
 import { parseTrustProxy } from '../utils/clientAddress'
-import { exploreSetting, reportEmailSetting } from '../utils/exploreSettings'
+import { contactEmailSetting, exploreSetting, reportEmailSetting } from '../utils/exploreSettings'
 import { limitSettings } from '../utils/limits'
 import { checkMode, publicBase, startupSecretProblem } from '../utils/mode'
 import { previewMarkSetting } from '../utils/previewMark'
@@ -26,10 +26,11 @@ export default defineNitroPlugin((nitroApp) => {
     if (mode === 'public') limitSettings(process.env)
     // And a wrong WIREBENDER_PREVIEW_MARK. Local mode never draws the mark.
     if (mode === 'public') previewMarkSetting(process.env)
-    // And a wrong WIREBENDER_EXPLORE or WIREBENDER_REPORT_EMAIL. Local mode has neither a browse page nor public pages.
+    // And a wrong WIREBENDER_EXPLORE, WIREBENDER_REPORT_EMAIL or WIREBENDER_CONTACT_EMAIL. Local mode has neither a browse page nor public pages, nor accounts to write about.
     if (mode === 'public') {
       exploreSetting(process.env)
       reportEmailSetting(process.env)
+      contactEmailSetting(process.env)
     }
     useDb()
     const problem = startupSecretProblem(mode, useRuntimeConfig().appSecret, dataDir(), process.env)

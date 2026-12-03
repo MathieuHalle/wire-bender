@@ -20,7 +20,7 @@ import { EXPLORE_TTL_MS, FEATURED_MAX, MAX_KEPT, MAX_PAGE, PAGE_SIZE, explore, e
 import { deleteAccount, deleteBoardForGood, purge, trashBoard } from '../../server/utils/lifecycle'
 import { patchSharing, regenerateLink } from '../../server/utils/sharing'
 import { suggestTags, tagsOf, patchAdminBoard, tagUses, writeTags } from '../../server/utils/tags'
-import { exploreOn, exploreSetting, reportEmail, reportEmailSetting } from '../../server/utils/exploreSettings'
+import { contactEmailSetting, exploreOn, exploreSetting, reportEmail, reportEmailSetting } from '../../server/utils/exploreSettings'
 import { STALE_LISTING, backfillListing, listingFacts, resetListings } from '../../server/utils/listable'
 import { previewBoard, resetPreviews } from '../../server/utils/preview'
 import { rateClass } from '../../server/utils/rateLimit'
@@ -637,6 +637,19 @@ describe('report this board', () => {
     }
     expect(reportEmail({ WIREBENDER_MODE: 'public', WIREBENDER_REPORT_EMAIL: 'abuse@wb.example' })).toBe('abuse@wb.example')
     expect(reportEmail({ WIREBENDER_MODE: 'local', WIREBENDER_REPORT_EMAIL: 'abuse@wb.example' })).toBeNull()
+  })
+
+  it('WIREBENDER_CONTACT_EMAIL: the operator\'s address, else the report address; it never turns the report link on', () => {
+    expect(contactEmailSetting({})).toBeNull()
+    expect(contactEmailSetting({ WIREBENDER_CONTACT_EMAIL: ' admin@wb.example ' })).toBe('admin@wb.example')
+    expect(contactEmailSetting({ WIREBENDER_REPORT_EMAIL: 'abuse@wb.example' })).toBe('abuse@wb.example')
+    expect(contactEmailSetting({ WIREBENDER_CONTACT_EMAIL: 'admin@wb.example', WIREBENDER_REPORT_EMAIL: 'abuse@wb.example' })).toBe('admin@wb.example')
+    expect(reportEmailSetting({ WIREBENDER_CONTACT_EMAIL: 'admin@wb.example' })).toBeNull()
+    for (const bad of ['admin', 'admin@wb.example?cc=x@y.z', 'mailto:admin@wb.example']) {
+      expect(() => contactEmailSetting({ WIREBENDER_CONTACT_EMAIL: bad }), bad).toThrow('WIREBENDER_CONTACT_EMAIL must be an email address')
+    }
+    // A wrong report address stops the server here too, whichever is read first.
+    expect(() => contactEmailSetting({ WIREBENDER_REPORT_EMAIL: 'abuse' })).toThrow('WIREBENDER_REPORT_EMAIL must be an email address')
   })
 
   it('set: a public board page carries a mailto that names the page; unset: none; with or without the browse page', () => {
