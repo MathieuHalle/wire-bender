@@ -107,3 +107,26 @@ describe('a half-placed two-lead part given up is said, not dropped silently', (
     expect(fresh.notes).toEqual([])
   })
 })
+
+describe('the copy of the next part does not linger when the pointer leaves the top side', () => {
+  it('is put away, and comes back with the pointer', () => {
+    const { t, board } = tools()
+    t.placeChoice.value = { entry: 'dip', footprint: 'dip8' }
+    t.onPlaceHover('top', h('B2'))
+    t.onPlaceClick('top', { col: 2, row: 2 })
+    expect(board.value!.parts).toHaveLength(1)
+    // The next copy sits on the part just placed: "U2 would share hole B2 with U1".
+    expect(t.placeView.value?.result.reason).toMatch(/U2/)
+    t.onPlaceHover('top', null)
+    expect(t.placeView.value).toBeNull()
+    expect(placeHint(t.placeChoice.value, t.placing.value, t.placeView.value, false)).toMatch(/^Place .*: pick a hole on the top side$/)
+    t.onPlaceHover('top', h('F6'))
+    expect(t.placeView.value?.part).toMatchObject({ ref: 'U2', at: 'F6' })
+  })
+  it('a two-lead part with lead a set keeps its copy: it shows where lead a is', () => {
+    const { t } = halfPlaced()
+    t.onPlaceHover('top', null)
+    expect(t.placing.value.leadA).toEqual(h('B2'))
+    expect(t.placeView.value).not.toBeNull()
+  })
+})

@@ -363,9 +363,18 @@ export function createTools(deps: ToolDeps) {
     placing.value = { ...placing.value, leadA: null }
   }
 
-  /** Place tool: the pointer over a top hole moves the copy there. */
+  /**
+   * Place tool: the pointer over a top hole moves the copy there. Off the top side (`null`: over
+   * the side panel, the bottom, the canvas around the board) the copy is put away, so the outline
+   * of the next part does not stay where the last one went. A two-lead part with lead a set keeps
+   * its copy: it shows where lead a is.
+   */
   function onPlaceHover(side: Side, hole: Hole | null) {
-    if (tool.value !== 'place' || side !== 'top' || !hole || locked()) return
+    if (tool.value !== 'place' || side !== 'top' || locked()) return
+    if (!hole) {
+      if (placing.value.target && !placing.value.leadA) placing.value = { ...placing.value, target: null }
+      return
+    }
     const t = placing.value.target
     if (!t || t.col !== hole.col || t.row !== hole.row) placing.value = { ...placing.value, target: hole }
   }

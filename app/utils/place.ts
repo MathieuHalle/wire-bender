@@ -61,6 +61,8 @@ export function placeHint(choice: PlaceChoice | null, s: Placing, preview: Place
   if (!choice) return 'Place: pick a part in the Edit tab'
   const name = FOOTPRINTS[choice.footprint]?.name ?? choice.footprint
   if (preview?.result.reason) return s.leadA ? `${preview.result.reason} · Esc to go back to lead a` : preview.result.reason
+  // The copy is put away (the pointer is off the top side), or not out yet.
+  if (!s.target) return `Place ${name}: ${twoLead ? 'pick the hole for lead a on the top side' : 'pick a hole on the top side'}`
   const ref = preview?.ref ?? ''
   if (twoLead) {
     return s.leadA

@@ -28,6 +28,7 @@ import { boardHead, PREVIEW_HEIGHT, PREVIEW_WIDTH, type BoardPageInfo } from '#s
 import { explorePath, reportHref } from '#shared/explore'
 import { boardShell, hiddenTabs as hiddenTabsFor, isPlain } from '~/utils/boardShell'
 import { keysLine } from '~/utils/keys'
+import { sideTitle } from '~/utils/sideTitle'
 
 // `id` is the key the board was opened by: its board id (the owner) or its share link id
 // (everyone else, who never sees the board id).
@@ -443,7 +444,7 @@ const frames = computed(() => {
     return { w: box.w, h: box.h }
   }
   const at = sideFrames({ top: size('top'), bottom: size('bottom') }, bottomFlip.value)
-  return (topOnly.value ? ['top'] as const : ['top', 'bottom'] as const).map(s => ({ id: s, title: sideTitle(s), rect: at[s] }))
+  return (topOnly.value ? ['top'] as const : ['top', 'bottom'] as const).map(s => ({ id: s, ...sideTitle(s, bottomMirror.value), rect: at[s] }))
 })
 
 /** "Share": the owner's, in public mode only (local mode offers none). It opens the Sharing tab. */
@@ -556,9 +557,6 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
-const sideTitle = (s: Side) => (s === 'top'
-  ? 'Top (parts side)'
-  : `Bottom (solder side${mirrorBottom.value ? `, mirrored ${bottomFlip.value === 'tb' ? 'top↔bottom' : 'left↔right'}: seen from below` : ', seen through the board'})`)
 </script>
 
 <template>
