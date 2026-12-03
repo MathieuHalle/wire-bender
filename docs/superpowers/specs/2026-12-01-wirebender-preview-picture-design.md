@@ -26,6 +26,10 @@ wired with bare trails on the bottom shows no wiring at all.
 - **Labels**: every part's reference, and its value where it fits. A caption strip with the
   board's name and what it is (`Stripboard · 20 × 8 holes`). A parts list beside a board that
   leaves room for one.
+  *(Changed 2026-12-03, browser test with two accounts: the list holds the parts that have a
+  value, and is drawn only for two or more of them. A part with no value is on the board
+  already; one resistor without a value drew a second, stray `R1` in the margin. Without the
+  list the board is centred and its labels carry the values. Look version `v5`.)*
 - **The same picture on any machine**: one font file in the repository, loaded by the renderer;
   no system font is ever read.
 - **Framing**: a 2 × 2 board and a 5 × 7 cm one both fill the frame sensibly. Outline, cutouts

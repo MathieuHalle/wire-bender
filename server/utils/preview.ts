@@ -20,7 +20,7 @@ import { getBoard, getBoardRow } from './boards'
 import { previewMarkFor } from './previewMark'
 
 /** Part of every cache key and ETag: change it when the drawing changes. */
-const LOOK = 'v4'
+const LOOK = 'v5'
 const BACKGROUND = PREVIEW_BACKGROUND
 /** A board with more holes gets the plain picture: the route is open to anyone with the link. */
 export const MAX_PREVIEW_HOLES = 20_000

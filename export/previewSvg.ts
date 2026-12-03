@@ -38,6 +38,8 @@ const LIST_LINE = 30
 const LIST_MIN = 250
 const LIST_GAP = 40
 const LIST_COLUMN = 300
+/** The list is drawn for at least this many parts that have a value: one line beside a board reads as a stray label. */
+const LIST_MIN_ENTRIES = 2
 /** Part labels, px: never smaller than the first, never larger than the second. */
 const LABEL_MIN = 17
 const LABEL_MAX = 30
@@ -602,13 +604,16 @@ export function boardPreviewSvg(board: BoardFile, size: PreviewSize = { width: 1
   const areaH = size.height - CAPTION - 2 * MARGIN
   const scale = Math.min(areaW / ew, areaH / eh, MAX_PX_PER_MM)
 
-  // The parts list, when the board leaves room beside it.
+  // The parts list, when the board leaves room beside it and the list adds something: it
+  // holds the parts that have a value (a bare reference is on the board already), and is
+  // left out below LIST_MIN_ENTRIES of them. Without it the board is centred in the whole
+  // picture and its labels carry the values.
   const listed = [...boardParts].sort((x, y) => byRef.compare(x.ref, y.ref))
-    .map(x => ({ ref: printable(x.ref), value: printable(x.value ?? '') })).filter(x => x.ref)
+    .map(x => ({ ref: printable(x.ref), value: printable(x.value ?? '') })).filter(x => x.ref && x.value)
   const spare = areaW - ew * scale - LIST_GAP
   let list = ''
   let listW = 0
-  if (listed.length > 0 && spare >= LIST_MIN) {
+  if (listed.length >= LIST_MIN_ENTRIES && spare >= LIST_MIN) {
     const perCol = Math.floor(areaH / LIST_LINE)
     const cols = listed.length > perCol && spare >= 2 * LIST_MIN + LIST_GAP / 2 ? 2 : 1
     const colW = Math.min((spare - (cols - 1) * (LIST_GAP / 2)) / cols, LIST_COLUMN)

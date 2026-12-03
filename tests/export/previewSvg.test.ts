@@ -162,6 +162,44 @@ describe('the preview drawing', () => {
     expect(texts(list)).toEqual(['D1', 'LED red 5 mm', 'R1', '10k', 'U1', 'NE555 (bipolar 555 timer)'])
   })
 
+  it('no parts list unless it adds something: a part without a value is not listed, and one entry is no list', () => {
+    const tall = (parts: ReturnType<typeof part>[]) => boardPreviewSvg(mk({ name: 'Tall', board: { cols: 8, rows: 20 }, parts }))
+    const boardX = (svg: string) => Number(/<g transform="translate\(([-\d.]+)/.exec(svg)![1])
+    // Two-account browser test, 2026-12-03: one resistor with no value drew "R1" on the part and a second "R1" alone in the margin.
+    const one = tall([part('R1', 'axial', 'B2', { to: 'B6' })])
+    expect(one).not.toContain('data-list=')
+    expect(count(one, />R1</g)).toBe(1)
+    expect(label(one, 'R1')).toBe('R1')
+    // Bare references, however many: nothing the board does not say.
+    const bare = tall([part('R1', 'axial', 'B2', { to: 'B6' }), part('R2', 'axial', 'D2', { to: 'D6' }), part('R3', 'axial', 'F2', { to: 'F6' })])
+    expect(bare).not.toContain('data-list=')
+    // One value alone goes on the board, not in a one-line list.
+    const single = tall([part('R1', 'axial', 'B2', { to: 'B6', value: '10k' }), part('R2', 'axial', 'D2', { to: 'D6' })])
+    expect(single).not.toContain('data-list=')
+    expect(label(single, 'R1')).toBe('R1 10k')
+    // Two values: the list, with those two; the part without a value is on the board only.
+    const two = tall([part('R1', 'axial', 'B2', { to: 'B6', value: '10k' }), part('R2', 'axial', 'D2', { to: 'D6' }), part('R3', 'axial', 'F2', { to: 'F6', value: '4k7' })])
+    expect(texts(/<g data-list="parts"[^>]*>(.*?)<\/g>/.exec(two)![1]!)).toEqual(['R1', '10k', 'R3', '4k7'])
+    expect(label(two, 'R2')).toBe('R2')
+    // Without the list the board has the room: it sits in the middle, not pushed aside.
+    expect(boardX(one)).toBeGreaterThan(boardX(two))
+    expect(boardX(one)).toBe(boardX(tall([])))
+  })
+
+  it('the example boards keep their parts list: every part that has a value', () => {
+    for (const file of ['docs/format/examples/channel-board-2.wirebender.json', 'tests/fixtures/channel-board-2.json']) {
+      const board = JSON.parse(readFileSync(root(file), 'utf8')) as BoardFile
+      const list = texts(/<g data-list="parts"[^>]*>(.*?)<\/g>/.exec(boardPreviewSvg(board))?.[1] ?? '')
+      const valued = board.parts.filter(x => x.value)
+      expect(valued.length, file).toBeGreaterThan(20)
+      expect(list.length, file).toBe(2 * valued.length)
+      expect(list.slice(0, 2), file).toEqual(['DA1', 'Diode 1N4001'])
+    }
+    // The one-part example: its value is on the board, with no list of one line.
+    const minimal = boardPreviewSvg(JSON.parse(readFileSync(root('docs/format/examples/minimal.wirebender.json'), 'utf8')) as BoardFile)
+    expect(minimal).not.toContain('data-list=')
+  })
+
   it('the parts list says how many parts it has no room for', () => {
     const parts = Array.from({ length: 40 }, (_, i) => part(`R${i + 1}`, 'axial', `${String.fromCharCode(65 + (i % 20))}${i < 20 ? 1 : 6}`, { to: `${String.fromCharCode(65 + (i % 20))}${i < 20 ? 4 : 9}`, value: '1k' }))
     const svg = boardPreviewSvg(mk({ board: { cols: 10, rows: 22 }, parts }))
@@ -414,7 +452,8 @@ describe('a hostile board costs no more than a plain one', () => {
 
   it('a 40,000-character value in the parts list, and one of 80,000 spaces', () => {
     for (const value of ['k'.repeat(40_000), `${' '.repeat(80_000)}(`, `10k${' '.repeat(80_000)}`, '('.repeat(80_000)]) {
-      const board = mk({ board: { cols: 8, rows: 20 }, parts: [part('R1', 'axial', 'B2', { to: 'B6', value })] })
+      // Two plain values beside it, so the list is drawn whatever the hostile one reads as.
+      const board = mk({ board: { cols: 8, rows: 20 }, parts: [part('R1', 'axial', 'B2', { to: 'B6', value }), part('R2', 'axial', 'D2', { to: 'D6', value: '1k' }), part('R3', 'axial', 'F2', { to: 'F6', value: '1k' })] })
       const tall = timed(() => boardPreviewSvg(board))
       expect(tall.ms, value.slice(0, 5)).toBeLessThan(LIMIT)
       expect(tall.out).toContain('data-list=')
