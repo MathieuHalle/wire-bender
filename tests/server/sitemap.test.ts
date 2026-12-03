@@ -218,7 +218,8 @@ describe('the last change is the head revision, not the last time the board was 
     const room = openRoom(db, b.id)!
     room.join('peer-1', 'Visitor', { update: () => {}, awareness: () => {} }, { role: 'view', viaLink: true, authorId: null })
     room.leave('peer-1')
-    expect(getBoardRow(db, b.id)!.updatedAt).toBeGreaterThan(changed)
+    // Nothing changed, so nothing was written (since 2026-12-03: tests/server/lastSaved.test.ts).
+    expect(getBoardRow(db, b.id)!.updatedAt).toBe(changed)
     expect(sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now()))).toBe(before)
 
     // API calls that read, or open the room and change nothing: the check, the bench sheet, a refused write.
@@ -228,7 +229,7 @@ describe('the last change is the head revision, not the last time the board was 
     expect(api.benchBoard(db, req, undefined, 'lr', 'json').status).toBe(200)
     expect(api.putBoard(db, req, JSON.stringify({ board: fixture, baseRevision: 99 })).status).toBe(409)
     expect(getBoardRow(db, b.id)!.head).toBe(1)
-    expect(getBoardRow(db, b.id)!.updatedAt).toBeGreaterThan(changed)
+    expect(getBoardRow(db, b.id)!.updatedAt).toBe(changed)
     expect(sitemapXml(BASE, sitemapEntries(db, MAX_SITEMAP_URLS, now()))).toBe(before)
     // A sharing change is not a change of the board either.
     expect(regenerateLink(db, req, BASE).status).toBe(200)

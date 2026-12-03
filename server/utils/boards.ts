@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { BoardFile } from '~core/schema'
 import { summarize } from '#shared/summary'
-import { sameItems } from '#shared/yboard'
+import { sameItems, stable } from '#shared/yboard'
 import type { Db } from '../db'
 import { boardTags, boards, linkVisits, revisions, users, type BoardVisibility, type RevisionHow } from '../db/schema'
 import { LIST_QUIET_MS, listingFacts, resetListings } from './listable'
@@ -82,12 +82,29 @@ export function getBoard(db: Db, id: string): { id: string, name: string, head: 
 /**
  * Store the current state only; makes no revision. A board left without a part is no longer
  * listable: the kept listings are forgotten, so it is out of them at once.
+ *
+ * A save of the board as it is already stored writes nothing: `updated_at` is the last time the
+ * stored board changed, and the board list sorts by it. (A room saves as it empties, so a viewer
+ * who only looked, or an API call that opened the room, used to move the board to the top.)
  */
 export function saveCurrent(db: Db, id: string, board: BoardFile): void {
+  const row = db.select({ current: boards.current, n: boards.partCount }).from(boards).where(eq(boards.id, id)).get()
+  if (!row) return
+  const text = JSON.stringify(board)
+  if (row.current === text || sameStored(row.current, board)) return
   const facts = listingFacts(board)
-  const emptied = facts.partCount === 0 && (db.select({ n: boards.partCount }).from(boards).where(eq(boards.id, id)).get()?.n ?? 0) > 0
-  db.update(boards).set({ current: JSON.stringify(board), updatedAt: Date.now(), ...facts }).where(eq(boards.id, id)).run()
+  const emptied = facts.partCount === 0 && (row.n ?? 0) > 0
+  db.update(boards).set({ current: text, updatedAt: Date.now(), ...facts }).where(eq(boards.id, id)).run()
   if (emptied) resetListings()
+}
+
+/** True when the stored text is `board`, whatever the order of its keys. */
+function sameStored(stored: string, board: BoardFile): boolean {
+  try {
+    return stable(JSON.parse(stored)) === stable(board)
+  } catch {
+    return false
+  }
 }
 
 /**
