@@ -12,6 +12,8 @@ const props = defineProps<{
   locked?: boolean
   /** Why it is off; the 3D view's reason by default. */
   lockedTitle?: string
+  /** The view role: no "Add joint" or "Cut at …" at all (they are not this visitor's to use). */
+  viewOnly?: boolean
   /** The check of `board`, when the page has already run it (it also counts the errors for the tab). */
   check?: CheckResult
 }>()
@@ -139,7 +141,7 @@ watch(check, (c) => {
               {{ f.message }}
             </button>
             <UButton
-              v-if="f.rule === 'missingJoint'"
+              v-if="f.rule === 'missingJoint' && !viewOnly"
               class="mt-0.5"
               size="xs"
               variant="soft"
@@ -149,7 +151,7 @@ watch(check, (c) => {
               @click="locked || emit('add-joint', f)"
             />
             <UButton
-              v-if="cutAt(f)"
+              v-if="cutAt(f) && !viewOnly"
               class="mt-0.5"
               size="xs"
               variant="soft"

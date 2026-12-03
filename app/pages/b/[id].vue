@@ -26,6 +26,8 @@ import { moveBar as moveBarFor } from '~/utils/moveBar'
 import type { Flip, Mirror } from '~core/sideView'
 import { boardHead, PREVIEW_HEIGHT, PREVIEW_WIDTH, type BoardPageInfo } from '#shared/boardPage'
 import { explorePath, reportHref } from '#shared/explore'
+import { boardShell, hiddenTabs as hiddenTabsFor, isPlain } from '~/utils/boardShell'
+import { keysLine } from '~/utils/keys'
 
 // `id` is the key the board was opened by: its board id (the owner) or its share link id
 // (everyone else, who never sees the board id).
@@ -47,6 +49,17 @@ const signedIn = computed(() => !!me.value?.user)
 /** Someone else's board, opened by its link. */
 const visiting = computed(() => meta.value !== null && role.value !== 'owner')
 const viewOnly = computed(() => role.value === 'view')
+/**
+ * What shows around the board (utils/boardShell.ts). Until the role is read nothing of the
+ * editor does: the role starts as the owner's, and the asker may be anyone, or the board gone.
+ */
+const shell = computed(() => boardShell({
+  missing: missing.value, noAccess: noAccess.value, needsPassword: needsPassword.value, hasMeta: meta.value !== null, serverKind: pageInfo.value?.kind ?? null
+}))
+/** No board to show (not found, or access lost): a plain page, never the editor's frame. */
+const plain = computed(() => isPlain(shell.value))
+/** Where a plain page sends its reader: the boards when signed in, else the start page. */
+const wayOut = computed(() => (signedIn.value ? { to: '/boards', label: 'Back to the board list' } : { to: '/', label: 'WireBender home' }))
 /** This server has the public browse page: said by the server with the page, or by /api/me once loaded. */
 const exploreOn = computed(() => shared.value?.explore ?? me.value?.explore ?? false)
 /** "Report this board", for a visitor on a link: a mailto naming this page; null when the server has no address for it. */
@@ -150,8 +163,10 @@ function pickMode(m: '2d' | '3d') {
   else if (view.value === '3d') view.value = last2d.value
 }
 
-/** The keys, under the 2D canvas (the full line in its tooltip when it is cut). */
-const KEYS = 'H: navigate (drag pans) · I P E J M A: tools · M then click: pick up, R ← →: rotate, Tab: bend, Esc: put back · A: place, X: flip · Ctrl/Cmd+Z: undo · Esc: end trail · scroll: zoom · drag, right-drag or Space+drag: pan · F: frame top/bottom · 0: fit both · + −: zoom · 3: 3D view · [: side panel'
+/** The keys, under the 2D canvas (the full line in its tooltip when it is cut): only the looking ones for the view role. */
+const keys = computed(() => keysLine({
+  viewOnly: viewOnly.value, breadboard: board.value?.board.type === 'breadboard', stripboard: !!board.value && isStripboard(board.value.board)
+}))
 
 /** What the 2D canvas frames, from the buttons on it. */
 const FRAMINGS = [
@@ -355,7 +370,7 @@ onBeforeUnmount(() => coarseQuery?.removeEventListener?.('change', onCoarse))
 const selectedPart = computed(() => (selected.value ? live.board.value?.parts.find(p => p.ref === selected.value) ?? null : null))
 // Selecting a part opens the Edit tab, where its card is.
 watch(selected, (r) => {
-  if (r) {
+  if (r && !viewOnly.value) {
     panel.value.open = true
     panel.value.tab = 'edit'
   }
@@ -413,7 +428,8 @@ const sideEvents = Object.fromEntries((['top', 'bottom'] as const).map(s => [s, 
     ? onBlockPoint(p)
     : tool.value === 'place'
       ? onPlaceClick(s, p)
-      : tool.value === 'inspect' ? onInspectClick(s, p) : onMoveClick(s, p)),
+      // The part card is in the Edit tab, which the view role does not have: nothing to select for.
+      : tool.value === 'inspect' ? (viewOnly.value || onInspectClick(s, p)) : onMoveClick(s, p)),
   hole: (h: Hole) => (tool.value === 'joint' && editsHidden(s, h)) || onHoleClick(s, h),
   segment: (a: Hole, b: Hole) => (tool.value === 'erase' && editsHidden(s, a, b)) || onSegmentClick(s, a, b)
 }])) as Record<Side, { hover(h: Hole | null, pointerType: string | null): void, point(p: { col: number, row: number }): void, hole(h: Hole): void, segment(a: Hole, b: Hole): void }>
@@ -431,8 +447,8 @@ const frames = computed(() => {
 })
 
 /** "Share": the owner's, in public mode only (local mode offers none). It opens the Sharing tab. */
-const canShare = computed(() => isPublic.value && role.value === 'owner')
-const hiddenTabs = computed<PanelTab[]>(() => (canShare.value ? [] : ['sharing']))
+const canShare = computed(() => isPublic.value && role.value === 'owner' && shell.value === 'board')
+const hiddenTabs = computed<PanelTab[]>(() => hiddenTabsFor({ canShare: canShare.value, viewOnly: viewOnly.value }))
 function openSharing() {
   panel.value.open = true
   panel.value.tab = 'sharing'
@@ -452,8 +468,10 @@ watch([canShare, loaded], ([can, ok]) => {
 }, { immediate: true })
 // A stored Sharing tab on a board that has none (not the owner, local mode) falls back.
 // Waits for both reads (the account and the board's role), or a slow one would reset it.
-watch([canShare, () => panel.value.tab, meta, me], ([can, tab, m, who]) => {
-  if (!can && tab === 'sharing' && m && who) panel.value.tab = 'findings'
+// The same for a stored Edit tab on a board this visitor may only view (the role is enough).
+watch([hiddenTabs, () => panel.value.tab, meta, me], ([off, tab, m, who]) => {
+  if (!m || !off.includes(tab)) return
+  if (tab === 'edit' || who) panel.value.tab = 'findings'
 })
 
 /** A link visitor's "Sign in to edit" (an edit link, signed out): sign in, then back here. */
@@ -547,9 +565,9 @@ const sideTitle = (s: Side) => (s === 'top'
   <div class="flex h-dvh flex-col overflow-hidden">
     <header class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-default px-4 py-2">
       <NuxtLink
-        to="/boards"
+        :to="plain ? wayOut.to : '/boards'"
         class="flex items-center gap-2"
-        title="All boards"
+        :title="plain ? wayOut.label : 'All boards'"
       >
         <img
           src="/icon.svg"
@@ -568,6 +586,7 @@ const sideTitle = (s: Side) => (s === 'top'
         class="font-mono text-sm"
       >rev {{ revision }}</span>
       <UBadge
+        v-if="shell === 'board' || (shell === 'loading' && status === 'offline')"
         :color="STATUS[status].color"
         variant="subtle"
         :icon="status === 'offline' ? 'i-lucide-wifi-off' : undefined"
@@ -603,14 +622,16 @@ const sideTitle = (s: Side) => (s === 'top'
           @click="openSharing"
         />
       </div>
-      <UTooltip text="Open the printable bench sheet in a new tab">
+      <UTooltip
+        v-if="shell === 'board'"
+        text="Open the printable bench sheet in a new tab"
+      >
         <span class="inline-flex">
           <UButton
             size="xs"
             variant="outline"
             icon="i-lucide-printer"
             label="Bench sheet"
-            :disabled="missing || noAccess || needsPassword"
             @click="openBench"
           />
         </span>
@@ -618,43 +639,7 @@ const sideTitle = (s: Side) => (s === 'top'
     </header>
 
     <UAlert
-      v-if="noAccess"
-      class="mx-4 mt-3 shrink-0"
-      color="error"
-      variant="subtle"
-      icon="i-lucide-lock"
-      :title="NO_ACCESS"
-    >
-      <template #actions>
-        <UButton
-          size="xs"
-          color="error"
-          variant="outline"
-          to="/boards"
-          label="Back to the board list"
-        />
-      </template>
-    </UAlert>
-    <UAlert
-      v-else-if="missing"
-      class="mx-4 mt-3 shrink-0"
-      color="error"
-      variant="subtle"
-      icon="i-lucide-file-x"
-      title="This board doesn't exist"
-    >
-      <template #actions>
-        <UButton
-          size="xs"
-          color="error"
-          variant="outline"
-          to="/boards"
-          label="Back to the board list"
-        />
-      </template>
-    </UAlert>
-    <UAlert
-      v-else-if="previewRow"
+      v-if="previewRow && shell === 'board'"
       class="mx-4 mt-3 shrink-0"
       color="info"
       variant="subtle"
@@ -680,7 +665,7 @@ const sideTitle = (s: Side) => (s === 'top'
       </template>
     </UAlert>
     <UAlert
-      v-else-if="visiting && meta"
+      v-else-if="visiting && meta && shell === 'board'"
       class="mx-4 mt-3 shrink-0"
       color="neutral"
       variant="subtle"
@@ -721,8 +706,30 @@ const sideTitle = (s: Side) => (s === 'top'
       </template>
     </UAlert>
 
+    <!-- No board for this asker: a sentence and a way out. Nothing of the editor is drawn. -->
+    <main
+      v-if="plain"
+      class="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-4 p-6"
+    >
+      <h1 class="text-lg font-semibold">
+        {{ shell === 'no-access' ? NO_ACCESS : "This board doesn't exist" }}
+      </h1>
+      <p class="text-sm text-muted">
+        {{ shell === 'no-access'
+          ? 'Its owner changed who may open it, or moved it to the trash.'
+          : 'The link may be mistyped, or the board is private, in the trash or deleted.' }}
+      </p>
+      <p>
+        <UButton
+          :to="wayOut.to"
+          variant="outline"
+          :label="wayOut.label"
+        />
+      </p>
+    </main>
+
     <div
-      v-if="needsPassword"
+      v-else-if="needsPassword"
       class="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-4 p-6"
     >
       <h1 class="text-lg font-semibold">
@@ -766,11 +773,11 @@ const sideTitle = (s: Side) => (s === 'top'
           class="min-h-0 overflow-y-auto p-4"
         >
           <p class="text-muted">
-            {{ missing || noAccess ? 'Nothing to show.' : 'Loading board…' }}
+            Loading board…
           </p>
           <!-- The board in words and one picture, from the server: what is read without JavaScript. -->
           <article
-            v-if="shared && !missing && !noAccess"
+            v-if="shared"
             class="mt-4 max-w-2xl space-y-3"
           >
             <h1 class="text-xl font-semibold">
@@ -1044,15 +1051,15 @@ const sideTitle = (s: Side) => (s === 'top'
           <p
             v-else
             class="truncate border-t border-default px-4 py-1 text-xs text-muted max-md:hidden"
-            :title="KEYS"
+            :title="keys"
           >
-            {{ KEYS }}
+            {{ keys }}
           </p>
         </div>
       </main>
 
       <SidePanel
-        v-if="loaded"
+        v-if="loaded && shell === 'board'"
         v-model:open="panel.open"
         v-model:tab="panel.tab"
         :badges="badges"
@@ -1066,6 +1073,7 @@ const sideTitle = (s: Side) => (s === 'top'
             :check="check ?? undefined"
             :locked="lockedTitle !== null"
             :locked-title="lockedTitle ?? undefined"
+            :view-only="viewOnly"
             @add-joint="onAddJoint"
             @add-cut="onAddCut"
           />

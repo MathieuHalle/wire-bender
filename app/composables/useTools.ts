@@ -14,6 +14,7 @@ import { PLACING_START, placePreview, type PlaceChoice, type PlacePreview, type 
 import { FOOTPRINTS } from '~core/footprints'
 import { deletePart, editPart, type PartEdit, type PartFields } from '~core/placeParts'
 import type { Tool } from '~/utils/boardView'
+import { TOOL_KEYS, toolOnBoard } from '../utils/keys'
 import { stable } from '#shared/yboard'
 import type { LiveBoard } from './useLiveBoard'
 
@@ -42,8 +43,6 @@ export interface ToolDeps {
 
 /** A second click this soon on the hole where a drawing just ended is the rest of a double click. */
 const DOUBLE_CLICK_MS = 500
-
-const TOOL_KEYS: Record<string, Tool> = { h: 'navigate', i: 'inspect', p: 'pencil', e: 'erase', j: 'joint', m: 'move', a: 'place', c: 'cut', b: 'block' }
 
 /** What the Move tool holds: the pick, the side it was picked on, where it would land, how it is turned and bent. */
 export interface Held {
@@ -512,9 +511,8 @@ export function createTools(deps: ToolDeps) {
     }
     const t = TOOL_KEYS[key]
     // A breadboard has no solder: no Joint tool. Only a stripboard has strips to cut.
-    if (t === 'joint' && deps.board.value?.board.type === 'breadboard') return
-    if (t === 'cut' && !(deps.board.value && isStripboard(deps.board.value.board))) return
-    if (t) tool.value = t
+    const b = deps.board.value?.board
+    if (t && toolOnBoard(t, { breadboard: b?.type === 'breadboard', stripboard: !!b && isStripboard(b) })) tool.value = t
   }
 
   // Switching tool ends the drawing and puts back what Move holds.
