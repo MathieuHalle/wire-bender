@@ -322,6 +322,7 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
       </template>
     </template>
 
+    <!-- Runs of white space in SVG text draw as one space: the value follows the reference by one. -->
     <template
       v-for="p in parts"
       :key="`t${p.ref}`"
@@ -343,11 +344,14 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
         :stroke-opacity="0.85 * p.op"
         paint-order="stroke"
       >
-        {{ l.ref }}<tspan
+        {{ l.ref }}
+        <tspan
           v-if="l.value"
           font-weight="500"
           :fill="ink(top ? '#3c4a42' : '#5b6a62')"
-        >{{ l.ref ? ' ' : '' }}{{ l.value }}</tspan>
+        >
+          {{ l.value }}
+        </tspan>
       </text>
     </template>
   </g>
