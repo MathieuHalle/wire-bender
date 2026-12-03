@@ -81,3 +81,27 @@ export function dashboardTarget(path: string, asker: Asker): string | null {
   if (page === ADMIN_PAGE && !asker.user.isAdmin) return '/settings/account'
   return null
 }
+
+/**
+ * Who a page is drawn for, as the app's frame (the sidebar) reads it: `account` (public
+ * mode, a valid session), `local` (local mode: this computer or a paired device), or `guest`
+ * (everyone else). A guest is shown nothing that needs an account.
+ */
+export type Viewer = 'account' | 'guest' | 'local'
+
+/**
+ * The viewer the server states with a page it renders, from what the access middleware
+ * found (`who`; none when it let the request by unread). Public mode: only a browser's valid
+ * session is an account. A suspended account, one waiting for its deletion and a session
+ * whose account is gone are already anonymous there (server/utils/who.ts), and a request
+ * made with a token is not a browser's session: all are guests.
+ */
+export function statedViewer(mode: 'local' | 'public', who: { kind: string, token?: unknown } | null | undefined): Viewer {
+  if (mode === 'local') return who?.kind === 'local' ? 'local' : 'guest'
+  return who?.kind === 'user' && !who.token ? 'account' : 'guest'
+}
+
+/** A browse page's address (`/explore`, a tag's page), in any spelling the router reads as one. */
+export function isExplorePath(path: string): boolean {
+  return /^\/explore(\/|$)/.test(normalPath(path))
+}

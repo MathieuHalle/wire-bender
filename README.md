@@ -172,6 +172,38 @@ With `WIREBENDER_REPORT_EMAIL` set to an address, every public board page and ev
 
 Local mode has no browse page, whatever the setting says: it has no public.
 
+The browse pages are drawn in the app's own frame, for everyone: the sidebar of the board lists, with **Explore** as the current page. What the sidebar holds follows who is looking, and the server decides it before it sends the page, so it is right in the first HTML:
+
+- **Signed in**: your sections as everywhere else (Boards, with My boards, Shared with me and Trash), then **Explore**, Settings last, and your account menu at the foot.
+- **Not signed in** (a guest, a search engine; also an account that is suspended or deleted): only what needs no account. **Explore**, Help & docs, and a **Sign in** link at the foot that brings you back to the page you were on. No board list, no settings, no search, nothing of an account. `/boards` and `/settings` still send a guest to the sign-in page, as before.
+
+The listing is the same for both. A page sent to a signed-in person leaves with `Cache-Control: private, no-store`, a guest's with `private, no-cache`, both with `Vary: Cookie`: no cache can hand one person's sidebar to another, and a guest's page sets no cookie. On a phone the sidebar opens from the button at the top of the page, as on every other page of the app. A visitor's view of a board (`/b/<link>`) keeps its own full-screen frame.
+
+#### Adding your own entries to the sidebar
+
+An app that extends WireBender as a [Nuxt layer](https://nuxt.com/docs/getting-started/layers) (`extends: ['./node_modules/wirebender']`) can add links to the sidebar without replacing the layout, in its own `app/app.config.ts`. Nuxt merges it with this app's (lists are joined, yours first):
+
+```ts
+export default defineAppConfig({
+  wirebender: {
+    nav: {
+      // Under "Explore", for everyone: guests, signed-in people, local mode.
+      main: [
+        { label: 'Guides', to: '/guides', icon: 'i-lucide-book-open' },
+        { label: 'Open source', to: 'https://github.com/WireBenderNetOrg/wire-bender' }
+      ],
+      // At the foot of the sidebar, under "Help & docs".
+      foot: [
+        { label: 'Terms', to: '/terms' },
+        { label: 'Privacy', to: '/privacy' }
+      ]
+    }
+  }
+})
+```
+
+Each entry is `{ label, to, icon?, external? }`. `to` is a path of your site (`/guides`) or an `https://` address; an `https://` address, and an entry with `external: true`, opens in a new tab with `rel="noopener"` and says so to a screen reader. `icon` is the name of a [Lucide](https://lucide.dev/icons) icon as `i-lucide-<name>` (or `i-simple-icons-<name>`); without one the entry gets a plain one, since the collapsed sidebar shows icons only. The entries are ordinary links in the server's HTML, so a search engine follows them. At most 12 in each list. An entry that does not fit (no text label, a `to` that is anything else, such as `http:`, `javascript:` or `//other.site`) is left out without an error; a bad icon name is dropped and the entry kept. Empty by default.
+
 Boards opened by someone else's link are listed under **Shared with me** (with the owner's name as that visitor may see it: see "Your name, and what visitors see"). Each row says what the link gives you now. A link that has a password you have not entered in this session shows as **Password-protected board** with no name and no owner, until you open it and enter the password; a link that no longer opens (made private, trashed, its owner gone) is not listed. A signed-in visitor can **Fork** a shared board into their own account, and the owner can **Duplicate** a board.
 
 ## Trash, deletion and limits
@@ -290,7 +322,7 @@ The server writes a `pre-migration-*` backup before it changes the database layo
 
 ### CI and releases
 
-GitHub Actions runs `.github/workflows/ci.yml` on every push to `main` and every pull request: lint, typecheck, tests, the app build, and the Docker image build (not pushed).
+GitHub Actions runs `.github/workflows/ci.yml` on every push to `main` and every pull request: lint, typecheck, the app build, tests (one of them reads the pages the built server renders), and the Docker image build (not pushed).
 
 A version tag publishes the image, for amd64 and arm64, after the same checks (`.github/workflows/release.yml`):
 

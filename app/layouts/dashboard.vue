@@ -1,38 +1,63 @@
 <script setup lang="ts">
-// The shell of every dashboard page: a collapsible sidebar (boards, settings, help, account) and search.
+// The shell of every dashboard page and of the public browse pages: a collapsible sidebar
+// and, signed in, the search. What the sidebar holds is decided by who is looking
+// (app/utils/nav.ts `sidebarNav`): a signed-in person's sections, or a guest's public
+// entries and a sign-in link. An app that extends this one adds entries in its app config
+// (`wirebender.nav`, app/app.config.ts).
 import type { NavigationMenuItem } from '@nuxt/ui'
-import { BOARD_LIST_LINKS, accountControl, boardLists, menuUser, type BoardList } from '~/utils/nav'
+import { statedViewer } from '#shared/dashboard'
+import { menuUser, showsExplore, sidebarNav, viewerNow, type SidebarEntry } from '~/utils/nav'
 
 const { me, load } = useMe()
 // Client only: a server-side /api/me has no session cookie and would hydrate as signed out.
+// Until it is loaded the sidebar is the one the server drew: it stated who it drew it for.
 onMounted(() => void load())
-// The foot of the sidebar, from the server's stated mode; nothing while `me` is not known.
-const control = computed(() => accountControl(me.value))
+const route = useRoute()
+const serverMode = useServerMode()
+const serverViewer = useServerViewer()
+const serverExplore = useServerExplore()
+const appConfig = useAppConfig()
+// Who the server draws this page for goes into the payload here and nowhere else: only pages
+// in this layout differ by viewer, and they leave with `Vary: Cookie` and a private cache
+// header (server/middleware/access.ts for the account's pages, explore.ts for the browse pages).
+if (import.meta.server) {
+  const context = useRequestEvent()?.context
+  const mode = context?.mode
+  serverViewer.value = mode === 'local' || mode === 'public' ? statedViewer(mode, context?.who as { kind: string, token?: unknown } | undefined) : 'guest'
+}
 
-const links = computed<NavigationMenuItem[]>(() => [
-  {
-    label: 'Boards',
-    icon: 'i-lucide-layout-grid',
-    to: '/boards',
-    defaultOpen: true,
-    type: 'trigger',
-    children: (me.value ? boardLists(me.value) : ['mine'] as BoardList[]).map(k => BOARD_LIST_LINKS[k])
-  },
-  // The public browse page, on a server that has it (WIREBENDER_EXPLORE).
-  ...(me.value?.explore ? [{ label: 'Explore', icon: 'i-lucide-compass', to: '/explore' }] : []),
-  { label: 'Settings', icon: 'i-lucide-settings', to: '/settings' }
-])
+const viewer = computed(() => viewerNow(me.value, serverViewer.value))
+// The sidebar's width and collapsed state are remembered in a cookie, for a person of this
+// server only: a guest's or a crawler's page sets no cookie (`persistent` below).
+const nav = computed(() => sidebarNav({
+  viewer: viewer.value,
+  mode: me.value?.mode ?? serverMode.value,
+  explore: showsExplore(me.value, serverExplore.value),
+  path: route.fullPath,
+  extra: (appConfig as { wirebender?: { nav?: unknown } }).wirebender?.nav
+}))
 
-const help: NavigationMenuItem[] = [{
-  label: 'Help & docs',
-  icon: 'i-lucide-circle-help',
-  to: 'https://github.com/WireBenderNetOrg/wire-bender#readme',
-  target: '_blank'
-}]
+/** An entry as the menu takes it. One that opens elsewhere: a new tab, without a way back to this window. */
+function item(e: SidebarEntry): NavigationMenuItem {
+  return {
+    label: e.label,
+    icon: e.icon,
+    to: e.to,
+    ...(e.active !== undefined ? { active: e.active } : {}),
+    ...(e.external ? { target: '_blank', rel: 'noopener' } : {}),
+    ...(e.children ? { defaultOpen: true, type: 'trigger' as const, children: e.children.map(item) } : {})
+  }
+}
+const links = computed(() => nav.value.main.map(item))
+const foot = computed(() => nav.value.foot.map(item))
 </script>
 
 <template>
-  <UDashboardGroup unit="rem">
+  <UDashboardGroup
+    unit="rem"
+    :persistent="viewer !== 'guest'"
+    :data-viewer="viewer"
+  >
     <UDashboardSidebar
       id="default"
       collapsible
@@ -59,6 +84,7 @@ const help: NavigationMenuItem[] = [{
 
       <template #default="{ collapsed }">
         <UDashboardSearchButton
+          v-if="nav.search"
           :collapsed="collapsed"
           class="bg-transparent ring-default"
         />
@@ -68,26 +94,40 @@ const help: NavigationMenuItem[] = [{
           orientation="vertical"
           tooltip
           popover
-        />
+        >
+          <template #item-label="{ item: entry }">
+            {{ entry.label }}<span
+              v-if="entry.target === '_blank'"
+              class="sr-only"
+            > (opens in a new tab)</span>
+          </template>
+        </UNavigationMenu>
       </template>
 
       <template #footer="{ collapsed }">
         <div class="flex w-full flex-col gap-1">
           <UNavigationMenu
             :collapsed="collapsed"
-            :items="help"
+            :items="foot"
             orientation="vertical"
             tooltip
-          />
+          >
+            <template #item-label="{ item: entry }">
+              {{ entry.label }}<span
+                v-if="entry.target === '_blank'"
+                class="sr-only"
+              > (opens in a new tab)</span>
+            </template>
+          </UNavigationMenu>
           <AccountMenu
-            v-if="me && (control === 'account' || control === 'local')"
+            v-if="me && (nav.control === 'account' || nav.control === 'local')"
             :user="menuUser(me)"
             :collapsed="collapsed"
             block
           />
           <UButton
-            v-else-if="control === 'sign-in'"
-            to="/login"
+            v-else-if="nav.control === 'sign-in'"
+            :to="nav.signIn"
             color="neutral"
             variant="ghost"
             icon="i-lucide-log-in"
@@ -101,7 +141,7 @@ const help: NavigationMenuItem[] = [{
       </template>
     </UDashboardSidebar>
 
-    <DashboardSearch />
+    <DashboardSearch v-if="nav.search" />
 
     <slot />
   </UDashboardGroup>

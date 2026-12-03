@@ -3,6 +3,7 @@
 // boards, then recent ones, as cards. Rendered on the server from what the server decided for
 // this request (server/middleware/explore.ts), so it reads the same without JavaScript; inside
 // the app (a filter, the next page) it asks GET /api/explore for the same data.
+// The listing only: the frame around it is the dashboard layout's (ExplorePage.vue).
 //
 // A card shows what the board's own public page shows. Nothing here says a board works: the
 // footer carries the advisory line.
@@ -76,36 +77,7 @@ async function adminChange(c: ExploreCard, body: { hidden?: boolean, tags?: stri
 </script>
 
 <template>
-  <div class="mx-auto flex min-h-dvh w-full max-w-6xl flex-col gap-6 p-4">
-    <header class="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <NuxtLink
-        to="/"
-        class="flex items-center gap-2"
-      >
-        <img
-          src="/icon.svg"
-          alt=""
-          width="24"
-          height="24"
-        >
-        <span class="font-semibold">WireBender</span>
-      </NuxtLink>
-      <NuxtLink
-        v-if="page"
-        to="/explore"
-        class="text-sm font-medium hover:underline"
-      >
-        Explore
-      </NuxtLink>
-      <UButton
-        class="ml-auto"
-        size="xs"
-        variant="outline"
-        to="/"
-        :label="me?.user ? 'My boards' : 'Sign in'"
-      />
-    </header>
-
+  <div class="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6">
     <main
       v-if="page"
       class="flex flex-1 flex-col gap-6"
