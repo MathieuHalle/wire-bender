@@ -7,6 +7,7 @@ import { boardOutline, boardRectMm, outlinePoints } from '../boardShape'
 import { holeKey, holeMm, parseHole, type Hole } from '../holes'
 import type { BoardFile, Cutout, HoleName, MountingHole } from '../schema'
 import { blockedReasons, cutoutShape, mountingShapes, signedDistance, type FeatureShape } from '../features'
+import { standsClear } from '../wireEnds'
 import { joinAnd, names, type CheckContext, type Finding, type Run } from './context'
 
 /** Bodies may touch: only an overlap beyond this in both axes is a collision. */
@@ -136,16 +137,25 @@ export function placementRules(ctx: CheckContext): Finding[] {
   const { board } = ctx
 
   // ---- twoInOneHole ---------------------------------------------------------------
+  // A hole takes one leg or one wire end: two leads, a lead and a wire end, the ends of two
+  // wires, or both ends of one wire.
   const keys = new Set([...ctx.leadsAt.keys(), ...ctx.wireEndsAt.keys()])
+  const endHole = new Map<string, Hole>()
+  const bothEnds = new Map<string, string[]>()
+  for (const r of ctx.runs) {
+    for (const h of r.ends) endHole.set(holeKey(h), h)
+    if (r.ends.length === 2 && holeKey(r.ends[0]!) === holeKey(r.ends[1]!)) bothEnds.set(holeKey(r.ends[0]!), [...(bothEnds.get(holeKey(r.ends[0]!)) ?? []), r.id])
+  }
   for (const k of keys) {
     const leads = ctx.leadsAt.get(k) ?? []
     const wires = ctx.wireEndsAt.get(k) ?? []
-    if (leads.length >= 2 || (leads.length >= 1 && wires.length >= 1)) {
-      const h = ctx.leadById.get(leads[0]!)!.hole
-      const what = [...leads, ...wires.map(w => `wire ${w} end`)]
+    const looped = bothEnds.get(k) ?? []
+    if (leads.length >= 2 || (leads.length >= 1 && wires.length >= 1) || wires.length >= 2 || looped.length) {
+      const h = leads.length ? ctx.leadById.get(leads[0]!)!.hole : endHole.get(k)!
+      const what = [...leads, ...wires.map(w => (looped.includes(w) ? `both ends of wire ${w}` : `wire ${w} end`))]
       out.push({
         rule: 'twoInOneHole', severity: 'error', holes: names(ctx, [h]),
-        message: `Two in one hole: ${joinAnd(what)} share ${ctx.label(h)}`
+        message: what.length === 1 ? `Two in one hole: ${what[0]} are in ${ctx.label(h)}` : `Two in one hole: ${joinAnd(what)} share ${ctx.label(h)}`
       })
     }
   }
@@ -177,13 +187,28 @@ export function placementRules(ctx: CheckContext): Finding[] {
     }
 
   // ---- underBody ------------------------------------------------------------------
-  // Bodies sit on top: other parts' leads, wire ends, and anything on the top side.
+  // Bodies sit on top: other parts' leads, wire ends, and anything on the top side. A lead,
+  // bare copper or a solder joint under a body cannot be built: an error. An insulated wire
+  // (its end, or where it lies on the top) can, under a part that stands clear of the board
+  // (`standsClear`: a chip in a socket, a part raised on its two leads): a warning that says so.
+  // A link under a socket is ordinary stripboard practice. Under a part that sits flat (a
+  // terminal block, a relay, a header) it stays an error.
   const covered = new Occupancy()
+  const fitsUnder = new Set<string>()
   for (const l of ctx.leads) covered.add(l.hole, l.id)
   for (const r of ctx.runs) {
-    for (const h of r.ends) covered.add(h, `wire ${r.id} end`)
+    const bare = new Set(r.bare.map(holeKey))
+    for (const h of r.ends) {
+      covered.add(h, `wire ${r.id} end`)
+      fitsUnder.add(`wire ${r.id} end`)
+    }
     if (r.side !== 'top') continue
-    for (const h of alongOnly(r)) covered.add(h, `${r.kind} ${r.id}`)
+    for (const h of alongOnly(r)) {
+      // A wire's bare stretch is named apart: it is copper, as a trail is.
+      const what = r.kind === 'wire' && bare.has(holeKey(h)) ? `wire ${r.id} (bare)` : `${r.kind} ${r.id}`
+      covered.add(h, what)
+      if (r.kind === 'wire' && !bare.has(holeKey(h))) fitsUnder.add(what)
+    }
     for (const h of r.joints) covered.add(h, `${r.kind} ${r.id} joint`)
   }
   for (const pp of ctx.placed) {
@@ -191,9 +216,11 @@ export function placementRules(ctx: CheckContext): Finding[] {
     for (const h of pp.bodyHoles) {
       const what = covered.at(h).filter(x => !own.has(x))
       if (!what.length) continue
+      const wireOnly = standsClear(pp.fp) && what.every(x => fitsUnder.has(x))
+      const said = `Under a body: ${joinAnd(what)} at ${ctx.label(h)} ${what.length > 1 ? 'are' : 'is'} under the body of ${pp.part.ref}`
       out.push({
-        rule: 'underBody', severity: 'error', holes: names(ctx, [h]),
-        message: `Under a body: ${joinAnd(what)} at ${ctx.label(h)} ${what.length > 1 ? 'are' : 'is'} under the body of ${pp.part.ref}`
+        rule: 'underBody', severity: wireOnly ? 'warning' : 'error', holes: names(ctx, [h]),
+        message: wireOnly ? `${said}. A wire fits there only if ${pp.part.ref} stands clear of the board (in a socket, or raised on its legs)` : said
       })
     }
   }

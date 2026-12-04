@@ -72,33 +72,11 @@ describe('the Pencil on the parts side of a one-sided board', () => {
     expect(NO_TOP_TRAIL).toContain('A link on the parts side is a wire')
   })
 
-  it('refuses an end where it cannot go: a leg\'s hole, under a body, another wire\'s end, a cut, off the board, a diagonal', () => {
-    const b = mk({
-      board: strips,
-      parts: [dip8('E10')],
-      wires: [{ id: 'W7', kind: 'laid', side: 'top', points: ['A2', 'C2'], bareSegments: [], joints: [] }],
-      cuts: ['D15']
-    })
-    const no = (n: string, d: Drawing | null = null) => {
-      const r = linkClick(b, H(n), d)
-      return r.ok ? 'ok' : r.reason
-    }
-    expect(no('E10')).toBe('Hole E10 holds U1.1: a wire end needs a hole of its own (click another hole on the same strip).')
-    expect(no('F11')).toBe('Hole F11 is under U1')
-    expect(no('C2')).toBe('Hole C2 holds an end of wire W7: a wire end needs a hole of its own (click another hole on the same strip).')
-    expect(no('D15')).toBe('Hole D15 is cut: a wire end there would be soldered to nothing.')
-    expect(no('K1')).toBe('Hole K1 is off the board.')
-    expect(no('B6', { trailId: 'W1', side: 'top', jumper: true, start: 'A5' })).toBe('A wire link runs along a row or a column: click a hole in the same row or column.')
-    // Without strips the advice is a bottom trail.
-    const perf = mk({ parts: [header('J1', 'B2', 'X')] })
-    const r = linkClick(perf, H('B2'), null)
-    expect(r).toEqual({ ok: false, reason: 'Hole B2 holds J1.1: a wire end needs a hole of its own (click a free hole next to it and join the two with a trail on the bottom).' })
-  })
-
-  it('ends on the last hole again even where a new end would be refused', () => {
-    const b = clicks(mk({ board: strips }), 'top', ['B5', 'F5'])
-    const r = linkClick(b.board, H('F5'), b.drawing)
-    expect(r).toMatchObject({ ok: true, drawing: null })
+  it('refuses a hole off the board and a diagonal (what it refuses and allows by the check\'s rules: wire-agreement.test.ts)', () => {
+    const b = mk({ board: strips })
+    expect(linkClick(b, H('K1'), null)).toEqual({ ok: false, reason: 'Hole K1 is off the board.' })
+    expect(linkClick(b, H('B6'), { trailId: 'W1', side: 'top', jumper: true, start: 'A5' }))
+      .toEqual({ ok: false, reason: 'A wire link runs along a row or a column: click a hole in the same row or column.' })
   })
 })
 

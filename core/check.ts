@@ -10,6 +10,7 @@ import { netRules } from './check/nets'
 import { placementRules } from './check/placement'
 import { spacingRules } from './check/spacing'
 import { cutRules, joinedPinRules } from './check/cuts'
+import { linkRules } from './check/links'
 
 export { proposedCuts } from './check/cuts'
 
@@ -72,7 +73,7 @@ export function notesForPeople(notes: readonly string[]): string[] {
 
 export function runCheck(board: BoardFile): CheckResult {
   const ctx = buildContext(board)
-  const findings = [...netRules(ctx), ...placementRules(ctx), ...spacingRules(ctx), ...cutRules(ctx), ...joinedPinRules(ctx)]
+  const findings = [...netRules(ctx), ...placementRules(ctx), ...spacingRules(ctx), ...cutRules(ctx), ...joinedPinRules(ctx), ...linkRules(ctx)]
   findings.sort((a, b) =>
     SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity)
     || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0)

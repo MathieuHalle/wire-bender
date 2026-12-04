@@ -3,6 +3,7 @@ import { holeKey, holeMm, holeName, parseHole, pathHoles, walkHoles, type Hole }
 import { FOOTPRINTS, placePart, rotateOffset } from './footprints'
 import { OVERLAP_TOLERANCE_MM } from './check/placement'
 import { holeExists } from './boardShape'
+import { underFlatBody, wireEndRefusal } from './wireEnds'
 
 /** Quarter turns clockwise on screen, as `rotateOffset` turns. */
 export type Turns = 0 | 1 | 2 | 3
@@ -157,6 +158,13 @@ export function moveWire(board: BoardFile, id: string, p: Placement): MoveResult
     const reason = blockedReason(board, h)
     if (reason) return { board: moved, reason }
   }
+  // An end set down in a hole that holds a leg or another wire's end (the check's "two in one
+  // hole"), as the Pencil refuses it. An end that does not move is left as it is.
+  for (const i of [0, mapped.length - 1]) {
+    if (holeKey(mapped[i]!) === holeKey(parseHole(wire.points[i]!))) continue
+    const taken = underFlatBody(board, mapped[i]!) ?? wireEndRefusal(board, mapped[i]!, id)
+    if (taken) return { board: moved, reason: taken }
+  }
   return { board: moved, reason: null }
 }
 
@@ -239,12 +247,15 @@ export function moveWireEnd(board: BoardFile, id: string, end: WireEnd, target: 
     const reason = wire.kind === 'flying' ? `Both ends of wire ${id} would be in ${targetName}.` : 'The end can\'t land on the point before it.'
     return { board: moved, reason }
   }
+  // Round a loop onto its other end: a wire's two ends are two holes.
+  if (holeKey(target) === holeKey(pts[first ? pts.length - 1 : 0]!)) return { board: moved, reason: `Both ends of wire ${id} would be in ${targetName}.` }
   // The end, and the corner of an L: a cut corner can take the corner hole away.
   if (!holeExists(board.board, target) || (cornerHole && !holeExists(board.board, cornerHole)))
     return { board: moved, reason: `Wire ${id} would be off the board.` }
   if (wire.kind === 'laid' && runsOverItself(wire.points, points))
     return { board: moved, reason: `Wire ${id} would run back over itself.` }
-  return { board: moved, reason: blockedReason(board, target) ?? (cornerHole ? blockedReason(board, cornerHole) : null) }
+  // The end's new hole must be its own (the check's "two in one hole"), as the Pencil holds it.
+  return { board: moved, reason: blockedReason(board, target) ?? (cornerHole ? blockedReason(board, cornerHole) : null) ?? underFlatBody(board, target) ?? wireEndRefusal(board, target, id) }
 }
 
 /** What a Move click picks up; `at` is the grabbed hole, the `from` of the later `Placement`. */
