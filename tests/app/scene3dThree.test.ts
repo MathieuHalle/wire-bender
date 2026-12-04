@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { parseBoard, type BoardFile } from '~core/schema'
 import { axial, mk, trail } from '../core/helpers'
-import { BOARD_THICKNESS_MM, buildScene, COLORS, type Scene3D, type Tag } from '~core/scene3d'
+import { BOARD_BOTTOM_Y, BOARD_THICKNESS_MM, buildScene, COLORS, COPPER_THICKNESS_MM, type Scene3D, type Tag } from '~core/scene3d'
 import { buildMeshes, dispose, labelMesh, markRings, markVisibility, MARK_COLOR, primMeshes, resetWebglProbe, setHighlight, tagTip, webglAvailable } from '../../app/utils/scene3dThree'
 
 function board2(): BoardFile {
@@ -50,6 +50,28 @@ describe('a shaped board in 3D', () => {
 
 describe('buildMeshes', () => {
   const scene = buildScene(board2())
+
+  it('a stripboard gets a dark disc on the outer face of its copper bands for each strip hole; other boards get none', () => {
+    const strips = [{ from: 'A1', to: 'A10' }, { from: 'B1', to: 'B10' }]
+    const s = buildScene(mk({ board: { strips }, cuts: ['A4'] }))
+    const { group, dispose } = buildMeshes(s)
+    const discs = group.getObjectByName('strip-holes') as THREE.InstancedMesh
+    expect(discs.isInstancedMesh).toBe(true)
+    expect(discs.count).toBe(19)
+    // Under the band's outer face (the slab's bottom less the copper), facing down.
+    const m = new THREE.Matrix4()
+    discs.getMatrixAt(0, m)
+    const y = new THREE.Vector3().setFromMatrixPosition(m).y
+    expect(y).toBeLessThan(BOARD_BOTTOM_Y - COPPER_THICKNESS_MM)
+    expect(y).toBeGreaterThan(BOARD_BOTTOM_Y - COPPER_THICKNESS_MM - 0.01)
+    const normal = new THREE.Vector3(0, 1, 0).transformDirection(m)
+    expect(normal.y).toBeCloseTo(-1)
+    // The slab's own discs are as before: one on each surface per hole.
+    expect((group.getObjectByName('holes') as THREE.InstancedMesh).count).toBe(s.holes.length * 2)
+    dispose()
+    expect(buildMeshes(scene).group.getObjectByName('strip-holes')).toBeUndefined()
+    expect(buildMeshes(buildScene(mk())).group.getObjectByName('strip-holes')).toBeUndefined()
+  })
 
   it('buildMeshes makes one mesh per prim plus the instanced holes and pads', () => {
     const { group } = buildMeshes(scene)
