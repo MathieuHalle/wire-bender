@@ -13,7 +13,7 @@
 import type { Side } from '~core/schema'
 import type { Tool } from '~/utils/boardView'
 import {
-  clampPan, DRAG_PX, easeView, fitRect, fromStored, gestureStep, IDLE, keepCentre, loadView, panBy, saveView,
+  clampPan, DRAG_PX, easeView, fitRect, fromStored, gestureStep, IDLE, loadView, panBy, resized, saveView,
   toStored, unionRect, ZOOM_STEP, zoomAt, zoomLimits, type Camera, type GestureEvent, type GestureState, type Point,
   type Rect, type Size
 } from '~/utils/camera2d'
@@ -28,6 +28,11 @@ const props = defineProps<{
   /** The stored view's name (the board's name). */
   persistKey: string
   tool: Tool
+  /**
+   * A click sequence is under way on the board (a trail half drawn, a part held): a resize then
+   * keeps the board where it is on the screen, so the next click lands on the hole it was aimed at.
+   */
+  steady?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -120,15 +125,34 @@ defineExpose({ frame, zoomStep })
 // ---- Size, the stored view, saving -------------------------------------------------------
 const storage = () => window.localStorage
 
-/** A resize (window, side panel) keeps the board point at the centre where it is. */
+/** Where the canvas's top left corner was in the window when last measured. */
+let corner: Point | null = null
+
+/**
+ * A resize (window, side panel) keeps the board point at the centre where it is. While
+ * `steady` it keeps the board where it is in the window instead (`resized`).
+ */
 function measure() {
   const el = root.value
   if (!el) return
+  const box = el.getBoundingClientRect()
+  const at = { x: box.left, y: box.top }
+  const was = corner
+  corner = at
   const next = { w: el.clientWidth, h: el.clientHeight }
   const prev = size.value
   if (next.w === prev.w && next.h === prev.h) return
   size.value = next
-  if (ready.value) camera.value = keepCentre(camera.value, prev, next)
+  if (ready.value) camera.value = resized(camera.value, prev, next, props.steady && was ? { x: at.x - was.x, y: at.y - was.y } : null)
+}
+
+/**
+ * The canvas clips what is outside it but is still a scroll box for the browser: a focus or a
+ * scroll-into-view inside it would slide every drawing under the pointer. It never scrolls.
+ */
+function onScroll() {
+  const el = root.value
+  if (el && (el.scrollTop || el.scrollLeft)) el.scrollTo(0, 0)
 }
 
 /** The stored view in this canvas, else both sides fitted. */
@@ -348,6 +372,7 @@ const frameStyle = (r: Rect) => {
     @pointermove="onHere"
     @pointerleave="onOut"
     @click.capture="onClickCapture"
+    @scroll="onScroll"
     @contextmenu.prevent
   >
     <div

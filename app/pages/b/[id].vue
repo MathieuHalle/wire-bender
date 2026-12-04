@@ -359,6 +359,12 @@ const hint = computed(() => (drawing.value && pencilKind.value
     : tool.value === 'pencil' && lockedTitle.value === null && pencilKind.value
       ? pencilLine(pencilKind.value)
       : moveHint(held.value, preview.value, lockedTitle.value === PAUSED_TITLE)))
+/**
+ * A click sequence is under way (a trail or wire half drawn, something held, a two-lead part's
+ * lead a set, the Block tool's first corner): the canvas then keeps the board where it is on the
+ * screen through any change of the page around it, so the next click lands where it was aimed.
+ */
+const midClicks = computed(() => drawing.value !== null || held.value !== null || placing.value.leadA !== null || blockStart.value !== null)
 
 /** What the Move tool holds, as each side draws it (a held part's leg folds on the bottom too). */
 const moving = computed<Record<Side, Moving | null>>(() => {
@@ -904,6 +910,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               :frames="frames"
               :persist-key="board.name"
               :tool="tool"
+              :steady="midClicks"
               @zoom="(p: number) => zoomPct = p"
             >
               <template #overlay>
@@ -1054,20 +1061,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               />
             </div>
           </div>
-          <!-- While drawing or moving, the hint takes the keys' place (one line either way: no jump). -->
+          <!-- One line, always there and always one line high, at every width: the hint while
+               drawing, placing or moving, else the keys. Nothing here appears or goes while a
+               drawing is under way, so the canvas above never changes height between two clicks.
+               (On a narrow screen the keys are of no use and are not shown; their line stays.) -->
           <p
-            v-if="hint"
-            class="truncate border-t border-default px-4 py-1 font-mono text-xs"
-            :title="hint"
+            class="shrink-0 truncate border-t border-default px-4 py-1 text-xs"
+            :class="hint ? 'font-mono' : 'text-muted'"
+            :title="hint ?? keys"
           >
-            {{ hint }}
-          </p>
-          <p
-            v-else
-            class="truncate border-t border-default px-4 py-1 text-xs text-muted max-md:hidden"
-            :title="keys"
-          >
-            {{ keys }}
+            <template v-if="hint">
+              {{ hint }}
+            </template>
+            <span
+              v-else
+              class="max-md:invisible"
+            >{{ keys }}</span>
           </p>
         </div>
       </main>

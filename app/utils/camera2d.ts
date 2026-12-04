@@ -81,6 +81,18 @@ export function keepCentre(view: Camera, from: Size, to: Size): Camera {
 }
 
 /**
+ * The camera after the canvas resized from `from` to `to`. Usually the board point at the centre
+ * stays there (`keepCentre`). `moved` is given while a click sequence is under way on the board:
+ * how far the canvas's top left corner moved in the window. The board then stays where it is in
+ * the window (the camera goes the other way), so something appearing above or below the canvas
+ * between two clicks does not move the holes under the pointer.
+ */
+export function resized(view: Camera, from: Size, to: Size, moved: Point | null): Camera {
+  if (!moved) return keepCentre(view, from, to)
+  return panBy(view, -moved.x, -moved.y)
+}
+
+/**
  * Bounds a pan so at least `keep` (15%) of the content stays in view on each axis: of
  * the content's on-screen size, or of the canvas when the content is larger than it.
  */
