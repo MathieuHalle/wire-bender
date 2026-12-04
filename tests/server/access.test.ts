@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openDb, type Db } from '../../server/db'
 import {
-  completePairing, gate, isLoopback, lanAddress, legacyRedirect, listDevices, PAIR_TTL_MS, refusal, resetPairing, startPairing, trust, unpair
+  completePairing, gate, isLoopback, lanAddress, legacyRedirect, listDevices, notFoundIsPage, PAIR_TTL_MS, refusal, resetPairing, startPairing, trust, unpair
 } from '../../server/utils/access'
 import { PEER_HEADER, remoteOf, stampPeer, stampSecret, type NodeReqLike } from '../../server/utils/peerAddress'
 
@@ -90,6 +90,15 @@ describe('trust', () => {
     const raw = db.$client.prepare('SELECT token_hash FROM devices').get() as { token_hash: string }
     expect(raw.token_hash).toMatch(/^[0-9a-f]{64}$/)
     expect(raw.token_hash).not.toContain(token(cookie))
+  })
+})
+
+describe('notFoundIsPage', () => {
+  it('a page address is a GET or HEAD outside the API; the API, a write and an odd path are not', () => {
+    for (const p of ['/pair', '/pair/', '/pair?x=1', '/pair/x']) expect(notFoundIsPage('GET', p), p).toBe(true)
+    expect(notFoundIsPage('HEAD', '/pair')).toBe(true)
+    for (const p of ['/api/pair', '/api/pair/start', '/api/devices', '/api/devices/me', '/api', '/_ws/board/x', '//pair', '/a/../pair', '/pair/%2e%2e']) expect(notFoundIsPage('GET', p), p).toBe(false)
+    for (const m of ['POST', 'PUT', 'DELETE', 'PATCH']) expect(notFoundIsPage(m, '/pair'), m).toBe(false)
   })
 })
 

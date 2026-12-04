@@ -50,6 +50,7 @@ vi.stubGlobal('replaceUserSession', async (_event: unknown, data: SessionData) =
 vi.stubGlobal('getRouterParam', (event: FakeEvent, name: string) => (event.context.params as Record<string, string> | undefined)?.[name])
 vi.stubGlobal('getRequestHeader', (event: FakeEvent, name: string) => event.node.req.headers[name])
 vi.stubGlobal('setResponseHeader', () => {})
+vi.stubGlobal('createError', (e: { statusCode: number, statusMessage: string }) => Object.assign(new Error(e.statusMessage), e))
 vi.stubGlobal('setResponseHeaders', () => {})
 // The link-password check: a stand-in for nuxt-auth-utils' scrypt.
 vi.stubGlobal('verifyPassword', async (hash: string, plain: string) => hash === `h:${plain}`)
@@ -338,10 +339,24 @@ describe('access middleware, public mode', () => {
     const id = newUser()
     for (const s of [{}, { user: { id } }]) {
       session = s
-      for (const [method, url] of [['POST', '/api/pair'], ['POST', '/api/pair/start'], ['GET', '/api/devices'], ['GET', '/api/devices/me'], ['DELETE', '/api/devices/x'], ['GET', '/pair']] as const) {
+      for (const [method, url] of [['POST', '/api/pair'], ['POST', '/api/pair/start'], ['GET', '/api/devices'], ['GET', '/api/devices/me'], ['DELETE', '/api/devices/x'], ['POST', '/pair']] as const) {
         const e = publicEvent(method, url)
         expect(await middleware(e), url).toEqual({ error: 'not found' })
         expect(e.status, url).toBe(404)
+      }
+    }
+  })
+
+  // Browser tests of 3 and 4 December 2026: `/pair` showed `{"error":"not found"}` as text.
+  it('the pairing page is an unknown page like any other: the 404 the app draws its not-found page for, never the API\'s JSON', async () => {
+    const id = newUser()
+    for (const s of [{}, { user: { id } }]) {
+      session = s
+      for (const url of ['/pair', '/pair?code=123456', '/pair/']) {
+        const e = publicEvent('GET', url)
+        await expect((async () => middleware(e))(), url).rejects.toMatchObject({ statusCode: 404, statusMessage: 'Page not found' })
+        // Nothing was answered here: the error is the framework's to draw (app/error.vue), or to send as JSON to a caller that asks for JSON.
+        expect(e.status, url).toBeUndefined()
       }
     }
   })
