@@ -608,7 +608,7 @@ describe('the setting', () => {
     const changed = new Date(getBoardRow(db, b.id)!.changedAt!).toISOString()
     for (const env of [{ WIREBENDER_MODE: 'public' }, { WIREBENDER_MODE: 'public', WIREBENDER_EXPLORE: 'off' }, { WIREBENDER_MODE: 'local', WIREBENDER_EXPLORE: 'on' }]) {
       resetListings()
-      expect(sitemapPages(db, NOW(), env)).toEqual([])
+      expect(sitemapPages(db, NOW(), env)).toEqual([{ path: '/' }])
       expect(sitemap(db, BASE, NOW(), env)).not.toContain('/explore')
     }
     resetListings()
@@ -625,9 +625,9 @@ describe('the setting', () => {
     expect(sitemap(db, BASE, NOW(), ON)).toContain(`${BASE}/explore`)
   })
 
-  it('no boards to show: the sitemap does not offer an empty browse page', () => {
+  it('no boards to show: the sitemap still names the browse page (it says so itself), with no date and no tag', () => {
     boardOf(user('Ada'), 'Private', { set: { visibility: 'private' }, tags: ['fuzz'] })
-    expect(sitemapPages(db, NOW(), ON)).toEqual([])
+    expect(sitemapPages(db, NOW(), ON)).toEqual([{ path: '/' }, { path: '/explore' }])
   })
 
   it('robots.txt keeps crawlers out of /boards and not out of /explore', () => {

@@ -18,7 +18,7 @@ import { listable } from '../../server/utils/listable'
 import { deleteAccount, restoreAccount, trashBoard, untrashBoard } from '../../server/utils/lifecycle'
 import { openRoom } from '../../server/utils/rooms'
 import { patchSharing, regenerateLink } from '../../server/utils/sharing'
-import { MAX_SITEMAP_URLS, resetSitemap, sitemap, sitemapEntries, sitemapXml, SITEMAP_QUIET_MS, SITEMAP_TTL_MS } from '../../server/utils/sitemap'
+import { MAX_SITEMAP_EXTRA, MAX_SITEMAP_URLS, resetSitemap, sitemap, sitemapEntries, sitemapExtra, sitemapPages, sitemapXml, SITEMAP_QUIET_MS, SITEMAP_TTL_MS } from '../../server/utils/sitemap'
 import type { Who } from '../../server/utils/who'
 
 const fixture = JSON.parse(readFileSync(path.resolve(__dirname, '../fixtures/channel-board-2.json'), 'utf8')) as BoardFile
@@ -72,7 +72,9 @@ function boardChanged(owner: Who & { kind: 'user' }, at: number) {
 const later = (): number => Date.now() + 2 * SITEMAP_QUIET_MS
 const links = (): string[] => sitemapEntries(db, MAX_SITEMAP_URLS, later()).map(e => e.linkId)
 /** The addresses in a sitemap, as written. */
-const locs = (xml: string): string[] => [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map(m => m[1]!)
+const allLocs = (xml: string): string[] => [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map(m => m[1]!)
+/** The addresses of a sitemap but the start page's (always first in a served one: see "the start page"). */
+const locs = (xml: string): string[] => allLocs(xml).filter(l => !/^https:\/\/[^/]+\/$/.test(l))
 
 describe('sitemapEntries', () => {
   it('lists a view link without a password, by link id, with its last change', () => {
@@ -342,5 +344,46 @@ describe('sitemap', () => {
     // Another address (WIREBENDER_URL changed) is never answered from the kept one.
     db.update(boards).set({ visibility: 'view' }).where(eq(boards.id, b.id)).run()
     expect(locs(sitemap(db, 'https://other.example', 1_000_000 + SITEMAP_QUIET_MS + SITEMAP_TTL_MS + 1))).toEqual([`https://other.example/b/${b.linkId}`])
+  })
+})
+
+// Browser test of 4 December 2026: with no board listed the sitemap was a valid, empty list.
+describe('the start page, the browse page and an extending app\'s own pages', () => {
+  const ON = { WIREBENDER_MODE: 'public', WIREBENDER_EXPLORE: 'on' }
+  const OFF = { WIREBENDER_MODE: 'public' }
+
+  it('never an empty list: the start page is always there, first, with no date', () => {
+    expect(sitemapPages(db, Date.now(), OFF)).toEqual([{ path: '/' }])
+    const xml = sitemap(db, BASE, Date.now(), OFF)
+    expect(xml).toContain(`<url><loc>${BASE}/</loc></url>`)
+    expect(allLocs(xml)).toEqual([`${BASE}/`])
+    const b = boardChanged(user('Ada'), 0)
+    resetSitemap()
+    expect(allLocs(sitemap(db, BASE, later(), OFF))).toEqual([`${BASE}/`, `${BASE}/b/${b.linkId}`])
+  })
+
+  it('with the browse page on, /explore is listed even while no board is: the page says so', () => {
+    expect(sitemapPages(db, Date.now(), ON)).toEqual([{ path: '/' }, { path: '/explore' }])
+    expect(allLocs(sitemap(db, BASE, Date.now(), ON))).toEqual([`${BASE}/`, `${BASE}/explore`])
+    expect(sitemap(db, BASE, Date.now(), ON)).toContain(`<url><loc>${BASE}/explore</loc></url>`)
+  })
+
+  it('sitemapExtra: same-site paths only, each once, whatever the configuration holds', () => {
+    expect(sitemapExtra(['/terms', '/privacy', '/guides/first-board', '/terms'])).toEqual(['/terms', '/privacy', '/guides/first-board'])
+    for (const bad of ['//evil.example/x', 'https://evil.example/', 'javascript:alert(1)', 'terms', '', '/a b', '/a\\b', '/\\evil.example', '/terms#top', '/a\nb', 7, null, {}, ['/x'], `/${'a'.repeat(2000)}`]) {
+      expect(sitemapExtra([bad]), String(bad)).toEqual([])
+    }
+    for (const notAList of [undefined, null, '/terms', { 0: '/terms' }, 3]) expect(sitemapExtra(notAList)).toEqual([])
+    expect(sitemapExtra(Array.from({ length: MAX_SITEMAP_EXTRA + 50 }, (_, i) => `/p/${i}`))).toHaveLength(MAX_SITEMAP_EXTRA)
+  })
+
+  it('an extending app\'s pages come after the browse pages and before the boards, never twice', () => {
+    const b = boardChanged(user('Ada'), 0)
+    const xml = sitemap(db, BASE, later(), ON, ['/terms', '/', '/explore', '//evil.example', '/a&b'])
+    expect(allLocs(xml)).toEqual([`${BASE}/`, `${BASE}/explore`, `${BASE}/terms`, `${BASE}/a&amp;b`, `${BASE}/b/${b.linkId}`])
+    expect(xml).toContain(`<url><loc>${BASE}/terms</loc></url>`)
+    // Another list is never answered from the kept file.
+    expect(allLocs(sitemap(db, BASE, later(), ON, ['/privacy']))).toContain(`${BASE}/privacy`)
+    expect(allLocs(sitemap(db, BASE, later(), ON))).not.toContain(`${BASE}/privacy`)
   })
 })

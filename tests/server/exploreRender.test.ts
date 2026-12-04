@@ -315,7 +315,7 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
       expect(p.status, tag).toBe(200)
       expect(p.html.replaceAll(tag, 'unused-tag'), tag).toBe(unused.html)
       expect(p.headers.get('cache-control'), tag).toBe(unused.headers.get('cache-control'))
-      expect(p.html, tag).not.toContain('Render')
+      for (const name of ['Render Secret', 'Render Hidden', 'Render Today']) expect(p.html, tag).not.toContain(name)
     }
     // The data route says the same.
     const data = async (tag: string) => (await fetch(`${on.base}/api/explore?tag=${tag}`)).text()
@@ -344,7 +344,7 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
   })
 
   it('one <h1> a page, the listing\'s own; the navbar\'s name is not a heading', async () => {
-    for (const [url, heading] of [['/explore', 'Explore boards'], ['/explore/tag/audio', 'Boards tagged audio'], ['/explore/tag/nobody-uses-this', 'Page not found']] as const) {
+    for (const [url, heading] of [['/explore', 'Explore boards'], ['/explore/tag/audio', 'Boards tagged audio'], ['/explore/tag/nobody-uses-this', 'Boards tagged nobody-uses-this'], ['/explore/tag/featured', 'Page not found']] as const) {
       for (const cookie of [undefined, cookies.ada]) {
         const p = await get(on, url, cookie)
         expect(h1s(p), url).toBe(1)
@@ -369,12 +369,53 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
     }
   })
 
+  // Browser tests of 3 and 4 December 2026: `/pair` showed `{"error":"not found"}` as text in a
+  // browser, and `/setup` offered its form on a server that had an admin.
+  it('/pair is an unknown page like any other here; /api/me says setup is closed, and not who the admin is', async () => {
+    const asBrowser = (url: string, cookie?: string) => fetch(`${on.base}${url}`, { redirect: 'manual', headers: { accept: 'text/html,application/xhtml+xml', ...(cookie ? { cookie } : {}) } })
+    const unknown = await asBrowser('/no-such-page')
+    for (const cookie of [undefined, cookies.ada]) {
+      const pair = await asBrowser('/pair', cookie)
+      expect(pair.status).toBe(404)
+      expect(pair.headers.get('content-type')).toContain('text/html')
+      const html = await pair.text()
+      expect(html).toContain('Page not found')
+      expect(html).not.toContain('{"error":"not found"}')
+      expect(html).not.toContain('Pair this device')
+      expect(unknown.headers.get('content-type')).toBe(pair.headers.get('content-type'))
+    }
+    // A caller that does not ask for a page gets JSON, and the pairing API its own 404.
+    const plain = await fetch(`${on.base}/pair`, { headers: { accept: 'application/json' } })
+    expect(plain.status).toBe(404)
+    expect(plain.headers.get('content-type')).toContain('json')
+    const api = await fetch(`${on.base}/api/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    expect([api.status, await api.json()]).toEqual([404, { error: 'not found' }])
+    // This server has an admin (Root-Quux): setup is closed for a guest and for an account alike.
+    for (const cookie of [undefined, cookies.ada]) {
+      const me = await (await fetch(`${on.base}/api/me`, { headers: cookie ? { cookie } : {} })).text()
+      expect(JSON.parse(me).setupOpen).toBe(false)
+      expect(me).not.toContain('Root-Quux')
+    }
+    const setup = await asBrowser('/setup', cookies.ada)
+    expect(setup.status).toBe(200)
+    expect(await setup.text()).not.toContain('becomes the admin')
+  })
+
+  // Browser test of 4 December 2026: on a board's public page the logo led a guest to `/boards`, so to sign-in.
+  it('a board\'s public page: the logo leads to the start page in the HTML everyone is sent', async () => {
+    const p = await get(on, links['Render Fuzz']!)
+    expect(p.status).toBe(200)
+    const logo = [...p.html.matchAll(/<a\b[^>]*>/g)].map(m => m[0]).find(a => a.includes('title="WireBender home"'))
+    expect(logo).toContain('href="/"')
+    expect(p.html).not.toContain('title="All boards"')
+  })
+
   // Review of pull request 14: the viewer was stated in every page's payload, so pages that
   // are public and were the same for everyone differed by session, with no cache headers.
   it('a public page is byte for byte the same for a guest and a signed-in person; a page that differs says so to caches', async () => {
     const board = links['Render Fuzz']!
     const same = ['/', '/login', board, '/logout', '/setup', '/Explore', '/explore/nothing', '/no-such-page']
-    const differs = ['/explore', '/explore/tag/audio', '/explore/tag/nobody-uses-this', '/boards', '/boards/trash', '/settings/account']
+    const differs = ['/explore', '/explore/tag/audio', '/explore/tag/nobody-uses-this', '/explore/tag/featured', '/boards', '/boards/trash', '/settings/account']
     const seen: string[] = []
     for (const url of [...same, ...differs]) {
       const guest = await get(on, url)

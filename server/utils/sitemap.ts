@@ -15,10 +15,13 @@
 // restore, a rename, an import) makes a revision with the server's clock; opening, viewing,
 // checking, sharing and tagging make none.
 //
+// The server's start page (`/`) is always listed, first: the file is never an empty list.
 // With the browse page on (WIREBENDER_EXPLORE), `/explore` and the page of every tag that has
-// a listable board are listed too, first.
+// a listable board follow. Then the public pages an app that extends this one names in its
+// app config (`wirebender.sitemap`: its landing, terms, guides), then the boards.
 import { desc, eq } from 'drizzle-orm'
 import { explorePath } from '#shared/explore'
+import { isSitePath } from '#shared/sitePath'
 import type { Db } from '../db'
 import { boards, users } from '../db/schema'
 import { exploreOn } from './exploreSettings'
@@ -34,8 +37,27 @@ export const SITEMAP_QUIET_MS = LIST_QUIET_MS
 
 /** `changedAt`: when the board's head revision was made. */
 export interface SitemapEntry { linkId: string, changedAt: number }
-/** A page that is not a board's: its path, and the newest last change among the boards it shows. */
-export interface SitemapPage { path: string, changedAt: number }
+/** A page that is not a board's: its path, and the newest last change among the boards it shows (none: no `lastmod`). */
+export interface SitemapPage { path: string, changedAt?: number }
+/** At most this many configured pages (`wirebender.sitemap`) are listed. */
+export const MAX_SITEMAP_EXTRA = 1000
+
+/**
+ * The paths in a configured list (`appConfig.wirebender.sitemap`) that can be listed, in
+ * order, each once. The list comes from configuration, so nothing about it is trusted
+ * (as the sidebar's entries, app/utils/nav.ts `navLinks`): anything that is not a list is
+ * no paths, and what is not a same-site path (`//host`, an `https:` address, a backslash, a
+ * space), or has a fragment, is left out. Never throws.
+ */
+export function sitemapExtra(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out = new Set<string>()
+  for (const item of raw as unknown[]) {
+    if (out.size >= MAX_SITEMAP_EXTRA) break
+    if (isSitePath(item) && !item.includes('#')) out.add(item)
+  }
+  return [...out]
+}
 
 /**
  * The boards in the sitemap, newest change first: the listable ones (utils/listable.ts). One
@@ -55,22 +77,27 @@ export function sitemapEntries(db: Db, limit = MAX_SITEMAP_URLS, now = Date.now(
 }
 
 /**
- * The browse pages worth a search result, when this server has them: `/explore` once any
- * board is listable, and each tag with at least one listable board. Most used tags first.
+ * The pages that are not a board's: the start page, always; when this server has the browse
+ * page, `/explore` (with no board to show too: the page says so) and each tag with at least
+ * one listable board, most used first; then the configured pages (`extra`, already checked
+ * by `sitemapExtra`) that are not listed already.
  */
-export function sitemapPages(db: Db, now = Date.now(), env: Record<string, string | undefined> = process.env): SitemapPage[] {
-  if (!exploreOn(env)) return []
-  const newest = sitemapEntries(db, 1, now)[0]
-  if (!newest) return []
-  return [
-    { path: explorePath({}), changedAt: newest.changedAt },
-    ...tagUses(db, now).map(u => ({ path: explorePath({ tag: u.tag }), changedAt: u.changedAt }))
-  ]
+export function sitemapPages(db: Db, now = Date.now(), env: Record<string, string | undefined> = process.env, extra: readonly string[] = []): SitemapPage[] {
+  const pages: SitemapPage[] = [{ path: '/' }]
+  if (exploreOn(env)) {
+    const newest = sitemapEntries(db, 1, now)[0]
+    pages.push({ path: explorePath({}), ...(newest ? { changedAt: newest.changedAt } : {}) })
+    pages.push(...tagUses(db, now).map(u => ({ path: explorePath({ tag: u.tag }), changedAt: u.changedAt })))
+  }
+  const listed = new Set(pages.map(p => p.path))
+  for (const path of extra) if (!listed.has(path)) pages.push({ path })
+  return pages
 }
 
 const xmlText = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
 
-const urlXml = (loc: string, changedAt: number): string => `<url><loc>${xmlText(loc)}</loc><lastmod>${new Date(changedAt).toISOString()}</lastmod></url>`
+const urlXml = (loc: string, changedAt?: number): string =>
+  `<url><loc>${xmlText(loc)}</loc>${changedAt === undefined ? '' : `<lastmod>${new Date(changedAt).toISOString()}</lastmod>`}</url>`
 
 /** `base` is `WIREBENDER_URL` without a trailing slash; a board's address is `<base>/b/<link id>`. Pages come first. */
 export function sitemapXml(base: string, entries: readonly SitemapEntry[], pages: readonly SitemapPage[] = []): string {
@@ -86,11 +113,15 @@ onListingsReset(() => {
   kept = null
 })
 
-/** The sitemap, made at most once per SITEMAP_TTL_MS (kept in memory; a restart makes it again). */
-export function sitemap(db: Db, base: string, now = Date.now(), env: Record<string, string | undefined> = process.env): string {
-  const key = `${base}\n${exploreOn(env)}`
+/**
+ * The sitemap, made at most once per SITEMAP_TTL_MS (kept in memory; a restart makes it again).
+ * `extra` is the configured list as given (`appConfig.wirebender.sitemap`), unchecked.
+ */
+export function sitemap(db: Db, base: string, now = Date.now(), env: Record<string, string | undefined> = process.env, extra?: unknown): string {
+  const paths = sitemapExtra(extra)
+  const key = `${base}\n${exploreOn(env)}\n${paths.join('\n')}`
   if (kept && kept.key === key && now >= kept.at && now - kept.at < SITEMAP_TTL_MS) return kept.xml
-  const pages = sitemapPages(db, now, env).slice(0, MAX_SITEMAP_URLS)
+  const pages = sitemapPages(db, now, env, paths).slice(0, MAX_SITEMAP_URLS)
   kept = { key, at: now, xml: sitemapXml(base, sitemapEntries(db, MAX_SITEMAP_URLS - pages.length, now), pages) }
   return kept.xml
 }
