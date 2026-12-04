@@ -255,6 +255,28 @@ solder bridge, plus the board settings and the bench settings as their own value
 - Connection state: live, or reconnecting (read-only).
 - No conflict banner any more: there is no file on disk to disagree with.
 
+### Open point: two copies that make an item with the same id at the same moment (2026-12-04)
+
+Found by reading, in the review of pull request 16; on main since the first live version, for
+trails, wires and jumpers alike. Not fixed: the owner decides.
+
+- **What happens.** A new trail or wire takes the first free id on the board as that copy sees
+  it (`nextTrailId`, `nextWireId` in `core/edit.ts`: `T1`, `W1`, ...). The live document keeps a
+  section's items in a map keyed by that id (`shared/yboard.ts` `SECTIONS`). Two copies of one
+  board (two tabs, a tablet and a computer) that each draw a link before seeing the other's both
+  write the key `W1`. The document keeps one value for a key, so one of the two wires is gone
+  from every copy, with no message. Its author sees their wire turn into the other one.
+- **A failing case to hold a fix to.** Two documents synced from one board with no wires; on
+  each, `writeBoard` adds a different `W1` (`B5`-`F5` on one, `C9`-`H9` on the other); sync both
+  ways. Wanted: both wires on both copies, under two ids. Today: one wire, on both.
+- **Why it was not done here.** The two small fixes that come to mind both reach past the
+  editor: a copy that re-keys its own item when a remote item arrives under the id it just made
+  must tell "made at the same moment" from "edited later by someone else", which the document
+  does not say; and a server that refuses the second writer's item needs a refusal the room does
+  not have (it rejects a whole update, and closes the socket). Ids chosen so that two copies
+  cannot collide (a copy's own prefix, or a random suffix) would end it at the source, but that
+  is a change to how ids read on the bench sheet, which is the owner's call.
+
 ## 7. Revisions, undo and history
 
 **Every change is a revision**: who made it (account, account via token "Claude", or the

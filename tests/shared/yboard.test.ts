@@ -70,6 +70,22 @@ describe('Board <-> Yjs', () => {
     expect(got).toEqual(after)
   })
 
+  // An open point of the service design (§6, 2026-12-04), not fixed: both copies take the first
+  // free id, the document keeps one value per id, and one wire is lost without a word. Written
+  // as the wanted outcome, so the day it holds this test says so (`fails` then fails).
+  it.fails('two copies that each draw a wire at the same moment both keep theirs', () => {
+    const empty: BoardFile = { ...board2(), wires: [], trails: [] }
+    const a = new Y.Doc()
+    const c = new Y.Doc()
+    boardToDoc(a, empty)
+    sync(a, c)
+    const wire = (points: string[]) => ({ id: 'W1', kind: 'laid' as const, side: 'top' as const, points, bareSegments: [], joints: [] })
+    writeBoard(a, empty, { ...empty, wires: [wire(['B5', 'F5'])] })
+    writeBoard(c, empty, { ...empty, wires: [wire(['C9', 'H9'])] })
+    sync(a, c)
+    expect(load(a).wires.map(w => w.points).sort()).toEqual([['B5', 'F5'], ['C9', 'H9']])
+  })
+
   it('writeBoard deletes removed items and adds new ones at the end', () => {
     const before = board2()
     const doc = new Y.Doc()
