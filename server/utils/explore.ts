@@ -132,8 +132,10 @@ export function explorePage(db: Db, ask: ExploreAsk, base: string, report: strin
   // A page past the last one is no page.
   if (rows.length === 0 && ask.page > 1) return { kind: 'missing' }
   const uses = tagUses(db, now)
-  // A tag no listable board carries has no page; with a type picked, "none of this type" is still a page.
-  if (ask.tag !== null && rows.length === 0 && (ask.type === null || !uses.some(u => u.tag === ask.tag))) return { kind: 'missing' }
+  // A tag no listable board carries still has a page: an empty one, `noindex` (shared/explore.ts
+  // `exploreHead`) and never in the sitemap. Every new board's tags link here for its first
+  // day. Only listable boards are read, so the page is the same whether no board has the tag
+  // or only boards that are not listable do: it reveals nothing.
   const featured = ask.tag === null && ask.page === 1
     ? listedBoards(db, now, { tag: FEATURED_TAG, type: ask.type, limit: FEATURED_MAX, offset: 0 }).all()
     : []

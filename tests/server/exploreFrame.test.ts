@@ -178,13 +178,25 @@ describe('who a browse page is drawn for, and what may keep it', () => {
   })
 
   it('an address that is no page is 404 for both, kept by nothing shared', async () => {
-    const guest = await ask(event('/explore/tag/nobody-uses-this', {}))
+    const guest = await ask(event('/explore/tag/featured', {}))
     expect(guest.e.status).toBe(404)
     expect(guest.e.headers).toEqual(GUEST)
+    for (const url of ['/explore/tag/x', '/explore/tag/unused-tag?page=2', '/explore?page=0']) expect((await ask(event(url, {}))).e.status, url).toBe(404)
     session = { user: { id: newUser() } }
     const account = await ask(event('/explore?page=9'))
     expect(account.e.status).toBe(404)
     expect(account.viewer).toBe('account')
+    expect(account.e.headers).toEqual(ACCOUNT)
+  })
+
+  it('a tag no listed board carries is a page all the same: 200, empty, for both', async () => {
+    const guest = await ask(event('/explore/tag/nobody-uses-this', {}))
+    expect(guest.e.status).toBeUndefined()
+    expect(guest.e.context.explore).toMatchObject({ kind: 'page', tag: 'nobody-uses-this', boards: [] })
+    expect(guest.e.headers).toEqual(GUEST)
+    session = { user: { id: newUser() } }
+    const account = await ask(event('/explore/tag/nobody-uses-this'))
+    expect(account.e.status).toBeUndefined()
     expect(account.e.headers).toEqual(ACCOUNT)
   })
 

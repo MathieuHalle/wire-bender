@@ -74,10 +74,16 @@ export interface ExploreHead { title: string, meta: Meta[], link: { rel: 'canoni
 
 const NOINDEX: Meta = { name: 'robots', content: 'noindex' }
 
+/** When a board shows in the listings, for a page with none to show. */
+export const LISTED_WHEN = 'A board appears here a day after its last change, once anyone with its link can view it and it has at least one part.'
+
+/** A tag's page with no board to show: any tag has one, so it is never indexed (and never in the sitemap). */
+export const emptyTagPage = (data: ExplorePage): boolean => data.tag !== null && data.boards.length === 0
+
 /**
  * The page's head. Indexable: the unfiltered pages, each page number its own canonical
  * address. A page filtered by board type is `noindex` (its boards are all on the unfiltered
- * page), and so is the 404. The picture is the first card's.
+ * page), and so are a tag's page with no board and the 404. The picture is the first card's.
  */
 export function exploreHead(data: ExploreData | null): ExploreHead {
   if (!data || data.kind === 'missing') return { title: `${EXPLORE_MISSING_TITLE} · ${SITE_NAME}`, meta: [NOINDEX], link: [] }
@@ -108,6 +114,6 @@ export function exploreHead(data: ExploreData | null): ExploreHead {
     { name: 'twitter:title', content: title },
     { name: 'twitter:description', content: description }
   ]
-  if (data.type) return { title: `${title} · ${SITE_NAME}`, meta: [...meta, NOINDEX], link: [] }
+  if (data.type || emptyTagPage(data)) return { title: `${title} · ${SITE_NAME}`, meta: [...meta, NOINDEX], link: [] }
   return { title: `${title} · ${SITE_NAME}`, meta, link: [{ rel: 'canonical', href: url }] }
 }

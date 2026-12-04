@@ -158,6 +158,10 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
     board('Render Mixer', ['audio', 'mixer'])
     board('Render Private', ['fuzz'], { visibility: 'private' })
     board('Render Fresh', ['fuzz'], {}, false)
+    // Tags no listed board carries: one on a private board, one on a hidden one, one on a board made today.
+    board('Render Secret', ['secret-tag'], { visibility: 'private' })
+    board('Render Hidden', ['hidden-tag'], { hiddenAt: Date.now() })
+    board('Render Today', ['today-tag0'], {}, false)
     db.$client.close()
 
     cookies.ada = await sessionCookie({ user: { id: ada } })
@@ -283,7 +287,7 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
   })
 
   it('an address that is no page: 404, not indexable, in the frame of who asks', async () => {
-    const guest = await get(on, '/explore/tag/nobody-uses-this')
+    const guest = await get(on, '/explore/tag/featured')
     expect(guest.status).toBe(404)
     expect(guest.html).toContain('noindex')
     expect(guest.html).toContain('data-viewer="guest"')
@@ -292,6 +296,38 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
     expect(account.status).toBe(404)
     expect(account.html).toContain('data-viewer="account"')
     expect(account.headers.get('cache-control')).toBe('private, no-store')
+  })
+
+  // Browser test of 4 December 2026: a new board's public page links each of its tags to the
+  // tag's page, which was 404 until a listed board had the tag: for a day, every link was dead.
+  it('a tag no listed board carries: an empty page, not indexable, the same whether or not a board that is not listed has the tag', async () => {
+    const unused = await get(on, '/explore/tag/unused-tag')
+    expect(unused.status).toBe(200)
+    expect(unused.html).toContain('No boards tagged unused-tag yet. A board appears here a day after its last change')
+    expect(unused.html).toContain('noindex')
+    expect(unused.html).not.toContain('rel="canonical"')
+    expect(unused.html).toContain('data-viewer="guest"')
+    expect(anchor(unused, '/explore')).toBeDefined()
+    expect(h1s(unused)).toBe(1)
+    // The same bytes, but for the tag asked (the four tags are as long as each other).
+    for (const tag of ['secret-tag', 'hidden-tag', 'today-tag0']) {
+      const p = await get(on, `/explore/tag/${tag}`)
+      expect(p.status, tag).toBe(200)
+      expect(p.html.replaceAll(tag, 'unused-tag'), tag).toBe(unused.html)
+      expect(p.headers.get('cache-control'), tag).toBe(unused.headers.get('cache-control'))
+      expect(p.html, tag).not.toContain('Render')
+    }
+    // The data route says the same.
+    const data = async (tag: string) => (await fetch(`${on.base}/api/explore?tag=${tag}`)).text()
+    expect((await data('secret-tag')).replaceAll('secret-tag', 'unused-tag')).toBe(await data('unused-tag'))
+    expect(JSON.parse(await data('unused-tag'))).toMatchObject({ kind: 'page', tag: 'unused-tag', boards: [] })
+    // Never in the sitemap; a tag with a listed board is, and its page is indexable.
+    const xml = await (await fetch(`${on.base}/sitemap.xml`)).text()
+    for (const tag of ['unused-tag', 'secret-tag', 'hidden-tag', 'today-tag0']) expect(xml, tag).not.toContain(tag)
+    expect(xml).toContain(`${on.base}/explore/tag/audio`)
+    expect((await get(on, '/explore/tag/audio')).html).not.toContain('noindex')
+    // What cannot be a tag, and a reserved tag, are still no page.
+    for (const url of ['/explore/tag/x', '/explore/tag/featured', '/explore/tag/unused-tag?page=2']) expect((await get(on, url)).status, url).toBe(404)
   })
 
   it('the dashboard\'s own pages are still the server\'s to refuse a guest', async () => {

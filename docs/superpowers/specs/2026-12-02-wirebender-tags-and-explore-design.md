@@ -575,3 +575,29 @@ assistant, an admin's `featured`, a full list, a second change during the retry)
 tag field. Not seen in a browser: the editor itself after these changes (no browser on the
 machine that made them), so the focus staying in the field in Chrome is argued from the
 cause, not observed.
+
+## Any tag has a page (added 2026-12-04, browser test of 4 December)
+
+**What was seen.** A board's public page links each of its tags to `/explore/tag/<tag>`. That
+address was 404 until a *listed* board carried the tag, and no board is listed for its first
+day (never, if hidden): every new board's tag links led to "Page not found".
+
+**Now** (this overrules "a tag with no listable board is `404`" above):
+
+- For any tag in its clean form, `/explore/tag/<tag>` is `200`: the browse frame, the heading,
+  the filters, and "No boards tagged <tag> yet. A board appears here a day after its last
+  change, once anyone with its link can view it and it has at least one part."
+- That empty page is `noindex`, has no canonical address, and is never in the sitemap (which
+  still lists only tags with a listable board). A tag's page with boards is indexable as before.
+- It reveals nothing: the page is made from listable boards only, so it is byte for byte the
+  same (but for the tag in the address) whether no board has the tag or only private, hidden,
+  trashed or day-old boards do. `GET /api/explore?tag=` answers the same data.
+- Still 404: what cannot be a tag (`/explore/tag/x`), a reserved tag (`featured`), a page
+  number past the last (`?page=2` of an empty tag), and everything while the browse page is off.
+- Cost: an invented tag is one indexed query that finds nothing, kept for a minute like any
+  page; the kept answers are capped (`MAX_KEPT`) as before.
+
+Tested: the data (`tests/server/explore.test.ts`), the middleware's status and headers
+(`exploreFrame.test.ts`), and the built server's HTML for an unused tag against a private
+board's, a hidden board's and a day-old board's tag, compared to the byte, with the sitemap
+(`exploreRender.test.ts`).
