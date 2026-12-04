@@ -29,6 +29,7 @@ import { explorePath, reportHref } from '#shared/explore'
 import { boardShell, hiddenTabs as hiddenTabsFor, isPlain } from '~/utils/boardShell'
 import { keysLine } from '~/utils/keys'
 import { sideTitle } from '~/utils/sideTitle'
+import { drawingLine, pencilBoard, pencilLine } from '~/utils/pencilHelp'
 
 // `id` is the key the board was opened by: its board id (the owner) or its share link id
 // (everyone else, who never sees the board id).
@@ -349,13 +350,15 @@ const drawFrom = computed(() => {
   const end = d && board.value ? drawingEnd(board.value, d) : null
   return end ? { side: d!.side, hole: parseHole(end) } : null
 })
-const hint = computed(() => (drawing.value
-  ? drawing.value.jumper
-    ? `Drawing jumper ${drawing.value.trailId}: click the last hole again or press Esc to end`
-    : `Drawing ${drawing.value.trailId} on ${drawing.value.side}: click the last hole again or press Esc to end`
+/** What the Pencil draws on this board: jumpers, trails, or wire links on the parts side. */
+const pencilKind = computed(() => (board.value ? pencilBoard(board.value.board) : undefined))
+const hint = computed(() => (drawing.value && pencilKind.value
+  ? drawingLine(pencilKind.value, drawing.value)
   : tool.value === 'place' && lockedTitle.value === null
     ? placeHint(placeChoice.value, placing.value, placeView.value, placingTwoLead.value)
-    : moveHint(held.value, preview.value, lockedTitle.value === PAUSED_TITLE)))
+    : tool.value === 'pencil' && lockedTitle.value === null && pencilKind.value
+      ? pencilLine(pencilKind.value)
+      : moveHint(held.value, preview.value, lockedTitle.value === PAUSED_TITLE)))
 
 /** What the Move tool holds, as each side draws it (a held part's leg folds on the bottom too). */
 const moving = computed<Record<Side, Moving | null>>(() => {
@@ -424,7 +427,7 @@ function editsHidden(side: Side, a: Hole, b?: Hole): boolean {
   const lb = live.board.value
   if (!lb || !hiddenSet.value.size) return false
   const t = editTarget(lb, hiddenSet.value, side, a, b)
-  if (t) warn(`Trail ${t} is hidden: show it in Layers to edit it.`)
+  if (t) warn(`${lb.wires.some(w => w.id === t) ? 'Wire' : 'Trail'} ${t} is hidden: show it in Layers to edit it.`)
   return t !== null
 }
 const sideEvents = Object.fromEntries((['top', 'bottom'] as const).map(s => [s, {
@@ -1106,6 +1109,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             :view-only="viewOnly"
             :breadboard="board?.board.type === 'breadboard'"
             :stripboard="!!board && isStripboard(board.board)"
+            :pencil="pencilKind"
             @edit-part="(f, done) => done(editSelected(f))"
             @delete-part="deleteSelected()"
             @close-part="selected = null"

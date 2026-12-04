@@ -6,6 +6,7 @@ import { placePart } from '~core/footprints'
 import { holeName } from '~core/holes'
 import { buildConnectivity } from '~core/connectivity'
 import { ALL_LAYERS, type Layers } from '../../app/utils/layers'
+import { mk } from '../core/helpers'
 import {
   boardItems, drawnBoard, drawnPlaced, editTarget, groupState, hiddenCount, HIDDEN_PREFIX, hiddenKey, itemKey,
   itemLit, itemNets, itemsAtFinding, loadHidden, matchItems, parseHidden, pickableBoard, pruneHidden, saveHidden, setShown, showAll, toggleGroup,
@@ -282,6 +283,14 @@ describe('editTarget: no edits on what is hidden', () => {
     expect(editTarget(b, new Set([`trail:${t.id}`]), t.side, h0, h1)).toBe(t.id)
     expect(editTarget(b, new Set(), t.side, h0, h1)).toBeNull()
     expect(editTarget(b, new Set([`trail:${t.id}`]), t.side, h1)).toBe(t.id)
+  })
+  it('names a hidden wire link an erase would take out (the parts side of a one-sided board only)', () => {
+    const link = { id: 'W1', kind: 'laid' as const, side: 'top' as const, points: ['B5', 'F5'], bareSegments: [], joints: [] }
+    const one = mk({ wires: [link] })
+    const at = [{ col: 5, row: 3 }, { col: 5, row: 4 }] as const
+    expect(editTarget(one, new Set(['wire:W1']), 'top', at[0], at[1])).toBe('W1')
+    expect(editTarget(one, new Set(), 'top', at[0], at[1])).toBeNull()
+    expect(editTarget(mk({ board: { type: 'two-sided' }, wires: [link] }), new Set(['wire:W1']), 'top', at[0], at[1])).toBeNull()
   })
 })
 

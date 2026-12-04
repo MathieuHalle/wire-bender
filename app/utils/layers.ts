@@ -45,9 +45,14 @@ export function visibleTag(tag: Tag | undefined, layers: Layers): boolean {
 /** The tools that edit trails and joints. */
 const EDITING: readonly Tool[] = ['pencil', 'erase', 'joint']
 
-/** The Edit tab's one-line warning while editing what is not drawn; null otherwise. */
-export function blindHint(tool: Tool, layers: Layers): string | null {
-  return EDITING.includes(tool) && !layers.trails
-    ? 'Trails are hidden: you\'re drawing blind.'
-    : null
+/**
+ * The Edit tab's one-line warning while editing what is not drawn; null otherwise. `links`: a
+ * board whose parts side takes wire links from the Pencil (a one-sided board), where Wires
+ * hidden is drawing blind too.
+ */
+export function blindHint(tool: Tool, layers: Layers, links = false): string | null {
+  if (!EDITING.includes(tool)) return null
+  if (!layers.trails) return 'Trails are hidden: you\'re drawing blind.'
+  if (links && tool !== 'joint' && !layers.wires) return 'Wires are hidden: a wire link on the top side will not show.'
+  return null
 }

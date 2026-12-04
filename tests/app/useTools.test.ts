@@ -935,3 +935,74 @@ describe('Inspect: the selected part', () => {
     expect(f.board.value!.parts).toHaveLength(1)
   })
 })
+
+describe('the pencil on the parts side of a one-sided board (a wire link)', () => {
+  const strips = { cols: 20, strips: 'ABCDEFGHIJ'.split('').map(r => ({ from: `${r}1`, to: `${r}20` })) }
+  const start = () => {
+    const x = fakeBoard(mk({ board: strips }))
+    const tools = createTools(x.deps)
+    tools.tool.value = 'pencil'
+    return { ...x, tools }
+  }
+  test('two clicks make the wire in one undo step; the first changes nothing; undo and redo take it and bring it back', () => {
+    const { deps, board, applied, notes, tools } = start()
+    tools.onHoleClick('top', h('B5'))
+    expect(applied).toHaveLength(0)
+    expect(notes).toEqual([])
+    expect(tools.drawing.value).toEqual({ trailId: 'W1', side: 'top', jumper: true, start: 'B5' })
+    tools.onHoleClick('top', h('F5'))
+    expect(applied).toHaveLength(1)
+    expect(board.value!.wires).toEqual([{ id: 'W1', kind: 'laid', side: 'top', points: ['B5', 'F5'], bareSegments: [], joints: [] }])
+    expect(board.value!.trails).toEqual([])
+    tools.onHoleClick('top', h('F5'))
+    expect(applied).toHaveLength(1)
+    expect(tools.drawing.value).toBeNull()
+    deps.undo()
+    expect(board.value!.wires).toEqual([])
+    deps.redo()
+    expect(board.value!.wires.map(w => w.points)).toEqual([['B5', 'F5']])
+  })
+  test('undo while drawing drops the drawing; Esc before the second click leaves nothing', () => {
+    const { deps, board, tools } = start()
+    tools.onHoleClick('top', h('B5'))
+    tools.onHoleClick('top', h('F5'))
+    expect(tools.drawing.value?.trailId).toBe('W1')
+    deps.undo()
+    expect(tools.drawing.value).toBeNull()
+    tools.onHoleClick('top', h('C3'))
+    tools.onKeydown(key('Escape'))
+    expect(tools.drawing.value).toBeNull()
+    expect(board.value!.wires).toEqual([])
+  })
+  test('a click on the bottom while a link is half drawn ends it and starts a trail there', () => {
+    const { board, tools } = start()
+    tools.onHoleClick('top', h('B5'))
+    tools.onHoleClick('bottom', h('C3'))
+    expect(tools.drawing.value).toEqual({ trailId: 'T1', side: 'bottom' })
+    expect(board.value!.wires).toEqual([])
+  })
+  test('a refused hole says why and keeps the drawing', () => {
+    const x = fakeBoard(mk({ board: strips, parts: [{ ref: 'J1', footprint: 'header-1x1', at: 'F5', rotation: 0, pins: { 1: null } }] }))
+    const tools = createTools(x.deps)
+    tools.tool.value = 'pencil'
+    tools.onHoleClick('top', h('B5'))
+    tools.onHoleClick('top', h('F5'))
+    expect(x.notes).toEqual(['Hole F5 holds J1.1: a wire end needs a hole of its own (click another hole on the same strip).'])
+    expect(x.applied).toHaveLength(0)
+    expect(tools.drawing.value?.start).toBe('B5')
+  })
+  test('Erase takes the link out, and Move picks it up and sets it down', () => {
+    const { board, applied, tools } = start()
+    for (const n of ['B5', 'F5', 'F5']) tools.onHoleClick('top', h(n))
+    tools.tool.value = 'move'
+    tools.onMoveClick('top', { col: 5, row: 4 }) // on the wire's line, at D5
+    expect(tools.held.value?.pick).toMatchObject({ kind: 'wire', id: 'W1' })
+    tools.onMoveClick('top', { col: 8, row: 4 })
+    tools.onMoveClick('top', { col: 8, row: 4 })
+    expect(board.value!.wires.map(w => w.points)).toEqual([['B8', 'F8']])
+    tools.tool.value = 'erase'
+    tools.onSegmentClick('top', h('C8'), h('D8'))
+    expect(board.value!.wires).toEqual([])
+    expect(applied).toHaveLength(3)
+  })
+})

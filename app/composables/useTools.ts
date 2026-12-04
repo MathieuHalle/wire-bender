@@ -1,4 +1,4 @@
-// The editing tools: pencil (draw trails), erase (cut a segment), joint (toggle a solder
+// The editing tools: pencil (draw trails; wire links on the parts side of a one-sided board; jumpers on a breadboard), erase (cut a segment), joint (toggle a solder
 // joint), move (pick up a part, a wire or a wire end and set it down elsewhere), inspect
 // (no edits), navigate (no edits; every left-drag pans the canvas), place (add a part from the library). Every successful click is one `apply`, so one undo step; a
 // rejected edit changes nothing and shows its reason. All edits go through core/edit.

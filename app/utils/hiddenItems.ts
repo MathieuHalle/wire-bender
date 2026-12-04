@@ -10,6 +10,7 @@ import { holeKey, parseHole, pathHoles, walkHoles, type Hole } from '~core/holes
 import { placePart, type PlacedPart } from '~core/footprints'
 import type { BoardFile, Side } from '~core/schema'
 import type { Connectivity } from '~core/connectivity'
+import { drawsLink } from '~core/edit'
 import type { Lit } from './boardView'
 import type { Layers } from './layers'
 
@@ -250,9 +251,9 @@ export function itemNets(conn: Connectivity, key: string): string[] {
 }
 
 /**
- * The hidden trail an edit tool would change, or null: the segment a-b for Erase (the
- * first trail on the side over it, as `eraseSegment` picks), the hole a for Joint (the
- * trails passing it, when every one is hidden). Edits on hidden items are refused.
+ * The hidden trail (or wire link) an edit tool would change, or null: the segment a-b for Erase
+ * (the first trail on the side over it, or the wire link, as `eraseSegment` picks), the hole a
+ * for Joint (the trails passing it, when every one is hidden). Edits on hidden items are refused.
  */
 export function editTarget(board: BoardFile, hidden: ReadonlySet<string>, side: Side, a: Hole, b?: Hole): string | null {
   const ka = holeKey(a)
@@ -271,7 +272,20 @@ export function editTarget(board: BoardFile, hidden: ReadonlySet<string>, side: 
       const p = path(t).map(holeKey)
       return p.some((x, i) => i + 1 < p.length && ((x === ka && p[i + 1] === kb) || (x === kb && p[i + 1] === ka)))
     })
-    return t && off(t.id) ? t.id : null
+    if (t) return off(t.id) ? t.id : null
+    // Where the pencil draws wire links (the parts side of a one-sided board), Erase takes a laid wire out.
+    if (!drawsLink(board, side)) return null
+    const w = board.wires.find((w) => {
+      if (w.side !== side || w.kind !== 'laid') return false
+      let p: string[]
+      try {
+        p = walkHoles(w.points.map(parseHole)).map(holeKey)
+      } catch {
+        return false
+      }
+      return p.some((x, i) => i + 1 < p.length && ((x === ka && p[i + 1] === kb) || (x === kb && p[i + 1] === ka)))
+    })
+    return w && hidden.has(itemKey('wire', w.id)) ? w.id : null
   }
   const passing = trails.filter(t => path(t).some(h => holeKey(h) === ka))
   return passing.length && passing.every(t => off(t.id)) ? passing[0]!.id : null
