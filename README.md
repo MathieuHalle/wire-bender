@@ -179,6 +179,48 @@ The browse pages are drawn in the app's own frame, for everyone: the sidebar of 
 
 The listing is the same for both. A page sent to a signed-in person leaves with `Cache-Control: private, no-store`, a guest's with `private, no-cache`, both with `Vary: Cookie`: no cache can hand one person's sidebar to another, and a guest's page sets no cookie. On a phone the sidebar opens from the button at the top of the page, as on every other page of the app. A visitor's view of a board (`/b/<link>`) keeps its own full-screen frame.
 
+#### The frame and its footer
+
+Every page but the board editor (`/b/<link>`) is drawn in that same frame: the board lists and the settings, the browse pages, and also the start page, `/login`, `/logout`, `/setup`, `/pair`, the consent page for an assistant (`/oauth/authorize`), the two pages of a deleted account, and the error page (an unknown address, a page that failed). What is said above about the browse pages holds for all of them:
+
+- The sidebar is a signed-in person's or a guest's, decided by the server before it sends the page. On `/login` a guest has no **Sign in** entry (it would lead to the page being shown). A device that local mode has not paired yet sees the pairing page with a guest's sidebar: none of the owner's sections, no search, no account control.
+- Any page drawn in the frame leaves with `Vary: Cookie` and `Cache-Control: private, no-store` (signed in, or local mode's own computer) or `private, no-cache` (a guest). This is the layout's own rule, applied as the page is rendered, not a list of addresses: a page that an extending app draws in the layout (`definePageMeta({ layout: 'dashboard' })`) gets it too, and a page outside the frame is not touched.
+- A guest is still sent from `/boards` and `/settings` (and everything under them) to the sign-in page by the server, before anything is drawn. A page of your own that needs an account belongs under one of those two prefixes, with `middleware: 'signed-in'`.
+
+**A footer under every page.** The frame has a place for a site footer: at the end of each page's scrolling column, so at the bottom of the window on a short page and after the content on a long one; never fixed over the page and never in the sidebar. This app has no footer and draws nothing there. An app that extends WireBender as a layer supplies one by defining a component with the same name as this app's empty one, `app/components/SiteFooter.vue`:
+
+```vue
+<!-- app/components/SiteFooter.vue in the extending app -->
+<template>
+  <footer class="border-t border-default px-4 py-6 text-sm text-muted sm:px-6">
+    <NuxtLink to="/terms">Terms</NuxtLink>
+  </footer>
+</template>
+```
+
+Nuxt lets a component of the extending app replace the layer's component of the same name, so nothing is configured. The footer is in the server's HTML (real links for a search engine) and must be the same for every visitor: do not put anything about who is signed in into it. It then shows under every page of the frame, yours and this app's, the error page included; not on the board editor.
+
+To get the footer (and the navbar with the button that opens the sidebar on a phone), a page of yours in the layout is a `FramePanel`, the panel every page of this app uses, with the slots `#header` and `#body`:
+
+```vue
+<script setup lang="ts">
+definePageMeta({ layout: 'dashboard' })
+</script>
+
+<template>
+  <FramePanel id="guides">
+    <template #header>
+      <UDashboardNavbar />
+    </template>
+    <template #body>
+      <h1>Guides</h1>
+    </template>
+  </FramePanel>
+</template>
+```
+
+`FramePage` is the same with a small card in the middle (what `/login` uses). A page that uses Nuxt UI's `UDashboardPanel` directly is still in the frame and gets the cache headers, but has no footer.
+
 #### Adding your own entries to the sidebar
 
 An app that extends WireBender as a [Nuxt layer](https://nuxt.com/docs/getting-started/layers) (`extends: ['./node_modules/wirebender']`) can add links to the sidebar without replacing the layout, in its own `app/app.config.ts`. Nuxt merges it with this app's (lists are joined, yours first):
@@ -196,13 +238,17 @@ export default defineAppConfig({
       foot: [
         { label: 'Terms', to: '/terms' },
         { label: 'Privacy', to: '/privacy' }
-      ]
+      ],
+      // Optional: `false` takes the built-in "Help & docs" entry out of the foot.
+      help: true
     }
   }
 })
 ```
 
-Each entry is `{ label, to, icon?, external? }`. `to` is a path of your site (`/guides`) or an `https://` address; an `https://` address, and an entry with `external: true`, opens in a new tab with `rel="noopener"` and says so to a screen reader. `icon` is the name of a [Lucide](https://lucide.dev/icons) icon as `i-lucide-<name>` (or `i-simple-icons-<name>`); without one the entry gets a plain one, since the collapsed sidebar shows icons only. The entries are ordinary links in the server's HTML, so a search engine follows them. At most 12 in each list. An entry that does not fit (no text label, a `to` that is anything else, such as `http:`, `javascript:` or `//other.site`) is left out without an error; a bad icon name is dropped and the entry kept. Empty by default.
+Each entry is `{ label, to, icon?, external? }`. `to` is a path of your site (`/guides`) or an `https://` address; an `https://` address, and an entry with `external: true`, opens in a new tab with `rel="noopener"` and says so to a screen reader. `icon` is the name of a [Lucide](https://lucide.dev/icons) icon as `i-lucide-<name>` (or `i-simple-icons-<name>`); without one the entry gets a plain one, since the collapsed sidebar shows icons only. The entries are ordinary links in the server's HTML, so a search engine follows them. At most 12 in each list. An entry that does not fit (no text label, a `to` that is anything else, such as `http:`, `javascript:` or `//other.site`) is left out without an error; a bad icon name is dropped and the entry kept. Empty by default. An entry of your site is shown as the current page on its own page and on the pages under it (`/guides/first-board` for `/guides`).
+
+`help` is about the one entry this app puts at the foot itself, **Help & docs** (a link to this README). It shows unless your config says exactly `help: false`; any other value keeps it. Switch it off when your own footer or pages do that job. A copy you host yourself has no footer of its own, so the default keeps the entry.
 
 #### Adding your own pages to the sitemap
 

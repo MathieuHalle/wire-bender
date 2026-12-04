@@ -251,7 +251,7 @@ export function navLinks(raw: unknown): NavLink[] {
 export interface SidebarEntry extends NavLink {
   icon: string
   account?: true
-  /** The current page (set where the router would not say so by itself). */
+  /** The current page (set where the router would not say so by itself: a page under the entry's own). */
   active?: boolean
   children?: SidebarEntry[]
 }
@@ -264,15 +264,18 @@ export interface SidebarFacts {
   explore: boolean
   /** The page being shown, with its query (`route.fullPath`). */
   path: string
-  /** App config `wirebender.nav`, as found: `{ main, foot }`. */
+  /** App config `wirebender.nav`, as found: `{ main, foot, help }`. */
   extra?: unknown
 }
 
 export interface Sidebar {
   main: SidebarEntry[]
-  /** Above the account control: help, then the configured foot links. */
+  /** Above the account control: help (unless the configuration switches it off), then the configured foot links. */
   foot: SidebarEntry[]
-  /** The foot's control: the account menu, local mode's, a sign-in link, or none (a guest while the mode is unknown). */
+  /**
+   * The foot's control: the account menu, local mode's, a sign-in link, or none (a guest while
+   * the mode is unknown, and on the pages where a sign-in link would lead nowhere: SIGN_IN_PAGES).
+   */
   control: AccountControl | null
   /** Where the sign-in link goes: back to this page afterwards when it is a browse page. */
   signIn: string
@@ -282,8 +285,40 @@ export interface Sidebar {
 
 export const HELP_LINK = { label: 'Help & docs', to: 'https://github.com/WireBenderNetOrg/wire-bender#readme', icon: 'i-lucide-circle-help', external: true }
 
-/** A configured entry with the icon it shows when it names none. */
-const withIcon = (l: NavLink): SidebarEntry => ({ ...l, icon: l.icon ?? (l.external ? 'i-lucide-external-link' : 'i-lucide-file-text') })
+/**
+ * Whether the built-in "Help & docs" entry shows (`wirebender.nav.help`): yes, unless the
+ * configuration says exactly `false`. An app that extends this one and has its own footer or
+ * help page switches it off; anything else found there (a string, a number, nothing) keeps it.
+ */
+export function showsHelp(raw: unknown): boolean {
+  return raw !== false
+}
+
+/**
+ * Whether the page at `path` is the entry's own or one under it (`/guides/self-host` for
+ * `/guides`), read as the router reads a path. Never for an address of another site, and the
+ * start page is only itself.
+ */
+export function isUnder(path: string, to: string): boolean {
+  if (!isSitePath(to)) return false
+  const page = normalPath(path)
+  const entry = normalPath(to)
+  return page === entry || (entry !== '/' && page.startsWith(`${entry}/`))
+}
+
+/** A configured entry with the icon it shows when it names none, and whether it is the current page. */
+const configured = (path: string) => (l: NavLink): SidebarEntry => ({
+  ...l,
+  icon: l.icon ?? (l.external ? 'i-lucide-external-link' : 'i-lucide-file-text'),
+  ...(l.external ? {} : { active: isUnder(path, l.to) })
+})
+
+/**
+ * The pages where a guest is given no "Sign in" entry: the sign-in page itself (the entry
+ * would point at the page being shown), and the page of an account waiting for its deletion
+ * (it is signed in; that page has its own Restore and Sign out).
+ */
+const SIGN_IN_PAGES = new Set(['/login', '/account/deleted'])
 
 /**
  * The way back to a browse page after signing in, or null for any other page: its normal
@@ -302,26 +337,30 @@ export function exploreReturn(path: string): string | null {
  * - A guest (nobody signed in; also a suspended account, one waiting for its deletion, a
  *   session whose account is gone, and anyone the app could not identify): only public
  *   entries. "Explore" on a server that has it, then the configured ones; at the foot a
- *   sign-in link. Never Boards, Shared with me, Trash or Settings, and no search.
+ *   sign-in link (not on the sign-in page itself). Never Boards, Shared with me, Trash or
+ *   Settings, and no search. A device local mode has not paired yet is such a guest, with no
+ *   sign-in link (local mode has none): on the pairing page it is shown none of the owner's sections.
  * - An account: Boards (My boards, Shared with me, Trash), Explore, the configured entries,
  *   Settings last; the account menu at the foot.
  * - The local user: the same without "Shared with me" (and without Explore: local mode
  *   never has it); the configured entries show, they are only links.
  */
 export function sidebarNav(f: SidebarFacts): Sidebar {
-  const extra = (typeof f.extra === 'object' && f.extra !== null ? f.extra : {}) as { main?: unknown, foot?: unknown }
+  const extra = (typeof f.extra === 'object' && f.extra !== null ? f.extra : {}) as { main?: unknown, foot?: unknown, help?: unknown }
   const guest = f.viewer !== 'account' && f.viewer !== 'local'
   const lists: BoardList[] = f.viewer === 'local' ? ['mine', 'trash'] : ['mine', 'shared', 'trash']
   const main: SidebarEntry[] = [
     ...(guest ? [] : [{ label: 'Boards', to: '/boards', icon: 'i-lucide-layout-grid', account: true as const, children: lists.map(k => ({ ...BOARD_LIST_LINKS[k], account: true as const })) }]),
     ...(f.explore ? [{ ...EXPLORE_LINK, active: isExplorePath(f.path) }] : []),
-    ...navLinks(extra.main).map(withIcon),
+    ...navLinks(extra.main).map(configured(f.path)),
     ...(guest ? [] : [{ label: 'Settings', to: '/settings', icon: 'i-lucide-settings', account: true as const }])
   ]
-  const control: AccountControl | null = f.viewer === 'local' ? 'local' : f.viewer === 'account' ? 'account' : f.mode === 'public' ? 'sign-in' : null
+  const control: AccountControl | null = f.viewer === 'local'
+    ? 'local'
+    : f.viewer === 'account' ? 'account' : f.mode === 'public' && !SIGN_IN_PAGES.has(normalPath(f.path)) ? 'sign-in' : null
   return {
     main,
-    foot: [HELP_LINK, ...navLinks(extra.foot).map(withIcon)],
+    foot: [...(showsHelp(extra.help) ? [HELP_LINK] : []), ...navLinks(extra.foot).map(configured(f.path))],
     control,
     signIn: loginPath({ next: exploreReturn(f.path) }),
     search: !guest

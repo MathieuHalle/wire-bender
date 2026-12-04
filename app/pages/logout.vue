@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Signs out (public mode), then says so. Local mode has no sign-in: on to the boards.
-definePageMeta({ layout: 'auth' })
+definePageMeta({ layout: 'dashboard' })
 useHead({ title: 'Signed out · WireBender' })
 
 const { me, failed, load, signOut } = useMe()
@@ -28,48 +28,53 @@ onMounted(run)
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
-    <p
-      v-if="!done && failed && !me"
-      class="text-sm text-error"
-    >
-      Cannot reach the WireBender server.
-    </p>
-    <template v-else-if="error">
+  <FramePage
+    id="logout"
+    name="Sign out"
+  >
+    <div class="flex flex-col gap-4">
       <p
+        v-if="!done && failed && !me"
         class="text-sm text-error"
-        role="alert"
       >
-        {{ error }}
+        Cannot reach the WireBender server.
       </p>
-      <UButton
-        label="Try again"
-        class="self-start"
-        @click="run"
-      />
-    </template>
-    <p
-      v-else-if="!done"
-      class="text-sm text-muted"
-    >
-      Signing out…
-    </p>
-    <template v-else>
-      <h1 class="text-lg font-semibold">
-        Signed out.
-      </h1>
-      <div class="flex gap-2">
+      <template v-else-if="error">
+        <p
+          class="text-sm text-error"
+          role="alert"
+        >
+          {{ error }}
+        </p>
         <UButton
-          to="/login"
-          label="Sign in again"
+          label="Try again"
+          class="self-start"
+          @click="run"
         />
-        <UButton
-          to="/"
-          label="Home"
-          color="neutral"
-          variant="outline"
-        />
-      </div>
-    </template>
-  </div>
+      </template>
+      <p
+        v-else-if="!done"
+        class="text-sm text-muted"
+      >
+        Signing out…
+      </p>
+      <template v-else>
+        <h1 class="text-lg font-semibold">
+          Signed out.
+        </h1>
+        <div class="flex gap-2">
+          <UButton
+            to="/login"
+            label="Sign in again"
+          />
+          <UButton
+            to="/"
+            label="Home"
+            color="neutral"
+            variant="outline"
+          />
+        </div>
+      </template>
+    </div>
+  </FramePage>
 </template>

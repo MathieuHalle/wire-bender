@@ -166,9 +166,63 @@ describe('the error page\'s own render (app/error.vue)', () => {
     expect(await middleware(local)).toBeUndefined()
     expect(local.status).toBeUndefined()
     publicMode()
+    session = {}
     const e = inner(publicEvent('GET', '/__nuxt_error?status=404&statusText=Page+not+found'))
     expect(await middleware(e)).toBeUndefined()
     expect(e.status).toBeUndefined()
+    expect(e.context.who).toBeUndefined()
+  })
+
+  // 2026-12-04: the error page is drawn in the app's frame, whose sidebar is a person's or a guest's.
+  it('public mode: it reads whose browser the failed request came from, and only reads', async () => {
+    publicMode()
+    const url = '/__nuxt_error?status=404&statusText=Page+not+found'
+    const id = newUser('Erin')
+    session = { user: { id } }
+    const account = inner(publicEvent('GET', url))
+    expect(await middleware(account)).toBeUndefined()
+    expect(account.status).toBeUndefined()
+    expect(account.context.who).toMatchObject({ kind: 'user', userId: id })
+    // No cookie, no session read: a cookieless visitor is a guest and is sent no cookie.
+    readSession.mockClear()
+    const guest = inner(publicEvent('GET', url, { cookie: '' }))
+    delete (guest.node.req.headers as Record<string, string>).cookie
+    expect(await middleware(guest)).toBeUndefined()
+    expect(guest.context.who).toBeUndefined()
+    expect(readSession).not.toHaveBeenCalled()
+    // A request made with a token is not a browser's session: a guest, and nothing is read.
+    const token = inner(publicEvent('GET', url, { authorization: 'Bearer wb_whatever' }))
+    expect(await middleware(token)).toBeUndefined()
+    expect(token.status).toBeUndefined()
+    expect(token.context.who).toBeUndefined()
+    expect(readSession).not.toHaveBeenCalled()
+    // A suspended account, and a session whose account is gone: guests, and this render ends
+    // or clears no session (the failed request itself was already decided).
+    cleared.mockClear()
+    useDb().update(users).set({ suspendedAt: Date.now() }).where(eq(users.id, id)).run()
+    const suspended = inner(publicEvent('GET', url))
+    expect(await middleware(suspended)).toBeUndefined()
+    expect(suspended.context.who).toBeUndefined()
+    expect(session).toEqual({ user: { id } })
+    session = { user: { id: 'no-such-user' } }
+    const gone = inner(publicEvent('GET', url))
+    expect(await middleware(gone)).toBeUndefined()
+    expect(gone.context.who).toBeUndefined()
+    expect(session).toEqual({ user: { id: 'no-such-user' } })
+    expect(cleared).not.toHaveBeenCalled()
+    // A session that cannot be read at all leaves a guest: the error page never fails for this.
+    readSession.mockRejectedValueOnce(new Error('bad seal'))
+    const broken = inner(publicEvent('GET', url))
+    expect(await middleware(broken)).toBeUndefined()
+    expect(broken.context.who).toBeUndefined()
+    session = {}
+  })
+
+  it('local mode: it reads nothing (no socket to trust, and local mode has no session)', async () => {
+    readSession.mockClear()
+    const e = inner(event('GET', '/__nuxt_error?status=404', undefined as unknown as string, { host: 'localhost:3002', cookie: SESSION_COOKIE }))
+    expect(await middleware(e)).toBeUndefined()
+    expect(e.context.who).toBeUndefined()
     expect(readSession).not.toHaveBeenCalled()
   })
 

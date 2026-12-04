@@ -22,7 +22,7 @@ function onImportFailed(error: { file: string, errors: string[] }) {
 </script>
 
 <template>
-  <UDashboardPanel id="boards">
+  <FramePanel id="boards">
     <template #header>
       <UDashboardNavbar title="My boards">
         <template
@@ -80,5 +80,5 @@ function onImportFailed(error: { file: string, errors: string[] }) {
       <BoardList list="mine" />
       <NewBoardModal v-model:open="creating" />
     </template>
-  </UDashboardPanel>
+  </FramePanel>
 </template>

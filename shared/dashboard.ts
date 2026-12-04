@@ -105,3 +105,19 @@ export function statedViewer(mode: 'local' | 'public', who: { kind: string, toke
 export function isExplorePath(path: string): boolean {
   return /^\/explore(\/|$)/.test(normalPath(path))
 }
+
+/**
+ * What a page drawn in the app's frame (app/layouts/dashboard.vue) tells caches: its HTML
+ * differs by who asks (the sidebar is a person's or a guest's), so `Vary: Cookie`, and never
+ * kept by a shared cache. A person's page (`account`, `local`) is kept by nothing
+ * (`private, no-store`): it is not shown from a copy after signing out. A guest's is
+ * `private, no-cache`: a browser asks again before showing its copy.
+ * `vary`: the response's `Vary` so far; `Cookie` joins it once.
+ */
+export function frameCacheHeaders(viewer: Viewer, vary?: string | string[] | number | null): { cacheControl: string, vary: string } {
+  const named = (Array.isArray(vary) ? vary.join(',') : typeof vary === 'string' ? vary : '').split(',').map(v => v.trim()).filter(v => v !== '')
+  return {
+    cacheControl: viewer === 'guest' ? 'private, no-cache' : 'private, no-store',
+    vary: named.includes('*') ? '*' : named.some(v => v.toLowerCase() === 'cookie') ? named.join(', ') : [...named, 'Cookie'].join(', ')
+  }
+}

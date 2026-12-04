@@ -365,6 +365,12 @@ without a page load were only type-checked, linted and built. The signed-in sess
 
 ## The browse pages in the app's frame (added 2026-12-03)
 
+> **2026-12-04:** the frame is no longer the browse pages' and the account's alone. Every page
+> but the board editor is drawn in it, it has a place for an extending app's footer, and the
+> cache headers are the layout's own rule: `2026-12-04-wirebender-frame-and-footer-design.md`.
+> What this section says about the sidebar and the headers still holds; "Help & docs" can now
+> be switched off by an extending app, and a guest has no "Sign in" entry on `/login`.
+
 The owner, 2026-12-03: "The explorer route should have the same sidebar, no?" The pages were
 drawn in a bare frame of their own (the app's name, "Explore", a sign-in link), also for a
 signed-in person, who lost the sidebar and had no way back to their boards. Decided the same

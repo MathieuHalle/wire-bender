@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// A browse page as a panel of the dashboard layout, like every page in it: the navbar (with
-// the button that opens the sidebar on a phone) and the listing (ExploreView.vue).
+// A browse page as a panel of the dashboard layout, like every page in it (FramePanel.vue):
+// the navbar (with the button that opens the sidebar on a phone), the listing
+// (ExploreView.vue), and the site's footer under it.
 // The navbar's name is plain text, not a heading: the page has one `<h1>`, the listing's own
 // ("Explore boards", "Boards tagged …", "Page not found"), which is the page's subject for a
 // search engine. And it is there only on a server that has the browse page: the 404 of a
@@ -13,7 +14,7 @@ const named = computed(() => showsExplore(me.value, serverExplore.value))
 </script>
 
 <template>
-  <UDashboardPanel id="explore">
+  <FramePanel id="explore">
     <template #header>
       <UDashboardNavbar>
         <template
@@ -27,5 +28,5 @@ const named = computed(() => showsExplore(me.value, serverExplore.value))
     <template #body>
       <ExploreView />
     </template>
-  </UDashboardPanel>
+  </FramePanel>
 </template>

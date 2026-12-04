@@ -6,6 +6,8 @@
 // `main`: under "Explore", for everyone, guests included; `foot`: at the sidebar's foot.
 // Each is `{ label, to, icon?, external? }`; what does not fit is left out
 // (app/utils/nav.ts `navLinks`). Empty here: this app has no pages of its own to add.
+// `help: false` takes the built-in "Help & docs" entry out of the sidebar's foot (for an app
+// whose own footer or pages do that job); anything else keeps it.
 //
 // `wirebender.sitemap`: same-site paths of that app's own public pages (`/terms`, `/guides`)
 // for `/sitemap.xml`, after the start page and the browse pages (server/utils/sitemap.ts
@@ -22,7 +24,8 @@ export default defineAppConfig({
   wirebender: {
     nav: {
       main: [] as NavLink[],
-      foot: [] as NavLink[]
+      foot: [] as NavLink[],
+      help: true as boolean
     },
     sitemap: [] as string[]
   }

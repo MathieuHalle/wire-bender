@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // A deleted account waiting for its purge sees only this page: when it goes, and a way back.
-definePageMeta({ layout: 'auth' })
+definePageMeta({ layout: 'dashboard' })
 useHead({ title: 'Account deleted · WireBender' })
 
 const DAY_MS = 24 * 3600 * 1000
@@ -38,51 +38,56 @@ async function restore() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
-    <template v-if="failed && !loading">
-      <p
-        class="text-sm text-error"
-        role="alert"
-      >
-        Cannot reach the WireBender server.
-      </p>
-      <UButton
-        label="Try again"
-        class="self-start"
-        @click="check"
-      />
-    </template>
-    <p
-      v-else-if="!user?.deletedAt"
-      class="text-sm text-muted"
-    >
-      Loading…
-    </p>
-    <template v-else>
-      <p class="text-sm">
-        You are signed in as <strong>{{ user.name }}</strong>, whose account is deleted. It
-        will be removed for good on {{ purgeOn }}, with its boards. Until then it can be restored.
-      </p>
-      <p
-        v-if="error"
-        class="text-sm text-error"
-        role="alert"
-      >
-        {{ error }}
-      </p>
-      <div class="flex gap-2">
+  <FramePage
+    id="account-deleted"
+    name="Account"
+  >
+    <div class="flex flex-col gap-4">
+      <template v-if="failed && !loading">
+        <p
+          class="text-sm text-error"
+          role="alert"
+        >
+          Cannot reach the WireBender server.
+        </p>
         <UButton
-          label="Restore"
-          :loading="restoring"
-          @click="restore"
+          label="Try again"
+          class="self-start"
+          @click="check"
         />
-        <UButton
-          to="/logout"
-          label="Sign out"
-          color="neutral"
-          variant="outline"
-        />
-      </div>
-    </template>
-  </div>
+      </template>
+      <p
+        v-else-if="!user?.deletedAt"
+        class="text-sm text-muted"
+      >
+        Loading…
+      </p>
+      <template v-else>
+        <p class="text-sm">
+          You are signed in as <strong>{{ user.name }}</strong>, whose account is deleted. It
+          will be removed for good on {{ purgeOn }}, with its boards. Until then it can be restored.
+        </p>
+        <p
+          v-if="error"
+          class="text-sm text-error"
+          role="alert"
+        >
+          {{ error }}
+        </p>
+        <div class="flex gap-2">
+          <UButton
+            label="Restore"
+            :loading="restoring"
+            @click="restore"
+          />
+          <UButton
+            to="/logout"
+            label="Sign out"
+            color="neutral"
+            variant="outline"
+          />
+        </div>
+      </template>
+    </div>
+  </FramePage>
 </template>

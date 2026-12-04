@@ -1,11 +1,14 @@
 <script setup lang="ts">
-// The shell of every dashboard page and of the public browse pages: a collapsible sidebar
-// and, signed in, the search. What the sidebar holds is decided by who is looking
-// (app/utils/nav.ts `sidebarNav`): a signed-in person's sections, or a guest's public
-// entries and a sign-in link. An app that extends this one adds entries in its app config
-// (`wirebender.nav`, app/app.config.ts).
+// The app's frame: every page but the board editor is drawn in it (the board lists and the
+// settings, the public browse pages, the start page, sign-in, setup, pairing, the error page,
+// and the pages of an app that extends this one). A collapsible sidebar and, signed in, the
+// search. What the sidebar holds is decided by who is looking (app/utils/nav.ts
+// `sidebarNav`): a signed-in person's sections, or a guest's public entries and a sign-in
+// link. An app that extends this one adds entries in its app config (`wirebender.nav`,
+// app/app.config.ts) and a footer under every page (app/components/SiteFooter.vue, drawn by
+// each page's panel: FramePanel.vue).
 import type { NavigationMenuItem } from '@nuxt/ui'
-import { statedViewer } from '#shared/dashboard'
+import { frameCacheHeaders, statedViewer } from '#shared/dashboard'
 import { menuUser, showsExplore, sidebarNav, viewerNow, type SidebarEntry } from '~/utils/nav'
 
 const { me, load } = useMe()
@@ -18,12 +21,20 @@ const serverViewer = useServerViewer()
 const serverExplore = useServerExplore()
 const appConfig = useAppConfig()
 // Who the server draws this page for goes into the payload here and nowhere else: only pages
-// in this layout differ by viewer, and they leave with `Vary: Cookie` and a private cache
-// header (server/middleware/access.ts for the account's pages, explore.ts for the browse pages).
+// in this layout differ by viewer. And here, for the same reason, the page is given the cache
+// headers of a page that differs by viewer (shared/dashboard.ts `frameCacheHeaders`):
+// `Vary: Cookie`, and `private`. It is the layout's own rule, not a list of addresses: any page
+// drawn in the frame leaves with them, an extending app's pages included, and a page outside
+// the frame (the board editor) is not touched.
 if (import.meta.server) {
   const context = useRequestEvent()?.context
   const mode = context?.mode
   serverViewer.value = mode === 'local' || mode === 'public' ? statedViewer(mode, context?.who as { kind: string, token?: unknown } | undefined) : 'guest'
+  const cacheControl = useResponseHeader('cache-control')
+  const vary = useResponseHeader('vary')
+  const headers = frameCacheHeaders(serverViewer.value, vary.value)
+  cacheControl.value = headers.cacheControl
+  vary.value = headers.vary
 }
 
 const viewer = computed(() => viewerNow(me.value, serverViewer.value))

@@ -4,7 +4,7 @@ import { needsLogin, signInError, suspendedContact } from '~/utils/nav'
 
 // Public mode, signed out: the sign-in buttons. Signed in, or local mode, there is nothing
 // to sign in to: on to the boards. A board page's stored return path stays for `/` to use.
-definePageMeta({ layout: 'auth' })
+definePageMeta({ layout: 'dashboard' })
 useHead({ title: 'Sign in · WireBender' })
 
 const route = useRoute()
@@ -31,55 +31,60 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
-    <h1 class="text-lg font-semibold">
-      Sign in
-    </h1>
-    <UAlert
-      v-if="error"
-      color="error"
-      variant="subtle"
-      icon="i-lucide-circle-alert"
-      :title="error"
-    >
-      <template
-        v-if="contact"
-        #description
+  <FramePage
+    id="login"
+    name="Sign in"
+  >
+    <div class="flex flex-col gap-4">
+      <h1 class="text-lg font-semibold">
+        Sign in
+      </h1>
+      <UAlert
+        v-if="error"
+        color="error"
+        variant="subtle"
+        icon="i-lucide-circle-alert"
+        :title="error"
       >
-        {{ contact.text }}
-        <a
-          :href="contact.href"
-          class="underline"
-        >{{ contact.address }}</a>.
-      </template>
-    </UAlert>
-    <p
-      v-if="!me && failed"
-      class="text-sm text-error"
-    >
-      Cannot reach the WireBender server.
-    </p>
-    <p
-      v-else-if="!me || !needsLogin(me)"
-      class="text-sm text-muted"
-    >
-      Loading…
-    </p>
-    <SignInButtons
-      v-else
-      :providers="me.providers"
-    />
-    <p
-      v-if="me?.explore"
-      class="text-sm text-muted"
-    >
-      Just looking?
-      <NuxtLink
-        to="/explore"
-        class="text-primary underline"
+        <template
+          v-if="contact"
+          #description
+        >
+          {{ contact.text }}
+          <a
+            :href="contact.href"
+            class="underline"
+          >{{ contact.address }}</a>.
+        </template>
+      </UAlert>
+      <p
+        v-if="!me && failed"
+        class="text-sm text-error"
       >
-        Explore boards people have shared
-      </NuxtLink>
-    </p>
-  </div>
+        Cannot reach the WireBender server.
+      </p>
+      <p
+        v-else-if="!me || !needsLogin(me)"
+        class="text-sm text-muted"
+      >
+        Loading…
+      </p>
+      <SignInButtons
+        v-else
+        :providers="me.providers"
+      />
+      <p
+        v-if="me?.explore"
+        class="text-sm text-muted"
+      >
+        Just looking?
+        <NuxtLink
+          to="/explore"
+          class="text-primary underline"
+        >
+          Explore boards people have shared
+        </NuxtLink>
+      </p>
+    </div>
+  </FramePage>
 </template>

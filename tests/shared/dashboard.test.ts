@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { dashboardPage, dashboardTarget, isDashboardPath, isExplorePath, loginPath, normalPath, statedViewer } from '../../shared/dashboard'
+import { dashboardPage, dashboardTarget, frameCacheHeaders, isDashboardPath, isExplorePath, loginPath, normalPath, statedViewer } from '../../shared/dashboard'
 
 const PAGES_DIR = path.resolve(__dirname, '../../app/pages')
 
@@ -52,20 +52,33 @@ describe('who is shown the dashboard', () => {
   })
 
   // Read from the pages directory, so a page added later is covered.
-  it('every page the app draws in the dashboard frame, but the public browse pages, is decided, in every spelling', () => {
+  //
+  // Since 2026-12-04 every page but the board editor is drawn in the dashboard layout, so the
+  // layout no longer says "this page needs an account". What says it is the page's own
+  // `middleware: 'signed-in'`, and the rule is now: a page that needs an account is in the
+  // frame AND under a prefix the server redirects a guest away from (`/boards`, `/settings`),
+  // and a page in the frame that is NOT under one is public and named here, one by one.
+  it('a page that needs an account is under a prefix the server refuses a guest; every other page in the frame is public and named', () => {
     const pages = pageRoutes()
-    // Since 2026-12-03 the public browse pages are drawn in the same layout, for a guest with a
-    // guest's sidebar (app/utils/nav.ts `sidebarNav`, tested in tests/app/nav.test.ts). They are
-    // named here one by one: any other page given the layout must be under the rule, so a new
-    // account page cannot be drawn for a guest by forgetting it.
-    const PUBLIC_IN_FRAME = ['/explore', '/explore/tag/[tag]']
     const inLayout = pages.filter(p => /layout:\s*'dashboard'/.test(p.source))
-    expect(inLayout.map(p => p.route)).toEqual(expect.arrayContaining(PUBLIC_IN_FRAME))
-    for (const route of PUBLIC_IN_FRAME) expect(isDashboardPath(route), route).toBe(false)
-    const framed = inLayout.filter(p => !PUBLIC_IN_FRAME.includes(p.route))
-    expect(framed.length).toBeGreaterThanOrEqual(4)
-    // A framed page, and every page nested under one (the settings tabs), is under the rule.
-    const dashboard = pages.filter(p => framed.some(f => p.route === f.route || p.route.startsWith(`${f.route}/`)))
+    const needsAccount = pages.filter(p => /middleware:\s*'signed-in'/.test(p.source))
+    // The pages of the frame that anyone may open. A page added to the layout later is either
+    // under a redirected prefix (and carries the middleware), or must be added to this list by
+    // someone who has checked that it shows a guest nothing of an account.
+    const PUBLIC_IN_FRAME = ['/', '/account/deleted', '/account/goodbye', '/explore', '/explore/tag/[tag]', '/login', '/logout', '/oauth/authorize', '/pair', '/setup']
+    expect(needsAccount.length).toBeGreaterThanOrEqual(4)
+    // Every page that needs an account is drawn in the frame.
+    for (const p of needsAccount) expect(inLayout, p.route).toContain(p)
+    expect(inLayout.filter(p => !needsAccount.includes(p)).map(p => p.route).sort()).toEqual(PUBLIC_IN_FRAME)
+    for (const route of PUBLIC_IN_FRAME) {
+      expect(isDashboardPath(route), route).toBe(false)
+      expect(dashboardTarget(route, { mode: 'public', user: null }), route).toBeNull()
+    }
+    // A public page of the frame asks for nothing that is an account's: no board list, no
+    // account search, no settings. (What its sidebar holds is `sidebarNav`'s: tests/app/nav.test.ts.)
+    for (const p of inLayout.filter(p => !needsAccount.includes(p))) expect(p.source, p.route).not.toMatch(/<BoardList|<DashboardSearch|<TokensPanel|<DevicesPanel|<SharingPanel|useBoardList/)
+    // A page that needs an account, and every page nested under one (the settings tabs), is under the rule.
+    const dashboard = pages.filter(p => needsAccount.some(f => p.route === f.route || p.route.startsWith(`${f.route}/`)))
     expect(dashboard.map(p => p.route)).toEqual(expect.arrayContaining(['/boards', '/boards/shared', '/boards/trash', '/settings', '/settings/account', '/settings/admin']))
     for (const { route } of dashboard) {
       for (const spelt of spellings(route)) {
@@ -81,8 +94,48 @@ describe('who is shown the dashboard', () => {
         expect(dashboardTarget(spelt, { mode: 'public', user: { isAdmin: false } }), spelt).toBe(route === '/settings/admin' ? '/settings/account' : null)
       }
     }
-    // And no page outside the frame is caught by it.
+    // The other way round: a page under a redirected prefix says it needs an account (itself
+    // or the page it is nested in), and no page outside those prefixes is caught by the rule.
+    for (const p of pages.filter(p => isDashboardPath(p.route))) expect(dashboard, p.route).toContain(p)
     for (const { route } of pages.filter(p => !dashboard.includes(p))) expect(isDashboardPath(route), route).toBe(false)
+  })
+
+  it('every page is in the frame but the board editor; a page in the frame is a frame panel, so it ends with the site\'s footer', () => {
+    const pages = pageRoutes()
+    const framed = pages.filter(p => /layout:\s*'dashboard'/.test(p.source))
+    // Not in the layout: the editor (full screen, its own toolbar), and the settings tabs,
+    // which are drawn inside the settings page's panel.
+    const outside = pages.filter(p => !framed.includes(p)).map(p => p.route).sort()
+    expect(framed.map(p => p.route)).toContain('/settings')
+    expect(outside.filter(r => r !== '/settings' && !r.startsWith('/settings/'))).toEqual(['/b/[id]'])
+    expect(pages.find(p => p.route === '/b/[id]')!.source).not.toMatch(/definePageMeta|FramePanel|FramePage|SiteFooter/)
+    // No layout but these two is left (the editor's `default`, and the frame).
+    expect(readdirSync(path.resolve(PAGES_DIR, '../layouts')).sort()).toEqual(['dashboard.vue', 'default.vue'])
+    const component = (name: string) => readFileSync(path.resolve(PAGES_DIR, '../components', name), 'utf8')
+    for (const p of framed) {
+      expect(p.source, p.route).toMatch(/<(FramePanel|FramePage|ExplorePage)\b/)
+      expect(p.source, p.route).not.toContain('<UDashboardPanel')
+    }
+    expect(component('ExplorePage.vue')).toContain('<FramePanel')
+    expect(component('FramePage.vue')).toContain('<FramePanel')
+    expect(component('FramePanel.vue')).toContain('<SiteFooter />')
+    // The error page is outside the pages directory: it names the layout itself.
+    const error = readFileSync(path.resolve(PAGES_DIR, '../error.vue'), 'utf8')
+    expect(error).toContain('<NuxtLayout name="dashboard">')
+    expect(error).toContain('<FramePage')
+  })
+
+  it('a page drawn in the frame tells caches it differs by viewer', () => {
+    expect(frameCacheHeaders('guest')).toEqual({ cacheControl: 'private, no-cache', vary: 'Cookie' })
+    expect(frameCacheHeaders('account')).toEqual({ cacheControl: 'private, no-store', vary: 'Cookie' })
+    expect(frameCacheHeaders('local')).toEqual({ cacheControl: 'private, no-store', vary: 'Cookie' })
+    // `Cookie` joins what the response already varies by, once.
+    expect(frameCacheHeaders('guest', 'Cookie').vary).toBe('Cookie')
+    expect(frameCacheHeaders('guest', 'cookie').vary).toBe('cookie')
+    expect(frameCacheHeaders('guest', 'Accept, Sec-Fetch-Mode').vary).toBe('Accept, Sec-Fetch-Mode, Cookie')
+    expect(frameCacheHeaders('guest', ['Accept', 'Cookie']).vary).toBe('Accept, Cookie')
+    expect(frameCacheHeaders('guest', '*').vary).toBe('*')
+    for (const none of [undefined, null, '', 7]) expect(frameCacheHeaders('account', none).vary).toBe('Cookie')
   })
 
   it('public mode with a session: shown', () => {

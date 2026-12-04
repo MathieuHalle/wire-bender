@@ -4,7 +4,7 @@ definePageMeta({ layout: 'dashboard', middleware: 'signed-in' })
 </script>
 
 <template>
-  <UDashboardPanel id="boards-trash">
+  <FramePanel id="boards-trash">
     <template #header>
       <UDashboardNavbar title="Trash" />
     </template>
@@ -12,5 +12,5 @@ definePageMeta({ layout: 'dashboard', middleware: 'signed-in' })
     <template #body>
       <BoardList list="trash" />
     </template>
-  </UDashboardPanel>
+  </FramePanel>
 </template>

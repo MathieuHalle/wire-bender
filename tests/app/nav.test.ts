@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Me } from '../../app/composables/useMe'
 import { returnEntry, returnPath } from '../../app/utils/boardView'
-import { MAX_NAV_LINKS, SIGN_IN_ERRORS, WAIT, accountControl, exploreReturn, apiRefusalTarget, askerOf, boardLists, dashboardStep, homeStep, homeTarget, listFailureTarget, menuUser, needsLogin, pendingDeletionTarget, sessionOverTarget, settingsTabs, navLinks, showsExplore, sidebarNav, signInError, suspendedContact, viewerNow, type SidebarEntry } from '../../app/utils/nav'
+import { MAX_NAV_LINKS, SIGN_IN_ERRORS, WAIT, accountControl, exploreReturn, apiRefusalTarget, askerOf, boardLists, dashboardStep, homeStep, homeTarget, isUnder, listFailureTarget, menuUser, needsLogin, pendingDeletionTarget, sessionOverTarget, settingsTabs, navLinks, showsExplore, showsHelp, sidebarNav, signInError, suspendedContact, viewerNow, type SidebarEntry } from '../../app/utils/nav'
 
 const local: Me = { mode: 'local', user: null, providers: [] }
 const anon: Me = { mode: 'public', user: null, providers: ['github'] }
@@ -328,6 +328,69 @@ describe('the sidebar, by who is looking', () => {
     const main = sidebarNav({ ...facts, viewer: 'guest', explore: false, extra: EXTRA }).main
     expect(main.map(e => e.icon)).toEqual(['i-lucide-book-open', 'i-lucide-external-link'])
     expect(sidebarNav({ ...facts, viewer: 'guest', extra: EXTRA }).foot.map(e => e.icon)).toEqual(['i-lucide-circle-help', 'i-lucide-file-text', 'i-lucide-file-text'])
+  })
+
+  // 2026-12-04: every page but the editor is in the frame, and an extending app may have a footer.
+  it('"Help & docs" shows unless the configuration says exactly `help: false`, for every viewer', () => {
+    for (const [viewer, mode] of [['guest', 'public'], ['account', 'public'], ['local', 'local'], ['guest', 'local']] as const) {
+      const foot = (extra: unknown) => labels(sidebarNav({ ...facts, viewer, mode, extra }).foot)
+      const where = `${viewer} in ${mode} mode`
+      expect(foot(undefined), where).toEqual(['Help & docs'])
+      expect(foot(EXTRA), where).toEqual(['Help & docs', 'Terms', 'Privacy'])
+      expect(foot({ ...EXTRA, help: true }), where).toEqual(['Help & docs', 'Terms', 'Privacy'])
+      expect(foot({ ...EXTRA, help: false }), where).toEqual(['Terms', 'Privacy'])
+      // The hosted site's own setting: nothing at the foot but the account control.
+      expect(foot({ main: [], foot: [], help: false }), where).toEqual([])
+      // Only `false` switches it off: anything else found in a configuration keeps it.
+      for (const help of [0, '', 'false', 'off', null, undefined, {}, []]) expect(foot({ help }), `${where}: ${JSON.stringify(help)}`).toEqual(['Help & docs'])
+      // Switching help off changes nothing else.
+      const on = sidebarNav({ ...facts, viewer, mode, extra: EXTRA })
+      const off = sidebarNav({ ...facts, viewer, mode, extra: { ...EXTRA, help: false } })
+      expect({ ...off, foot: [] }, where).toEqual({ ...on, foot: [] })
+    }
+    expect(showsHelp(false)).toBe(false)
+    expect(showsHelp(undefined)).toBe(true)
+  })
+
+  it('a guest has no "Sign in" entry on the sign-in page itself, nor an account waiting for its deletion on its page', () => {
+    for (const path of ['/login', '/login?next=%2Fboards', '/login?error=suspended', '/Login/', '/account/deleted']) {
+      const nav = sidebarNav({ ...facts, viewer: 'guest', path, extra: EXTRA })
+      expect(nav.control, path).toBeNull()
+      // The rest of the guest's sidebar is as on any page.
+      expect(labels(nav.main), path).toEqual(['Explore', 'Guides', 'Open source'])
+    }
+    for (const path of ['/', '/setup', '/logout', '/account/goodbye', '/no-such-page', '/loginx', '/explore']) expect(sidebarNav({ ...facts, viewer: 'guest', path }).control, path).toBe('sign-in')
+    // Someone signed in keeps their account menu wherever they are.
+    expect(sidebarNav({ ...facts, viewer: 'account', path: '/login' }).control).toBe('account')
+    expect(sidebarNav({ viewer: 'local', mode: 'local', explore: false, path: '/login' }).control).toBe('local')
+  })
+
+  it('a device local mode has not paired is a guest: none of the owner\'s sections, no search, no control', () => {
+    const nav = sidebarNav({ viewer: 'guest', mode: 'local', explore: false, path: '/pair', extra: EXTRA })
+    expect(labels(nav.main)).toEqual(['Guides', 'Open source'])
+    expect(nav.control).toBeNull()
+    expect(nav.search).toBe(false)
+    const bare = sidebarNav({ viewer: 'guest', mode: 'local', explore: false, path: '/pair' })
+    expect(bare.main).toEqual([])
+    expect(labels(bare.foot)).toEqual(['Help & docs'])
+    // Once paired (`/api/me` answers), the same page would get local mode's sidebar.
+    expect(viewerNow(null, 'guest')).toBe('guest')
+    expect(viewerNow(local, 'guest')).toBe('local')
+  })
+
+  it('a configured entry is the current page on its own page and on the pages under it', () => {
+    const active = (path: string) => Object.fromEntries([...sidebarNav({ ...facts, viewer: 'guest', path, extra: EXTRA }).main, ...sidebarNav({ ...facts, viewer: 'guest', path, extra: EXTRA }).foot].map(e => [e.label, e.active]))
+    expect(active('/guides')).toMatchObject({ Guides: true, Terms: false, Privacy: false })
+    expect(active('/guides/self-host?x=1#top')).toMatchObject({ Guides: true, Terms: false })
+    expect(active('/Guides/')).toMatchObject({ Guides: true })
+    expect(active('/terms')).toMatchObject({ Guides: false, Terms: true, Privacy: false })
+    expect(active('/guidesx')).toMatchObject({ Guides: false })
+    // An entry that leads to another site is never the current page; the built-in help neither.
+    expect(active('/guides')['Open source']).toBeUndefined()
+    expect(active('/guides')['Help & docs']).toBeUndefined()
+    expect(isUnder('/anything', '/')).toBe(false)
+    expect(isUnder('/', '/')).toBe(true)
+    expect(isUnder('/x', 'https://example.org/x')).toBe(false)
   })
 
   it('configured entries with a bad shape are left out, and nothing throws', () => {

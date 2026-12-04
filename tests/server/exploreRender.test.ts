@@ -1,6 +1,8 @@
 // The browse pages as the built server renders them (2026-12-03: one frame for everyone,
 // a person's sidebar or a guest's): the HTML a guest or a crawler is sent, the HTML a
 // signed-in person is sent, and the headers each leaves with. No browser: the HTML is read.
+// Since 2026-12-04 every page but the board editor is in that frame: the start page, sign-in,
+// setup, pairing and the error page are checked here the same way.
 //
 // This needs the app built (`pnpm build`): it starts `.output/server/index.mjs` on a free
 // port with a data folder seeded here, and signs in by sealing a session cookie the way
@@ -97,8 +99,9 @@ const stop = (r: Running | undefined) => new Promise<void>((resolve) => {
 })
 
 interface Page { status: number, headers: Headers, html: string, hrefs: string[] }
-async function get(r: Running, url: string, cookie?: string): Promise<Page> {
-  const res = await fetch(`${r.base}${url}`, { redirect: 'manual', headers: cookie ? { cookie } : {} })
+async function get(r: Running, url: string, cookie?: string, base = r.base): Promise<Page> {
+  // As a browser asks for a page: an unknown address is then answered with the error page, not JSON.
+  const res = await fetch(`${base}${url}`, { redirect: 'manual', headers: { accept: 'text/html,application/xhtml+xml', ...(cookie ? { cookie } : {}) } })
   const html = await res.text()
   return { status: res.status, headers: res.headers, html, hrefs: [...new Set([...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map(m => m[1]!))] }
 }
@@ -126,6 +129,7 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
   let on: Running
   const links: Record<string, string> = {}
   const cookies: Record<string, string> = {}
+  const ids: Record<string, string> = {}
 
   beforeAll(async () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'wirebender-render-'))
@@ -136,7 +140,8 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
       if (Object.keys(set).length > 0) db.update(users).set(set).where(eq(users.id, r.userId)).run()
       return r.userId
     }
-    const ada = user('Zebedee-Quux')
+    const ada = user('Zebedee-Quux', { avatar: 'https://avatars.githubusercontent.com/u/424242' })
+    ids.ada = ada
     const admin = user('Root-Quux', { isAdmin: 1 })
     const suspended = user('Sus-Quux', { suspendedAt: Date.now() })
     const deleted = user('Del-Quux', { deletedAt: Date.now() })
@@ -413,10 +418,12 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
 
   // Review of pull request 14: the viewer was stated in every page's payload, so pages that
   // are public and were the same for everyone differed by session, with no cache headers.
-  it('a public page is byte for byte the same for a guest and a signed-in person; a page that differs says so to caches', async () => {
+  // Since 2026-12-04 only the board's page (the editor) is outside the frame: it is still the
+  // same for everyone, and every page in the frame says it differs.
+  it('a page outside the frame is byte for byte the same for a guest and a signed-in person; a page that differs says so to caches', async () => {
     const board = links['Render Fuzz']!
-    const same = ['/', '/login', board, '/logout', '/setup', '/Explore', '/explore/nothing', '/no-such-page']
-    const differs = ['/explore', '/explore/tag/audio', '/explore/tag/nobody-uses-this', '/explore/tag/featured', '/boards', '/boards/trash', '/settings/account']
+    const same = [board, '/Explore']
+    const differs = ['/', '/login', '/logout', '/setup', '/oauth/authorize', '/account/goodbye', '/explore/nothing', '/no-such-page', '/pair', '/explore', '/explore/tag/audio', '/explore/tag/nobody-uses-this', '/explore/tag/featured', '/boards', '/boards/trash', '/settings/account']
     const seen: string[] = []
     for (const url of [...same, ...differs]) {
       const guest = await get(on, url)
@@ -430,12 +437,93 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
           expect(p.headers.get('cache-control') ?? '', `${url} (${who})`).toMatch(/\b(private|no-store)\b/)
         }
       }
-      // Nothing but a dashboard-layout page says who it was drawn for.
-      if (same.includes(url)) expect(guest.html, url).not.toContain('server-viewer')
+      // Nothing but a dashboard-layout page says who it was drawn for, or has the frame's footer.
+      if (same.includes(url)) {
+        expect(guest.html, url).not.toContain('server-viewer')
+        expect(guest.html, url).not.toContain('data-viewer')
+        expect(guest.html, url).not.toContain('data-frame-footer')
+      }
     }
     expect([...new Set(seen)]).toEqual(differs)
+    // The board's page sends no cache header of the frame's.
+    const editor = await get(on, board)
+    expect(editor.headers.get('vary') ?? '').not.toMatch(/cookie/i)
     // Twice the same guest fetch is the same page: the comparison above compares viewers, not requests.
     expect((await get(on, '/explore')).html).toBe((await get(on, '/explore')).html)
+  })
+
+  // 2026-12-04: every page but the editor in the frame. What 0.4.1 and 0.4.2 made true of the
+  // browse pages must be true of each public page that joined them.
+  it('each public page in the frame: a guest is sent a guest\'s page, the same before and after a signed-in person asked', async () => {
+    const PAGES: [url: string, status: number, heading: string][] = [
+      ['/', 200, 'Lay out stripboard and perfboard circuits, check them, and share them.'],
+      ['/login', 200, 'Sign in'],
+      ['/login?next=%2Fboards', 200, 'Sign in'],
+      ['/setup', 200, 'Setup'],
+      ['/no-such-page', 404, 'Page not found'],
+      ['/pair', 404, 'Page not found'],
+      ['/explore', 200, 'Explore boards']
+    ]
+    for (const [url, status, heading] of PAGES) {
+      const before = await get(on, url)
+      const account = await get(on, url, cookies.ada)
+      const after = await get(on, url)
+      for (const guest of [before, after]) {
+        expect(guest.status, url).toBe(status)
+        expect(guest.headers.get('content-type'), url).toContain('text/html')
+        expect(guest.html, url).toContain('data-viewer="guest"')
+        // No entry that needs an account, no search, and nothing of any account: name, id, avatar.
+        expect(accountLinks(guest), url).toEqual([])
+        for (const text of ['My boards', 'Shared with me', 'Trash', 'Settings', 'Server Admin', 'Search']) expect(guest.html, `${url}: ${text}`).not.toContain(`>${text}<`)
+        expect(guest.html, url).not.toContain('Quux')
+        expect(guest.html, url).not.toContain(ids.ada)
+        expect(guest.html, url).not.toContain('avatars.githubusercontent.com')
+        expect(h1s(guest), url).toBe(1)
+        expect(guest.html.match(/<h1\b[^>]*>([^<]*)</)![1]!.trim(), url).toBe(heading)
+        expect(guest.headers.get('cache-control'), url).toBe('private, no-cache')
+        expect(guest.headers.get('vary') ?? '', url).toMatch(/\bcookie\b/i)
+        expect(guest.headers.get('set-cookie'), url).toBeNull()
+        // The button that opens the sidebar on a phone, and the place of the site's footer
+        // (empty here: this app has none; an app that extends it supplies one).
+        expect(guest.html, url).toContain('aria-label="Open sidebar"')
+        expect(guest.html, url).toMatch(/<div data-frame-footer[^>]*><!--[^>]*--><\/div>/)
+      }
+      // Byte for byte: nothing of the signed-in person's page was kept for the next guest.
+      expect(after.html, url).toBe(before.html)
+      // The sign-in entry: on every page but the sign-in page itself, where it would lead to the page being shown.
+      const signIn = [...before.html.matchAll(/<a\b[^>]*>/g)].map(m => m[0]).filter(a => a.includes('aria-label="Sign in"'))
+      if (url.startsWith('/login')) expect(signIn, url).toEqual([])
+      else expect(signIn.length, url).toBe(1)
+
+      // The signed-in person: their own sidebar, kept by nothing.
+      expect(account.status, url).toBe(status)
+      expect(account.html, url).toContain('data-viewer="account"')
+      expect(accountLinks(account), url).toEqual(ACCOUNT_LINKS)
+      expect(account.html, url).not.toContain('aria-label="Sign in"')
+      expect(account.headers.get('cache-control'), url).toBe('private, no-store')
+      expect(account.headers.get('vary') ?? '', url).toMatch(/\bcookie\b/i)
+      expect(account.html, url).not.toBe(before.html)
+    }
+    // The start page for a signed-in person is only passed through: never the intro.
+    const home = await get(on, '/', cookies.ada)
+    expect(home.html).toContain('Loading…')
+    expect(home.html).not.toContain('Lay out stripboard')
+    // The start page's entry to the browse page is in the guest's first HTML, in the page and in the sidebar.
+    expect((await get(on, '/')).html).toContain('Explore boards people have shared')
+  })
+
+  it('a session that is no valid sign-in gets the guest\'s frame on every public page, the error page included', async () => {
+    for (const url of ['/', '/login', '/setup', '/no-such-page']) {
+      for (const who of ['suspended', 'deleted', 'gone', 'forged'] as const) {
+        const p = await get(on, url, cookies[who])
+        expect(p.html, `${url} (${who})`).toContain('data-viewer="guest"')
+        expect(accountLinks(p), `${url} (${who})`).toEqual([])
+        expect(p.headers.get('cache-control'), `${url} (${who})`).toBe('private, no-cache')
+      }
+      // A request made with a token is not a browser's session: a guest's page, whatever the token.
+      const token = await fetch(`${on.base}${url}`, { headers: { accept: 'text/html', authorization: 'Bearer wb_nonsense', cookie: cookies.ada! } })
+      expect(await token.text(), url).not.toContain('data-viewer="account"')
+    }
   })
 
   it('with the browse page off: 404 for both, and no entry in either sidebar', async () => {
@@ -480,6 +568,41 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
       expect(mine.status).toBe(200)
       expect(accountLinks(mine)).toEqual(['/boards', '/boards/trash', '/settings'])
       expect(mine.hrefs.filter(h => h.startsWith('/explore') || h.startsWith('/login'))).toEqual([])
+      // The start page and setup are in the frame too, for this computer with its own sidebar.
+      for (const url of ['/', '/setup']) {
+        const p = await get(local, url)
+        expect(p.status, url).toBe(200)
+        expect(p.html, url).toContain('data-viewer="local"')
+        expect(p.headers.get('cache-control'), url).toBe('private, no-store')
+        expect(p.hrefs.filter(h => h.startsWith('/login')), url).toEqual([])
+      }
+      // A device that is not paired (asked for here over this machine's own network address,
+      // which is not the loopback): every page sends it to pairing, and the pairing page is
+      // drawn with a guest's sidebar: none of the owner's sections, no search, no control.
+      const lan = Object.values(os.networkInterfaces()).flat().find(i => i && i.family === 'IPv4' && !i.internal)?.address
+      if (!lan) writeSync(2, '\n[exploreRender] no network address but the loopback: the unpaired device\'s pairing page was NOT checked\n')
+      else {
+        const stranger = `http://${lan}:${new URL(local.base).port}`
+        for (const url of ['/', '/boards', '/settings/devices', '/setup']) {
+          const p = await get(local, url, undefined, stranger)
+          expect(p.status, url).toBe(302)
+          expect(p.headers.get('location'), url).toBe('/pair')
+        }
+        const pair = await get(local, '/pair', undefined, stranger)
+        expect(pair.status).toBe(200)
+        expect(pair.html).toContain('Pair this device')
+        expect(h1s(pair)).toBe(1)
+        expect(pair.html).toContain('data-viewer="guest"')
+        expect(accountLinks(pair)).toEqual([])
+        for (const text of ['My boards', 'Trash', 'Settings', 'Search', 'Local']) expect(pair.html, text).not.toContain(`>${text}<`)
+        expect(pair.hrefs.filter(h => h.startsWith('/login'))).toEqual([])
+        expect(pair.html).not.toContain('aria-label="Sign in"')
+        expect(pair.headers.get('cache-control')).toBe('private, no-cache')
+        // This computer asking for the same page has its own sidebar: the two are never one page.
+        const own = await get(local, '/pair')
+        expect(own.html).toContain('data-viewer="local"')
+        expect(own.headers.get('cache-control')).toBe('private, no-store')
+      }
     } finally {
       await stop(local)
       rmSync(localDir, { recursive: true, force: true })

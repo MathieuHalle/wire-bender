@@ -85,6 +85,8 @@ async function signedIn(event: H3Event) {
         setResponseHeader(event, 'cache-control', 'private, no-store')
         setResponseHeader(event, 'vary', 'Cookie')
       }
+      // Every other page drawn in the app's frame says the same for itself as it is rendered
+      // (app/layouts/dashboard.vue): the layout's rule, not a list of addresses kept here.
       return
     }
     // Who is signed in decides this answer: no cache may hand it to another browser.
@@ -114,12 +116,32 @@ function cookieRule(event: H3Event, mode: Mode) {
   enforceCookieSecure(res, cookieSecure(mode, process.env, encrypted), sessionCookieName())
 }
 
+/**
+ * Who the error page is drawn for. It is drawn in the app's frame (app/error.vue), whose
+ * sidebar is a person's or a guest's, so this inner request reads who sent the failed one: it
+ * carries that request's headers. Public mode, a browser's session cookie only. Read and no
+ * more: the failed request was already decided, so nothing here ends or clears a session, and
+ * a request made with a token is a guest (a token is not a browser's session). Local mode
+ * cannot tell (this inner request has no socket of its own to trust): its error page is first
+ * drawn with a guest's sidebar, and the app puts the local one in once it has read `/api/me`.
+ * Anything that goes wrong leaves a guest: an error page never fails for this.
+ */
+async function errorPageWho(event: H3Event, mode: Mode): Promise<void> {
+  if (mode !== 'public' || getRequestHeader(event, 'authorization') !== undefined) return
+  try {
+    const s = await resolveSession(event, { mode, clearSession: async () => {}, endSession: async () => {} })
+    if (s.who.kind === 'user') event.context.who = s.who
+  } catch {
+    // A guest.
+  }
+}
+
 export default defineEventHandler((event) => {
   const mode = checkMode()
   // Stated with every page rendered (app/plugins/serverMode.ts): the app knows it before `/api/me` loads.
   event.context.mode = mode
   // The error page being rendered for a request already checked (server/utils/access.ts).
-  if (ownErrorRender(event.path, event.context, event.node.req)) return
+  if (ownErrorRender(event.path, event.context, event.node.req)) return errorPageWho(event, mode)
   cookieRule(event, mode)
   if (refusal(event)) {
     setResponseStatus(event, 403)

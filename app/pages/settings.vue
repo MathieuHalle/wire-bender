@@ -15,7 +15,7 @@ const links = computed<NavigationMenuItem[]>(() => me.value
 </script>
 
 <template>
-  <UDashboardPanel id="settings">
+  <FramePanel id="settings">
     <template #header>
       <UDashboardNavbar title="Settings" />
       <UDashboardToolbar>
@@ -42,5 +42,5 @@ const links = computed<NavigationMenuItem[]>(() => me.value
       </p>
       <NuxtPage v-else />
     </template>
-  </UDashboardPanel>
+  </FramePanel>
 </template>

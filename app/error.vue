@@ -4,8 +4,14 @@
 // start page; never a stack trace or a server message. A board that is not there has its own
 // page (app/pages/b/[id].vue) and the API answers JSON: neither comes here.
 //
+// Drawn in the app's frame like every page but the editor (an error page is outside the
+// layouts unless it names one: `<NuxtLayout name="dashboard">`). The sidebar is that of who
+// asks: the server reads who that is for this render too (server/middleware/access.ts), and
+// the layout sends the cache headers of a page that differs by viewer. If the frame itself is
+// what failed, this page fails with it and the framework's plain error page is sent instead.
+//
 // An app that extends this one as a Nuxt layer keeps this page, or replaces it with its own
-// `app/error.vue`. The link is a plain page load of `/`, whatever that app serves there.
+// `app/error.vue`. The button is a plain page load of `/`, whatever that app serves there.
 import type { NuxtError } from '#app'
 import { errorPageText, errorPageTitle } from '~/utils/errorPage'
 
@@ -18,19 +24,8 @@ useHead({ title: () => errorPageTitle(status.value) })
 
 <template>
   <UApp>
-    <UMain class="flex min-h-screen flex-col items-center justify-center gap-6 p-4">
-      <a
-        href="/"
-        class="flex items-center gap-2"
-      >
-        <img
-          src="/icon.svg"
-          alt=""
-          class="size-8"
-        >
-        <span class="text-xl font-semibold">WireBender</span>
-      </a>
-      <UCard class="w-full max-w-md">
+    <NuxtLayout name="dashboard">
+      <FramePage id="error">
         <div class="flex flex-col gap-4">
           <h1 class="text-lg font-semibold">
             {{ text.heading }}
@@ -52,7 +47,7 @@ useHead({ title: () => errorPageTitle(status.value) })
             />
           </p>
         </div>
-      </UCard>
-    </UMain>
+      </FramePage>
+    </NuxtLayout>
   </UApp>
 </template>

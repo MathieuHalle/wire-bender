@@ -9,7 +9,7 @@ watch(me, (m) => {
 </script>
 
 <template>
-  <UDashboardPanel id="boards-shared">
+  <FramePanel id="boards-shared">
     <template #header>
       <UDashboardNavbar title="Shared with me" />
     </template>
@@ -20,5 +20,5 @@ watch(me, (m) => {
         list="shared"
       />
     </template>
-  </UDashboardPanel>
+  </FramePanel>
 </template>
