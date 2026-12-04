@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import * as Y from 'yjs'
 import { describe, expect, it } from 'vitest'
 import { parseBoard, type BoardFile } from '~core/schema'
+import { setPaper } from '~core/paper'
 import { boardToDoc, docToBoard, sameItems, writeBoard } from '#shared/yboard'
 
 function board2(): BoardFile {
@@ -49,6 +50,24 @@ describe('Board <-> Yjs', () => {
     writeBoard(doc, before, after)
     expect(touched).toEqual(['wires:W5'])
     expect(load(doc)).toEqual(after)
+  })
+
+  it('a paper change (the Board tab) and a hand-drawn wire link reach a second copy', () => {
+    const before = board2()
+    const a = new Y.Doc()
+    const c = new Y.Doc()
+    boardToDoc(a, before)
+    sync(a, c)
+    const after: BoardFile = {
+      ...setPaper(before, 'a4'),
+      wires: [...before.wires, { id: 'W99', kind: 'laid', side: 'top', points: ['A1', 'A3'], bareSegments: [], joints: [] }]
+    }
+    writeBoard(a, before, after)
+    sync(a, c)
+    const got = load(c)
+    expect(got.bench.paper).toBe('a4')
+    expect(got.wires.find(w => w.id === 'W99')).toEqual({ id: 'W99', kind: 'laid', side: 'top', points: ['A1', 'A3'], bareSegments: [], joints: [] })
+    expect(got).toEqual(after)
   })
 
   it('writeBoard deletes removed items and adds new ones at the end', () => {

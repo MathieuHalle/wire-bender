@@ -30,6 +30,7 @@ import { boardShell, hiddenTabs as hiddenTabsFor, isPlain } from '~/utils/boardS
 import { keysLine } from '~/utils/keys'
 import { sideTitle } from '~/utils/sideTitle'
 import { drawingLine, pencilBoard, pencilLine } from '~/utils/pencilHelp'
+import { setPaper, type Paper } from '~core/paper'
 
 // `id` is the key the board was opened by: its board id (the owner) or its share link id
 // (everyone else, who never sees the board id).
@@ -418,6 +419,13 @@ const moveBar = computed(() => moveBarFor({
   pausedTitle: PAUSED_TITLE,
   board: live.board.value
 }))
+
+/** The Board tab's paper choice: one board change (a revision, undone like any other). Not while a past revision is on show. */
+function onPaper(paper: Paper) {
+  const b = live.board.value
+  if (!b || previewing.value) return
+  if (live.apply(setPaper(b, paper)) === false) warn('The paper was not changed: the board is read-only right now.')
+}
 
 function onHover(side: Side, hole: Hole | null) {
   hover.value = hole ? { side, hole } : null
@@ -1150,6 +1158,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             :meta="meta"
             :revision="revision"
             :active="panel.open && panel.tab === 'board'"
+            :can-edit="canEdit && !previewing"
+            @paper="onPaper"
           />
         </template>
         <template #sharing>

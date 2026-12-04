@@ -3,6 +3,7 @@ import { runCheck } from '~core/check'
 import { parseBoard, type BoardFile } from '~core/schema'
 import { holeExists } from '~core/boardShape'
 import { blankBoard, BOARD_PRESETS, PRESET_IDS, presetBoard, rowStrips, unverifiedNote, type BoardSides } from '~core/boardPresets'
+import { isPaper, setPaper } from '~core/paper'
 import { parseFlip } from '~core/sideView'
 import { judgeWrite } from '~core/writeRules'
 import { benchModel } from '~core/bench/sheet'
@@ -87,6 +88,7 @@ function emptyBoard(json: Record<string, unknown>): unknown {
 }
 
 const COPPER_ERROR = 'copper: must be pads or strips'
+const PAPER_ERROR = 'paper: must be letter or a4'
 
 const PRESET_ERROR = `preset: must be one of ${PRESET_IDS.join(', ')}`
 
@@ -116,6 +118,9 @@ export function createOrImport(
   const importing = 'board' in json
   if (!importing && (typeof json.name !== 'string' || json.name.trim() === '')) return invalid('name: must be a non-empty string')
   const fromPreset = !importing && 'preset' in json && json.preset !== 'custom'
+  // The bench sheet's paper for a new board (the app sends the browser's; left out: letter). An
+  // imported board says its own in `bench.paper`.
+  if (!importing && 'paper' in json && !isPaper(json.paper)) return invalid(PAPER_ERROR)
   let source: unknown
   if (importing) source = json.board
   else if (fromPreset) {
@@ -127,6 +132,7 @@ export function createOrImport(
   }
   const parsed = parseBoard(source)
   if (!parsed.ok) return invalid(...parsed.errors)
+  if (!importing && isPaper(json.paper)) parsed.board = setPaper(parsed.board, json.paper)
   if (importing && json.lenient !== true) {
     const { refused } = judgeWrite(parsed.board)
     if (refused.length) return invalid(...refused)

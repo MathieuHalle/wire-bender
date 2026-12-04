@@ -7,6 +7,7 @@ import type { BoardMeta } from '~/composables/useLiveBoard'
 import { boardBytes, boardFacts, formatBytes } from '~/utils/boardInfo'
 import { saveZip } from '~/utils/download'
 import { relativeTime, type RevisionRow } from '~/utils/history'
+import { PAPER_NAMES, PAPERS, type Paper } from '~core/paper'
 
 const props = defineProps<{
   /** The key the board was opened by: its id (the owner) or a share link id. */
@@ -16,7 +17,14 @@ const props = defineProps<{
   revision: number
   /** The tab is on show; the list only loads then. */
   active: boolean
+  /** This viewer may change the board now (an owner or an edit link, and the board live): the paper choice is offered. */
+  canEdit?: boolean
 }>()
+const emit = defineEmits<{
+  /** The bench sheet's paper was picked: a board change like any other (a revision, undo). */
+  paper: [paper: Paper]
+}>()
+const PAPER_ITEMS = PAPERS.map(p => ({ label: PAPER_NAMES[p], value: p }))
 
 const toast = useToast()
 const isOwner = computed(() => props.meta?.role === 'owner')
@@ -189,6 +197,33 @@ async function downloadBundle() {
       </dt>
       <dd>{{ size }} · {{ facts.revisions }} {{ facts.revisions === 1 ? 'revision' : 'revisions' }}</dd>
     </dl>
+
+    <section
+      v-if="board"
+      class="flex flex-col gap-1"
+    >
+      <label
+        for="board-info-paper"
+        class="text-xs font-medium text-muted"
+      >Bench sheet paper</label>
+      <USelect
+        v-if="canEdit"
+        id="board-info-paper"
+        :model-value="board.bench.paper"
+        :items="PAPER_ITEMS"
+        class="w-full"
+        @update:model-value="(p: Paper) => emit('paper', p)"
+      />
+      <p
+        v-else
+        id="board-info-paper"
+      >
+        {{ PAPER_NAMES[board.bench.paper] }}
+      </p>
+      <p class="text-xs text-muted">
+        The size the bench sheet is laid out and printed on.
+      </p>
+    </section>
 
     <section class="flex flex-col gap-2">
       <h3 class="text-xs font-medium text-muted">
