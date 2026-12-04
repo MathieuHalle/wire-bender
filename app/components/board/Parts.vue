@@ -5,6 +5,10 @@
 // (`dimKey`) and draws its copy in a single colour when it cannot go there (`tint`). The part
 // selected in Inspect (`selectedRef`) gets a blue outline, on both sides. Each part is labelled
 // with its reference, and its value where that fits inside the body (core/partLabel.ts).
+//
+// On the bottom the label is a quiet one (smaller, paler, a thin halo): that view is for the
+// copper, the cuts and the joints. `show` lets the bottom draw it apart from the rest, under
+// them: `labels` only, then `bodies` (the outlines, leads and rings) over the copper.
 import { holeMm } from '~core/holes'
 import type { BoardFile, Side } from '~core/schema'
 import { canTabDir, type PlacedPart } from '~core/footprints'
@@ -25,7 +29,12 @@ const props = defineProps<{
   selectedRef?: string | null
   /** The Move copy drawn turned by this many degrees (`ghostTurn`): labels turn back, to read upright. */
   upright?: number
+  /** What to draw: everything (the default), the labels alone, or everything but the labels. */
+  show?: 'all' | 'labels' | 'bodies'
 }>()
+
+/** A ghost label on the bottom, against one on the top: this much of its size, and paler. */
+const GHOST_LABEL = { scale: 0.75, fill: 0.5, halo: 0.2, haloOpacity: 0.55 }
 
 /** How faded the part held by the Move tool is drawn. */
 const HELD_OPACITY = 0.35
@@ -119,7 +128,8 @@ const parts = computed(() => props.placed.map((p) => {
 
   const body = g.rect(r)
   const label = fitPartLabel(p.part, labelRoom(body, round), Math.min(1.8, Math.max(0.8, Math.min(r.w, r.h) * 0.45)))
-  const font = label.font
+  // Fitted at the top's size, then drawn smaller on the bottom: the same lines on both sides.
+  const font = label.font * (props.side === 'top' ? 1 : GHOST_LABEL.scale)
   const two = p.fp.twoLead && pinPts.length === 2
   return {
     ref: p.part.ref,
@@ -155,6 +165,7 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
   <g pointer-events="none">
     <!-- glow round a part lit as a whole -->
     <g
+      v-if="show !== 'labels'"
       fill="none"
       stroke="#f5b400"
       stroke-opacity="0.7"
@@ -182,6 +193,7 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
     </g>
     <!-- the part selected in Inspect -->
     <g
+      v-if="show !== 'labels'"
       fill="none"
       stroke="#3b82f6"
       stroke-width="0.3"
@@ -207,7 +219,7 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
         />
       </template>
     </g>
-    <template v-if="top">
+    <template v-if="show !== 'labels' && top">
       <g
         v-for="p in parts"
         :key="p.ref"
@@ -252,7 +264,7 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
         />
       </g>
     </template>
-    <template v-else>
+    <template v-else-if="show !== 'labels'">
       <g
         v-for="p in parts"
         :key="p.ref"
@@ -282,7 +294,7 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
 
     <!-- leads: pins on top, lead ends on the solder side -->
     <template
-      v-for="p in parts"
+      v-for="p in (show === 'labels' ? [] : parts)"
       :key="`pins${p.ref}`"
     >
       <template
@@ -324,7 +336,7 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
 
     <!-- Runs of white space in SVG text draw as one space: the value follows the reference by one. -->
     <template
-      v-for="p in parts"
+      v-for="p in (show === 'bodies' ? [] : parts)"
       :key="`t${p.ref}`"
     >
       <text
@@ -338,10 +350,10 @@ const dim = (id: string) => (props.lit && !props.lit.ids.has(id) ? 0.45 : 1)
         dominant-baseline="central"
         font-weight="600"
         :fill="ink(top ? '#16201b' : '#5b6a62')"
-        :fill-opacity="(top ? 1 : 0.8) * p.op"
+        :fill-opacity="(top ? 1 : GHOST_LABEL.fill) * p.op"
         stroke="#ffffff"
-        stroke-width="0.35"
-        :stroke-opacity="0.85 * p.op"
+        :stroke-width="top ? 0.35 : GHOST_LABEL.halo"
+        :stroke-opacity="(top ? 0.85 : GHOST_LABEL.haloOpacity) * p.op"
         paint-order="stroke"
       >
         {{ l.ref }}
