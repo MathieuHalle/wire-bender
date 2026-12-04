@@ -261,6 +261,28 @@ Three kinds of feature, from lightest to heaviest:
 - The check's `overOpening` warns of a part body over a cutout or a clearance circle.
 - The bench sheet's "Prepare the board" lists them first (mm from A1 and the nearest hole).
 
+## Wire links by hand (2026-12-04, from the guides' screenshots session)
+
+- A stripboard is built with wire links on the parts side: a wire from one strip to another, its
+  ends through two holes and soldered to the strips. The format, connectivity, the check, the
+  bench sheet and both views already had them (a top-side wire without joints on a one-sided
+  board); the editor could not make one ("This board has no pads on the top side.").
+- **The Pencil, by board and side** (`pencilClick`, `drawsLink` in `core/edit.ts`):
+  breadboard: a jumper (as before). Two-sided board: a bare trail on the side clicked (as
+  before). One-sided board, stripboard or perfboard: a bare trail on the bottom (as before), and
+  on the top a **wire link**: a laid insulated wire, drawn like a jumper (first click the start,
+  each click a corner along a row or a column, the last hole again or Esc to end).
+- A link's end needs a hole of its own: a hole holding a leg or another wire's end, a hole under
+  a part's body and a cut hole are refused, each with what to do instead. A bare trail is never
+  made on a side with no pads. The format is unchanged.
+- **Erase** on that side takes the whole link out (a wire is one piece). Other insulated wires
+  are still not touched by Erase (main design §5).
+- "Pins joined" is a rule about one piece of strip: a link between two pins of one chip is the
+  builder's own join and is not reported by it. A link between two nets is `short`, as any
+  conductor.
+- **3D:** each strip hole is drawn on the outer face of its copper band (`Scene3D.stripHoles`),
+  except under a solder joint; a cut has no band and shows the slab's hole.
+
 ## Owner's answers (2026-11-19)
 
 1. Breadboard row names: show the printed names (above).

@@ -146,6 +146,13 @@ function measure() {
   if (ready.value) camera.value = resized(camera.value, prev, next, props.steady && was ? { x: at.x - was.x, y: at.y - was.y } : null)
 }
 
+// A click sequence starts: where the canvas is now is where the board must stay (the corner
+// was last read at the last resize, and the canvas may have moved since without one).
+watch(() => props.steady, (on) => {
+  const box = on ? root.value?.getBoundingClientRect() : null
+  if (box) corner = { x: box.left, y: box.top }
+})
+
 /**
  * The canvas clips what is outside it but is still a scroll box for the browser: a focus or a
  * scroll-into-view inside it would slide every drawing under the pointer. It never scrolls.
