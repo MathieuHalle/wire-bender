@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   clampPan, DRAG_PX, easeView, fitRect, fromStored, gestureStep, IDLE, isDrag, keepCentre, loadView, panBy, parseView,
-  saveView, toStored, unionRect, viewKey, zoomAt, zoomLimits, type Camera, type GestureEvent, type GestureState
+  resized, saveView, toStored, unionRect, viewKey, zoomAt, zoomLimits, type Camera, type GestureEvent, type GestureState
 } from '../../app/utils/camera2d'
 
 const limits = { min: 0.5, max: 8 }
@@ -158,6 +158,26 @@ describe('stored view (board point at the centre, zoom relative to fit)', () => 
   it('clamps the zoom to 25%..800% of fit', () => {
     expect(fromStored({ cx: 0, cy: 0, zoom: 100 }, { w: 100, h: 100 }, 2).scale).toBeCloseTo(16)
     expect(fromStored({ cx: 0, cy: 0, zoom: 0.01 }, { w: 100, h: 100 }, 2).scale).toBeCloseTo(0.5)
+  })
+})
+
+describe('resized', () => {
+  const c: Camera = { x: 10, y: 20, scale: 4 }
+  const from = { w: 1000, h: 600 }
+  it('keeps the centre, as keepCentre, when no click sequence is under way', () => {
+    expect(resized(c, from, { w: 700, h: 500 }, null)).toEqual(keepCentre(c, from, { w: 700, h: 500 }))
+  })
+  it('mid-clicks, a band appearing above (the canvas pushed 56 px down and 56 px shorter) leaves each hole where it was in the window', () => {
+    const hole = { x: 30, y: 40 } // a board point
+    const top = 100 // the canvas's top edge in the window
+    const before = toScreen(c, hole).y + top
+    const k = resized(c, from, { w: 1000, h: 544 }, { x: 0, y: 56 })
+    expect(toScreen(k, hole).y + top + 56).toBe(before)
+    expect(toScreen(k, hole).x).toBe(toScreen(c, hole).x)
+    expect(k.scale).toBe(4)
+  })
+  it('mid-clicks, a line appearing below (shorter, the top edge unmoved) moves nothing', () => {
+    expect(resized(c, from, { w: 1000, h: 575 }, { x: 0, y: 0 })).toEqual(c)
   })
 })
 

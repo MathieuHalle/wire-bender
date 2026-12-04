@@ -5,11 +5,13 @@ import { buildConnectivity } from './connectivity'
 import { holeExists } from './boardShape'
 import { stripIndex } from './strips'
 import { blockedReasons } from './features'
+import { underFlatBody, wireEndRefusal } from './wireEnds'
 
 /**
- * What the pencil is drawing: a trail, or on a breadboard a jumper (`jumper`: `trailId` is then
- * the wire's id). A jumper needs two points to exist (a wire has at least two), so until the
- * second click its first hole is kept here as `start` and the board is unchanged.
+ * What the pencil is drawing: a trail, or a wire (`jumper`: `trailId` is then the wire's id): a
+ * breadboard's jumper, or a wire link on the parts side of a one-sided board. A wire needs two
+ * points to exist, so until the second click its first hole is kept here as `start` and the
+ * board is unchanged.
  */
 export interface Drawing { trailId: string, side: Side, jumper?: true, start?: string }
 export type EditResult = { ok: true, board: BoardFile, drawing: Drawing | null } | { ok: false, reason: string }
@@ -58,6 +60,15 @@ export function drawingEnd(board: BoardFile, d: Drawing): string | null {
 
 const NO_SOLDER = 'A breadboard has no solder: the pencil draws jumpers.'
 
+/**
+ * A bare trail on a side with no pads can never be soldered. The pencil draws a wire link there
+ * instead (`pencilClick`), so this is only said to a trail already being drawn on that side.
+ */
+export const NO_TOP_TRAIL = 'This board has no pads on the top side, so no trail can be soldered there. A link on the parts side is a wire: click a top-side hole with the Pencil to start one.'
+
+/** True where the pencil draws a wire link, not a trail: the parts side of a one-sided board (a stripboard is one). */
+export const drawsLink = (board: BoardFile, side: Side): boolean => board.board.type === 'one-sided' && side === 'top'
+
 function rejection(board: BoardFile, side: Side, h: Hole): string | null {
   const name = holeName(h)
   // Outside the grid, or a hole the board's shape removed. (A straight run between two holes the
@@ -67,7 +78,7 @@ function rejection(board: BoardFile, side: Side, h: Hole): string | null {
   const why = blockedReasons(board.board, x => holeExists(board.board, x)).get(k)
   if (why !== undefined) return `Hole ${name} is blocked: ${why}`
   if (side === 'top') {
-    if (board.board.type === 'one-sided') return 'This board has no pads on the top side.'
+    if (board.board.type === 'one-sided') return NO_TOP_TRAIL
     for (const p of board.parts) {
       if (placePart(p).bodyHoles.some(x => holeKey(x) === k)) return `Hole ${name} is under ${p.ref}`
     }
@@ -109,8 +120,14 @@ function leadJoints(board: BoardFile, t: Trail, from: Hole, to: Hole): Trail {
   return out
 }
 
+/**
+ * The pencil on a soldered board. On a side with pads it draws a bare trail. On the parts side of
+ * a one-sided board (a stripboard, a one-sided perfboard) there are no pads, and what is built
+ * there is a wire link: `linkClick`.
+ */
 export function pencilClick(board: BoardFile, side: Side, hole: Hole, drawing: Drawing | null): EditResult {
   if (board.board.type === 'breadboard') return fail(NO_SOLDER)
+  if (drawsLink(board, side) && (!drawing || drawing.jumper)) return linkClick(board, hole, drawing)
   const reason = rejection(board, side, hole)
   if (reason) return fail(reason)
   const name = holeName(hole)
@@ -157,23 +174,54 @@ export function nextWireId(board: BoardFile): string {
 }
 
 /**
- * The pencil on a breadboard: a jumper, a laid insulated wire on the top whose ends plug in. The
- * first click picks the start (nothing changes yet), each further click adds a corner along a row
- * or a column, and clicking the last hole again ends it. Holes under a part's body are fine: a
- * jumper end goes in beside the legs as on the bench.
+ * How a drawn wire is named and held. `link`: a soldered board's wire link, whose end is held to
+ * `wireEndRefusal` (when the wire starts, and when it ends: a hole clicked on the way may be a
+ * corner, which is not in the hole at all) and whose path may not pass a hole twice. A
+ * breadboard's jumper has neither rule (as before).
  */
-export function jumperClick(board: BoardFile, hole: Hole, drawing: Drawing | null): EditResult {
+interface WireRules { noun: string, straight: string, link: boolean }
+
+/**
+ * A laid insulated wire on the top, drawn click by click: the first click picks the start
+ * (nothing changes yet), each further click adds a corner along a row or a column, and clicking
+ * the last hole again ends it.
+ */
+function wireClick(board: BoardFile, hole: Hole, drawing: Drawing | null, rules: WireRules): EditResult {
   const name = holeName(hole)
   if (!holeExists(board.board, hole)) return fail(`Hole ${name} is off the board.`)
   const why = blockedReasons(board.board, x => holeExists(board.board, x)).get(holeKey(hole))
   if (why !== undefined) return fail(`Hole ${name} is blocked: ${why}`)
-  if (!drawing) return { ok: true, board, drawing: { trailId: nextWireId(board), side: 'top', jumper: true, start: name } }
+  if (!drawing) {
+    const no = rules.link ? underFlatBody(board, hole) ?? wireEndRefusal(board, hole, null) : null
+    if (no) return fail(no)
+    return { ok: true, board, drawing: { trailId: nextWireId(board), side: 'top', jumper: true, start: name } }
+  }
   const last = drawingEnd(board, drawing)
-  if (last === null) return fail(`Jumper ${drawing.trailId} no longer exists.`)
-  if (last === name) return { ok: true, board, drawing: null } // the last hole again: done
+  if (last === null) return fail(`${rules.noun} ${drawing.trailId} no longer exists.`)
+  if (last === name) {
+    // The last hole again: done. A link that exists must be able to end here.
+    const no = rules.link && !drawing.start ? wireEndRefusal(board, hole, drawing.trailId) : null
+    if (no) return fail(`${no} Click on to that hole, or press Esc to end the wire at its last good hole.`)
+    return { ok: true, board, drawing: null }
+  }
   const lh = parseHole(last)
-  if (lh.col !== hole.col && lh.row !== hole.row)
-    return fail('Jumpers run along a row or a column here: click a hole in the same row or column.')
+  if (lh.col !== hole.col && lh.row !== hole.row) return fail(rules.straight)
+  if (rules.link) {
+    // Nowhere under a part that sits flat on the board: not this hole, nor on the way to it.
+    for (const h of straightRun(lh, hole).slice(1)) {
+      const flat = underFlatBody(board, h)
+      if (flat) return fail(flat)
+    }
+    // Its two ends are two holes, and it never lies over a hole of its own twice.
+    const path = drawing.start ? [parseHole(drawing.start)] : expand(board.wires.find(w => w.id === drawing.trailId)!.points)
+    const had = new Set(path.map(holeKey))
+    const again = straightRun(lh, hole).slice(1).find(h => had.has(holeKey(h)))
+    if (again) {
+      return fail(holeKey(again) === holeKey(path[0]!)
+        ? `A wire link can't come back to ${holeName(again)}, where it starts: its two ends are two different holes.`
+        : `A wire link can't pass ${holeName(again)} twice: end it, or take another way.`)
+    }
+  }
   if (drawing.start) {
     // The id is taken now, on the board as it is: another edit since the first click may have used it.
     const w: Wire = { id: nextWireId(board), kind: 'laid', side: 'top', points: [drawing.start, name], bareSegments: [], joints: [] }
@@ -181,6 +229,71 @@ export function jumperClick(board: BoardFile, hole: Hole, drawing: Drawing | nul
   }
   const wires = board.wires.map(w => (w.id === drawing.trailId ? { ...w, points: [...w.points, name] } : w))
   return { ok: true, board: { ...board, wires }, drawing }
+}
+
+const JUMPER: WireRules = {
+  noun: 'Jumper',
+  straight: 'Jumpers run along a row or a column here: click a hole in the same row or column.',
+  link: false
+}
+
+const LINK: WireRules = {
+  noun: 'Wire',
+  straight: 'A wire link runs along a row or a column: click a hole in the same row or column.',
+  link: true
+}
+
+/**
+ * The pencil on a breadboard: a jumper, a laid insulated wire on the top whose ends plug in.
+ * Holes under a part's body are fine: a jumper end goes in beside the legs as on the bench.
+ */
+export function jumperClick(board: BoardFile, hole: Hole, drawing: Drawing | null): EditResult {
+  return wireClick(board, hole, drawing, JUMPER)
+}
+
+/**
+ * The pencil on the parts side of a one-sided board: a wire link, a laid insulated wire on the
+ * top whose ends go down through two holes and are soldered underneath (to the strip there, or
+ * to the pad a bottom trail can pick up). Drawn like a jumper.
+ *
+ * The Pencil refuses only what the check calls an error for the wire, and what is no wire at
+ * all. An END (the first hole, and the hole the wire ends on) needs a hole of its own: not one
+ * holding a part's leg or another wire's end (`wireEndRefusal`, the check's "two in one hole").
+ * A CORNER is not in its hole: it may be anywhere on the board that is not blocked. No part of
+ * the wire goes under a part that sits flat on the board (`underFlatBody`, the check's "under a
+ * body" error). The path never passes a hole twice, so the two ends are two holes. Everything
+ * else is drawn and left to the check to report: an end in a cut hole, a wire under a chip or a
+ * part on two leads, a link that joins nothing new, an end soldered to nothing.
+ */
+export function linkClick(board: BoardFile, hole: Hole, drawing: Drawing | null): EditResult {
+  if (board.board.type === 'breadboard') return jumperClick(board, hole, drawing)
+  return wireClick(board, hole, drawing, LINK)
+}
+
+/**
+ * A wire link's drawing is given up without its last hole clicked again (Esc, another tool, a
+ * click on the other side): the wire stays as drawn when it can end where it is. If its last
+ * hole cannot hold an end (a corner set on a leg's hole, then Esc), the wire is cut back to the
+ * last hole that can, or taken away when none is left; `note` says so. A jumper, a trail and a
+ * link not begun are left as they are.
+ */
+export function finishLink(board: BoardFile, drawing: Drawing): { board: BoardFile, note: string | null } {
+  const w = drawing.jumper && !drawing.start && board.board.type !== 'breadboard' ? board.wires.find(x => x.id === drawing.trailId) : undefined
+  if (!w) return { board, note: null }
+  let points = w.points
+  let why: string | null = null
+  while (points.length >= 2) {
+    const no = wireEndRefusal(board, parseHole(points[points.length - 1]!), w.id)
+    if (!no) break
+    why ??= no
+    points = points.slice(0, -1)
+  }
+  if (why === null) return { board, note: null }
+  if (points.length < 2) return { board: { ...board, wires: board.wires.filter(x => x !== w) }, note: `Wire ${w.id} was not kept. ${why}` }
+  return {
+    board: { ...board, wires: board.wires.map(x => (x === w ? { ...x, points } : x)) },
+    note: `Wire ${w.id} now ends at ${points[points.length - 1]}. ${why}`
+  }
 }
 
 /**
@@ -198,24 +311,33 @@ export function toggleCut(board: BoardFile, hole: Hole): EditResult {
   return { ok: true, board: next.length ? { ...rest, cuts: next } : rest, drawing: null }
 }
 
-/** On a breadboard, erasing a jumper's segment takes the whole jumper out (it isn't cut in two). */
-function eraseJumper(board: BoardFile, a: Hole, b: Hole): EditResult {
+/**
+ * Erasing a segment of a laid wire takes the whole wire out (it isn't cut in two): a breadboard's
+ * jumper, or (`link`) a wire link on the parts side of a one-sided board.
+ */
+function eraseJumper(board: BoardFile, a: Hole, b: Hole, link = false): EditResult {
   const ka = holeKey(a)
   const kb = holeKey(b)
   const hit = board.wires.find((w) => {
+    if (link && (w.side !== 'top' || w.kind !== 'laid')) return false
     const path = expand(w.points)
     return path.some((h, i) => {
       const n = path[i + 1]
       return n !== undefined && ((holeKey(h) === ka && holeKey(n) === kb) || (holeKey(h) === kb && holeKey(n) === ka))
     })
   })
-  if (!hit) return fail(`No jumper between ${holeName(a)} and ${holeName(b)}.`)
+  if (!hit) return fail(`No ${link ? 'wire' : 'jumper'} between ${holeName(a)} and ${holeName(b)}${link ? ' on this side' : ''}.`)
   return { ok: true, board: { ...board, wires: board.wires.filter(w => w !== hit) }, drawing: null }
 }
 
-/** Remove the stretch between adjacent holes a and b from the first trail on `side` that runs over it. */
+/**
+ * Remove the stretch between adjacent holes a and b from the first trail on `side` that runs over
+ * it. Where the pencil draws wire links instead of trails (`drawsLink`), the laid wire running
+ * over it is taken out whole. Other insulated wires are left alone.
+ */
 export function eraseSegment(board: BoardFile, side: Side, a: Hole, b: Hole): EditResult {
   if (board.board.type === 'breadboard') return eraseJumper(board, a, b)
+  if (drawsLink(board, side)) return eraseJumper(board, a, b, true)
   const none = fail(`No trail segment between ${holeName(a)} and ${holeName(b)} on this side.`)
   if (Math.abs(a.col - b.col) + Math.abs(a.row - b.row) !== 1) return none
   const ka = holeKey(a)

@@ -4,7 +4,7 @@ import { parseHole } from '../holes'
 import type { BoardFile } from '../schema'
 import { stripSegments } from '../strips'
 import { BOARD_BOTTOM_Y, COLORS, COPPER_THICKNESS_MM } from './dims'
-import type { Prim, Tag } from './types'
+import type { Prim, Tag, XZ } from './types'
 
 const BOARD_TAG: Tag = { kind: 'board', id: 'board' }
 /** Print and stripes sit this far over the top surface, so they don't z-fight with it. */
@@ -28,6 +28,27 @@ export function stripBandPrims(board: BoardFile): Prim[] {
       tag: { kind: 'board', id: 'board', label: `strip ${s.id.replace('-', '–')}` }
     } satisfies Prim
   })
+}
+
+/**
+ * The holes in a stripboard's copper bands (`Scene3D.stripHoles`): every drilled hole of every
+ * piece of strip (so none at a cut, at a `skip` hole or under an opening), less the ones a
+ * solder joint under the board sits on (`prims`: the scene's cones facing down). None on a
+ * breadboard (its strips are clips inside it, not drawn) or a board without strips.
+ */
+export function stripHolePositions(board: BoardFile, prims: Prim[]): XZ[] {
+  if (board.board.type === 'breadboard' || !board.board.strips?.length) return []
+  const p = board.board.pitchMm
+  const key = (x: number, z: number) => `${x.toFixed(3)},${z.toFixed(3)}`
+  const soldered = new Set<string>()
+  for (const q of prims) if (q.kind === 'cone' && q.up === -1) soldered.add(key(q.base[0], q.base[2]))
+  const out: XZ[] = []
+  for (const s of stripSegments(board.board, board.cuts))
+    for (const h of s.holes) {
+      const at = { x: (h.col - 1) * p, z: (h.row - 1) * p }
+      if (!soldered.has(key(at.x, at.z))) out.push(at)
+    }
+  return out
 }
 
 /** A breadboard's print: the channel between rows `e` and `f`, and a line beside each rail. */

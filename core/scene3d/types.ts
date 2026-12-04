@@ -81,6 +81,14 @@ export interface Scene3D {
     look?: { color: string, print: string, squareHoles: true }
   }
   holes: XZ[]
+  /**
+   * A stripboard only (absent on every other board): the strip holes to draw on the outer face
+   * of the copper bands, under the board. `holes` are drawn at the slab's surface, which a band
+   * covers; without these a strip looks like solid copper. Every drilled hole of a piece of
+   * strip, except one under a solder joint (the joint covers it). A cut hole is not among them:
+   * there is no band there, and its hole shows on the slab.
+   */
+  stripHoles?: XZ[]
   pads: { top: XZ[], bottom: XZ[] }
   /** Column numbers and row letters printed on the top surface's margin (none on the bottom). */
   labels: EdgeLabel[]

@@ -74,7 +74,7 @@ describe('pins joined inside the part', () => {
     // Turned a quarter, each strip joins one pin of each pair: the switch is bridged, and said so.
     const turned = joined(place(fp, stripboard('cols')))
     expect(turned.map(f => pair(f.message))).toEqual([['1', '3'], ['2', '4']])
-    expect(turned[0]!.message).toMatch(/\. Cut at .*, unless they are meant to be joined$/)
+    expect(turned[0]!.message).toMatch(/\. Cut at .*, unless they are meant to be joined\.$/)
   })
 
   it('a Nano\'s two RESET pins on one strip say nothing; its other rows do', () => {
@@ -92,7 +92,7 @@ describe('the breadboard wording', () => {
   it('tells a part with two rows of pins to go across the channel', () => {
     const dip = said('dip8', 'D5')
     expect(dip.length).toBeGreaterThan(0)
-    for (const m of dip) expect(m).toMatch(/\. Move the part to other strips, unless they are meant to be joined \(a chip goes across the channel\)$/)
+    for (const m of dip) expect(m).toMatch(/\. Move the part to other strips, unless they are meant to be joined \(a chip goes across the channel\)\.$/)
   })
   it('tells a part with one row to turn, and says nothing of a channel', () => {
     // Along a clip strip (down a column): every pin in one strip.
@@ -100,7 +100,7 @@ describe('the breadboard wording', () => {
       const msgs = said(footprint, at, 90)
       expect(msgs.length, footprint).toBeGreaterThan(0)
       for (const m of msgs) {
-        expect(m).toMatch(/\. Turn or move the part so each pin is on its own strip, unless they are meant to be joined$/)
+        expect(m).toMatch(/\. Turn or move the part so each pin is on its own strip, unless they are meant to be joined\.$/)
         expect(m).not.toMatch(/channel|chip|cut/i)
       }
     }

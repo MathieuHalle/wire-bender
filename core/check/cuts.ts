@@ -71,10 +71,10 @@ export function joinedPinRules(ctx: CheckContext): Finding[] {
           out.push({
             rule: 'pinsJoined', severity: 'warning', holes: pinHoles,
             message: twoLead
-              ? `${what}. Move one lead to another strip`
+              ? `${what}. Move one lead to another strip.`
               : fp && straddles(fp)
-                ? `${what}. Move the part to other strips${unless} (a chip goes across the channel)`
-                : `${what}. Turn or move the part so each pin is on its own strip${unless}`
+                ? `${what}. Move the part to other strips${unless} (a chip goes across the channel).`
+                : `${what}. Turn or move the part so each pin is on its own strip${unless}.`
           })
           continue
         }
@@ -82,11 +82,11 @@ export function joinedPinRules(ctx: CheckContext): Finding[] {
         out.push(free.length
           ? {
               rule: 'pinsJoined', severity: 'warning', holes: names(ctx, free),
-              message: `${what}. Cut at ${free.length === 1 ? ctx.label(free[0]!) : `one of ${joinOr(free.map(ctx.label))}`}${unless}`
+              message: `${what}. Cut at ${free.length === 1 ? ctx.label(free[0]!) : `one of ${joinOr(free.map(ctx.label))}`}${unless}.`
             }
           : {
               rule: 'pinsJoined', severity: 'warning', holes: pinHoles,
-              message: `${what}, with no free hole between them to cut. Move or turn the part${unless}`
+              message: `${what}, with no free hole between them to cut. Move or turn the part${unless}.`
             })
       }
   }
@@ -112,7 +112,8 @@ export function straddles(fp: Footprint): boolean {
 
 /**
  * The holes a finding proposes to cut, in order along the strip ("Cut at …" cuts the middle one);
- * none when it proposes no cut.
+ * none when it proposes no cut. The holes come from the finding's data (`holes`); the sentence
+ * only tells a proposal from the "no free hole" kind, and may be reworded round `. Cut at `.
  */
 export function proposedCuts(f: Finding): string[] {
   return (f.rule === 'cutProposal' || f.rule === 'pinsJoined') && f.message.includes('. Cut at ') ? f.holes : []
@@ -155,11 +156,11 @@ export function cutRules(ctx: CheckContext): Finding[] {
       out.push(free.length
         ? {
             rule: 'cutProposal', severity: 'warning', holes: names(ctx, free),
-            message: `Cut needed: ${which}. Cut at ${free.length === 1 ? ctx.label(free[0]!) : `one of ${joinOr(free.map(ctx.label))}`}`
+            message: `Cut needed: ${which}. Cut at ${free.length === 1 ? ctx.label(free[0]!) : `one of ${joinOr(free.map(ctx.label))}`}.`
           }
         : {
             rule: 'cutProposal', severity: 'warning', holes: names(ctx, [a.hole, b.hole]),
-            message: `Cut needed: ${which}, with no free hole between them to cut. Move one of the parts`
+            message: `Cut needed: ${which}, with no free hole between them to cut. Move one of the parts.`
           })
     }
   }

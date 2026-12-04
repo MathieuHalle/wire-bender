@@ -2,7 +2,7 @@
 // The live check: runCheck on every board change, grouped like the CLI. Clicking a finding
 // highlights its holes on both sides (click it again to clear). Ends with the advisory.
 import type { BoardFile } from '~core/schema'
-import { proposedCuts, runCheck, type CheckResult, type Finding } from '~core/check'
+import { notesForPeople, proposedCuts, runCheck, type CheckResult, type Finding } from '~core/check'
 import { ADVISORY, groupFindings, statsLine } from '~~/cli/format'
 import { lockedAttrs } from '~/utils/boardView'
 
@@ -23,8 +23,11 @@ const selected = defineModel<Finding | null>('selected', { default: null })
 
 const check = computed(() => props.check ?? runCheck(props.board))
 const groups = computed(() => groupFindings(check.value.findings))
-/** What the check could not look at (parts but no nets: a board built by hand), from the result itself. */
-const notes = computed(() => check.value.notes)
+/**
+ * What the check could not look at (parts but no nets: a board built by hand), from the result
+ * itself, in the words for a person (the API and the assistants get the result's own).
+ */
+const notes = computed(() => notesForPeople(check.value.notes))
 /** "Cut at …" cuts the middle of the proposed holes (the page does the same with the finding). */
 const cutAt = (f: Finding) => {
   const hs = proposedCuts(f)

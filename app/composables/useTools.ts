@@ -1,11 +1,11 @@
-// The editing tools: pencil (draw trails), erase (cut a segment), joint (toggle a solder
+// The editing tools: pencil (draw trails; wire links on the parts side of a one-sided board; jumpers on a breadboard), erase (cut a segment), joint (toggle a solder
 // joint), move (pick up a part, a wire or a wire end and set it down elsewhere), inspect
 // (no edits), navigate (no edits; every left-drag pans the canvas), place (add a part from the library). Every successful click is one `apply`, so one undo step; a
 // rejected edit changes nothing and shows its reason. All edits go through core/edit.
 import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref } from 'vue'
 import type { BoardFile, Side } from '~core/schema'
 import { parseHole, type Hole } from '~core/holes'
-import { eraseSegment, jumperClick, pencilClick, toggleCut, toggleJoint, type Drawing, type EditResult } from '~core/edit'
+import { eraseSegment, finishLink, jumperClick, pencilClick, toggleCut, toggleJoint, type Drawing, type EditResult } from '~core/edit'
 import { movePart, moveWire, moveWireEnd, pickAt, type Bend, type MoveResult, type Pick as MovePick, type Turns } from '~core/move'
 import { holeExists } from '~core/boardShape'
 import { addGridCutout, addMountingHole, addZone, removeFeatureAt, type FeatureEdit, type MountSize } from '~core/editFeatures'
@@ -137,8 +137,15 @@ export function createTools(deps: ToolDeps) {
     const d = drawing.value
     drawing.value = null
     const b = deps.board.value
-    // A jumper is a wire only once it has two points: ending earlier leaves nothing behind.
-    if (!d || !b || d.jumper) return
+    if (!d || !b) return
+    if (d.jumper) {
+      // A jumper is a wire only once it has two points: ending earlier leaves nothing behind.
+      // A wire link left on a hole that cannot hold its end is cut back to one that can.
+      const f = finishLink(b, d)
+      if (f.board !== b && deps.apply(f.board) === false) return
+      if (f.note) deps.notify(f.note)
+      return
+    }
     const t = b.trails.find(x => x.id === d.trailId)
     if (!t || t.points.length !== 1) return
     const r = pencilClick(b, d.side, parseHole(t.points[0]!), d)

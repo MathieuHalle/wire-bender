@@ -306,6 +306,24 @@ const ringed = computed(() => {
           :side="side"
           :geo="geo"
         />
+        <!-- The bottom is for the copper, the cuts and the joints: the parts' ghost labels go
+             under them, and a cut is drawn again over a label. The top is drawn as ever. -->
+        <template v-if="side === 'bottom'">
+          <BoardParts
+            v-if="layers.components"
+            :board="drawn"
+            :side="side"
+            :geo="geo"
+            :lit="lit"
+            :placed="drawnParts"
+            :dim-key="moving?.key"
+            show="labels"
+          />
+          <BoardCuts
+            :board="drawn"
+            :geo="geo"
+          />
+        </template>
         <BoardCopper
           v-if="layers.trails"
           :board="drawn"
@@ -324,6 +342,7 @@ const ringed = computed(() => {
           :placed="drawnParts"
           :dim-key="moving?.key"
           :selected-ref="selectedRef"
+          :show="side === 'bottom' ? 'bodies' : 'all'"
         />
         <BoardWires
           v-if="layers.wires"

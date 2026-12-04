@@ -130,9 +130,10 @@ export const BOARD_PRESETS: BoardPreset[] = [
   proto('proto-7x9', 'Prototype board 7 × 9 cm', 26, 31),
   {
     // The connector's solder tails as a board: pin 1 is +, pin 2 is -. Its real pin spacing is
-    // not on the drawing; 2.54 mm keeps the header drawn right.
+    // not on the drawing; 2.54 mm keeps the header drawn right. The name says it is a board:
+    // among the boards of "New board" the connector's name alone read as a part.
     id: 'chogori-22004515',
-    name: 'CHOGORI 22004515 4-pin connector',
+    name: 'Round 4-hole board for a CHOGORI 22004515 connector',
     cols: 2,
     rows: 2,
     pitchMm: 2.54,

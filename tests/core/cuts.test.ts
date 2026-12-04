@@ -50,13 +50,13 @@ describe('the cut rules', () => {
   it('proposes the free holes between two nets on a strip', () => {
     const b = mk({ board: strips, parts: [axial('R1', 'B2', 'B6', 'X', 'Y')] })
     const f = rule(b, 'cutProposal')
-    expect(f.map(x => x.message)).toEqual(['Cut needed: strip B1–B10 joins X (R1.a at B2) and Y (R1.b at B6). Cut at one of B3, B4 or B5'])
+    expect(f.map(x => x.message)).toEqual(['Cut needed: strip B1–B10 joins X (R1.a at B2) and Y (R1.b at B6). Cut at one of B3, B4 or B5.'])
     expect(f[0]!.holes).toEqual(['B3', 'B4', 'B5'])
   })
   it('proposes nothing once cut, and says when no hole is free', () => {
     expect(rule(mk({ board: strips, parts: [axial('R1', 'B2', 'B6', 'X', 'Y')], cuts: ['B4'] }), 'cutProposal')).toEqual([])
     const tight = mk({ board: strips, parts: [header('J1', 'B2', 'X'), header('J2', 'B3', 'Y')] })
-    expect(rule(tight, 'cutProposal')[0]!.message).toBe('Cut needed: strip B1–B10 joins X (J1.1 at B2) and Y (J2.1 at B3), with no free hole between them to cut. Move one of the parts')
+    expect(rule(tight, 'cutProposal')[0]!.message).toBe('Cut needed: strip B1–B10 joins X (J1.1 at B2) and Y (J2.1 at B3), with no free hole between them to cut. Move one of the parts.')
   })
   it('warns of a lead in a cut hole', () => {
     const b = mk({ board: strips, parts: [header('J1', 'B5', 'X')], cuts: ['B5'] })

@@ -29,6 +29,8 @@ import { explorePath, reportHref } from '#shared/explore'
 import { boardShell, hiddenTabs as hiddenTabsFor, isPlain } from '~/utils/boardShell'
 import { keysLine } from '~/utils/keys'
 import { sideTitle } from '~/utils/sideTitle'
+import { drawingLine, pencilBoard, pencilLine } from '~/utils/pencilHelp'
+import { setPaper, type Paper } from '~core/paper'
 
 // `id` is the key the board was opened by: its board id (the owner) or its share link id
 // (everyone else, who never sees the board id).
@@ -349,13 +351,21 @@ const drawFrom = computed(() => {
   const end = d && board.value ? drawingEnd(board.value, d) : null
   return end ? { side: d!.side, hole: parseHole(end) } : null
 })
-const hint = computed(() => (drawing.value
-  ? drawing.value.jumper
-    ? `Drawing jumper ${drawing.value.trailId}: click the last hole again or press Esc to end`
-    : `Drawing ${drawing.value.trailId} on ${drawing.value.side}: click the last hole again or press Esc to end`
+/** What the Pencil draws on this board: jumpers, trails, or wire links on the parts side. */
+const pencilKind = computed(() => (board.value ? pencilBoard(board.value.board) : undefined))
+const hint = computed(() => (drawing.value && pencilKind.value
+  ? drawingLine(pencilKind.value, drawing.value)
   : tool.value === 'place' && lockedTitle.value === null
     ? placeHint(placeChoice.value, placing.value, placeView.value, placingTwoLead.value)
-    : moveHint(held.value, preview.value, lockedTitle.value === PAUSED_TITLE)))
+    : tool.value === 'pencil' && lockedTitle.value === null && pencilKind.value
+      ? pencilLine(pencilKind.value)
+      : moveHint(held.value, preview.value, lockedTitle.value === PAUSED_TITLE)))
+/**
+ * A click sequence is under way (a trail or wire half drawn, something held, a two-lead part's
+ * lead a set, the Block tool's first corner): the canvas then keeps the board where it is on the
+ * screen through any change of the page around it, so the next click lands where it was aimed.
+ */
+const midClicks = computed(() => drawing.value !== null || held.value !== null || placing.value.leadA !== null || blockStart.value !== null)
 
 /** What the Move tool holds, as each side draws it (a held part's leg folds on the bottom too). */
 const moving = computed<Record<Side, Moving | null>>(() => {
@@ -410,6 +420,13 @@ const moveBar = computed(() => moveBarFor({
   board: live.board.value
 }))
 
+/** The Board tab's paper choice: one board change (a revision, undone like any other). Not while a past revision is on show. */
+function onPaper(paper: Paper) {
+  const b = live.board.value
+  if (!b || previewing.value) return
+  if (live.apply(setPaper(b, paper)) === false) warn('The paper was not changed: the board is read-only right now.')
+}
+
 function onHover(side: Side, hole: Hole | null) {
   hover.value = hole ? { side, hole } : null
 }
@@ -424,7 +441,7 @@ function editsHidden(side: Side, a: Hole, b?: Hole): boolean {
   const lb = live.board.value
   if (!lb || !hiddenSet.value.size) return false
   const t = editTarget(lb, hiddenSet.value, side, a, b)
-  if (t) warn(`Trail ${t} is hidden: show it in Layers to edit it.`)
+  if (t) warn(`${lb.wires.some(w => w.id === t) ? 'Wire' : 'Trail'} ${t} is hidden: show it in Layers to edit it.`)
   return t !== null
 }
 const sideEvents = Object.fromEntries((['top', 'bottom'] as const).map(s => [s, {
@@ -901,6 +918,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               :frames="frames"
               :persist-key="board.name"
               :tool="tool"
+              :steady="midClicks"
               @zoom="(p: number) => zoomPct = p"
             >
               <template #overlay>
@@ -1051,20 +1069,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               />
             </div>
           </div>
-          <!-- While drawing or moving, the hint takes the keys' place (one line either way: no jump). -->
+          <!-- One line, always there and always one line high, at every width: the hint while
+               drawing, placing or moving, else the keys. Nothing here appears or goes while a
+               drawing is under way, so the canvas above never changes height between two clicks.
+               (On a narrow screen the keys are of no use and are not shown; their line stays.) -->
           <p
-            v-if="hint"
-            class="truncate border-t border-default px-4 py-1 font-mono text-xs"
-            :title="hint"
+            class="shrink-0 truncate border-t border-default px-4 py-1 text-xs"
+            :class="hint ? 'font-mono' : 'text-muted'"
+            :title="hint ?? keys"
           >
-            {{ hint }}
-          </p>
-          <p
-            v-else
-            class="truncate border-t border-default px-4 py-1 text-xs text-muted max-md:hidden"
-            :title="keys"
-          >
-            {{ keys }}
+            <template v-if="hint">
+              {{ hint }}
+            </template>
+            <span
+              v-else
+              class="max-md:invisible"
+            >{{ keys }}</span>
           </p>
         </div>
       </main>
@@ -1106,6 +1126,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             :view-only="viewOnly"
             :breadboard="board?.board.type === 'breadboard'"
             :stripboard="!!board && isStripboard(board.board)"
+            :pencil="pencilKind"
             @edit-part="(f, done) => done(editSelected(f))"
             @delete-part="deleteSelected()"
             @close-part="selected = null"
@@ -1137,6 +1158,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             :meta="meta"
             :revision="revision"
             :active="panel.open && panel.tab === 'board'"
+            :can-edit="canEdit && !previewing"
+            @paper="onPaper"
           />
         </template>
         <template #sharing>

@@ -2,6 +2,7 @@
 // The "New board" dialog: name, a preset or Custom (size and copper sides), then the new board's page opens.
 import { COPPER_ITEMS, newBoardBody, presetNote, PRESET_ITEMS, SHAPE_ITEMS, shownSize, type Copper, type NewBoardDraft, type ShapeChoice } from '~/utils/newBoard'
 import type { BoardSides } from '~core/boardPresets'
+import { browserPaper } from '~/utils/paper'
 
 const open = defineModel<boolean>('open', { default: false })
 
@@ -27,7 +28,7 @@ watch(open, (o) => {
 })
 async function create() {
   try {
-    const { id } = await $fetch<{ id: string }>('/api/boards', { method: 'POST', body: newBoardBody(draft.value) })
+    const { id } = await $fetch<{ id: string }>('/api/boards', { method: 'POST', body: newBoardBody(draft.value, browserPaper()) })
     open.value = false
     await navigateTo(`/b/${id}`)
   } catch (e) {

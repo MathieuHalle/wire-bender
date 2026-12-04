@@ -9,6 +9,7 @@ import type { BlockKind } from '~/composables/useTools'
 import type { PlaceChoice } from '~/utils/place'
 import type { Part } from '~core/schema'
 import type { PartFields } from '~core/placeParts'
+import { pencilHelp, type PencilBoard } from '~/utils/pencilHelp'
 
 const props = defineProps<{
   canUndo: boolean
@@ -25,6 +26,8 @@ const props = defineProps<{
   breadboard?: boolean
   /** A stripboard: the Cut tool cuts its strips (no other board has it). */
   stripboard?: boolean
+  /** What the Pencil draws on this board (its help under the tools). */
+  pencil?: PencilBoard
   /** The last part the Place tool set down (the picker's recent list). */
   lastPlaced?: PlaceChoice | null
   /** The part selected in Inspect: its card shows above the tools. */
@@ -72,7 +75,8 @@ const tools = computed(() => {
 })
 
 const lockTitle = computed(() => props.lockedTitle ?? LOCKED_TITLE)
-const blind = computed(() => (props.locked ? null : blindHint(tool.value, props.layers)))
+const blind = computed(() => (props.locked ? null : blindHint(tool.value, props.layers, props.pencil === 'stripboard' || props.pencil === 'one-sided')))
+const pencilText = computed(() => (tool.value === 'pencil' && !props.locked && props.pencil ? pencilHelp(props.pencil) : null))
 </script>
 
 <template>
@@ -114,6 +118,18 @@ const blind = computed(() => (props.locked ? null : blindHint(tool.value, props.
         v-model="placeChoice"
         :last-placed="lastPlaced"
       />
+      <div
+        v-if="pencilText"
+        class="mt-2 space-y-1 text-xs text-muted"
+      >
+        <p
+          v-for="line in pencilText.lines"
+          :key="line"
+        >
+          {{ line }}
+        </p>
+        <p>{{ pencilText.how }}</p>
+      </div>
       <div
         v-if="tool === 'block' && !locked"
         class="mt-2 space-y-2"

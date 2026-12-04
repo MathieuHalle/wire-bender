@@ -44,7 +44,7 @@ describe('pencilClick', () => {
     expect(board.trails[0]!.points).toEqual(['G2', 'G5', 'K5'])
   })
 
-  it('pencil rejects diagonal / blocked / under-body / top-on-one-sided', () => {
+  it('pencil rejects diagonal / blocked / under-body; the top of a one-sided board starts a wire link, not a trail', () => {
     const b = mk({
       board: { type: 'two-sided', blocked: [{ holes: ['B2'], reason: 'screw' }] },
       parts: [{ ref: 'KA', footprint: 'relay-g5v2', at: 'D3', rotation: 0, pins: {} }]
@@ -56,8 +56,10 @@ describe('pencilClick', () => {
     expect(blocked).toEqual({ ok: false, reason: 'Hole B2 is blocked: screw' })
     const body = pencilClick(b, 'top', H('E5'), null)
     expect(body).toEqual({ ok: false, reason: 'Hole E5 is under KA' })
+    // No pads there, so no trail: a wire link (tests/core/edit-links.test.ts).
     const one = pencilClick(mk(), 'top', H('A1'), null)
-    expect(one).toEqual({ ok: false, reason: 'This board has no pads on the top side.' })
+    expect(one).toMatchObject({ ok: true, drawing: { jumper: true, side: 'top', start: 'A1' } })
+    expect(one.ok && one.board.trails).toEqual([])
   })
 
   it('pencil ends on an existing trace with a joint', () => {

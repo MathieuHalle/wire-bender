@@ -10,6 +10,7 @@ import { netRules } from './check/nets'
 import { placementRules } from './check/placement'
 import { spacingRules } from './check/spacing'
 import { cutRules, joinedPinRules } from './check/cuts'
+import { linkRules } from './check/links'
 
 export { proposedCuts } from './check/cuts'
 
@@ -40,23 +41,39 @@ function compareHoleNames(a: string | undefined, b: string | undefined): number 
 }
 
 /**
+ * The note of a board with parts and no nets, as the check result carries it (`CheckResult.notes`:
+ * the API, the MCP `check_board` tool, the CLI). Written for whoever can act on it there: an
+ * assistant or a script, who sets nets in the board data. The editor shows `NO_NETS_NOTE_PLAIN`
+ * in its place (`notesForPeople`). Change both when the editor learns to name nets.
+ */
+export const NO_NETS_NOTE = 'No pin on this board has a net, so the check could only look at placement, spacing and strips: '
+  + 'it reports no missing connection and no short between nets. '
+  + 'The pins need nets for the wiring to be checked: each part\'s `pins` in the board data names them '
+  + '(an assistant, the API or an imported file can set them; the editor cannot yet).'
+
+/** The same note for a person at the bench, in the Findings panel: no field names, and what to do. */
+export const NO_NETS_NOTE_PLAIN = 'The check does not know yet what each pin should connect to, so it could only look at where the parts sit, their spacing and the strips. '
+  + 'It cannot tell you about a missing connection or a short between two signals. '
+  + 'For that, each pin needs the name of its signal (its net, like GND or +9V). The editor cannot name them yet: '
+  + 'an assistant connected to WireBender can do it for you, or they come with an imported board file.'
+
+/**
  * What to say beside the findings of a board that has parts but not one pin on a net: the check
  * compares the wiring with the nets, so there it only looked at where things sit. Null otherwise.
- * One wording for everyone who reads a check (`CheckResult.notes`): a person in the editor, who
- * cannot type a net there yet, and an assistant or a script, who can set them in the board data.
- * Change the text when the editor learns to.
  */
 export function noNetsNote(board: BoardFile): string | null {
   if (!board.parts.length || board.parts.some(p => Object.values(p.pins).some(n => n !== null))) return null
-  return 'No pin on this board has a net, so the check could only look at placement, spacing and strips: '
-    + 'it reports no missing connection and no short between nets. '
-    + 'The pins need nets for the wiring to be checked: each part\'s `pins` in the board data names them '
-    + '(an assistant, the API or an imported file can set them; the editor cannot yet).'
+  return NO_NETS_NOTE
+}
+
+/** A check's notes as the editor shows them: each one written for a program is said for a person; the rest as they are. */
+export function notesForPeople(notes: readonly string[]): string[] {
+  return notes.map(n => (n === NO_NETS_NOTE ? NO_NETS_NOTE_PLAIN : n))
 }
 
 export function runCheck(board: BoardFile): CheckResult {
   const ctx = buildContext(board)
-  const findings = [...netRules(ctx), ...placementRules(ctx), ...spacingRules(ctx), ...cutRules(ctx), ...joinedPinRules(ctx)]
+  const findings = [...netRules(ctx), ...placementRules(ctx), ...spacingRules(ctx), ...cutRules(ctx), ...joinedPinRules(ctx), ...linkRules(ctx)]
   findings.sort((a, b) =>
     SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity)
     || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0)

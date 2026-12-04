@@ -307,8 +307,10 @@ function anonymousRead(pathname: string): boolean {
 export function publicGate(method: string, path: string, signedIn: boolean, pendingDeletion = false): PublicGate {
   const pathname = path.split('?')[0]!
   // An odd path ('..', '//', escapes) is refused before anything else: a signed-in user gets
-  // the 404 of any unknown address, never "Sign in first.".
-  if (!plainPath(pathname)) return signedIn ? 'not-found' : 'deny'
+  // the 404 of any unknown address, never "Sign in first.". So does a guest on the public
+  // browse pages (`oddPage`: `/explore/tag/Not%20A%20Tag`): signing in would not make that
+  // address exist. Neither answer passes the request on to a route.
+  if (!plainPath(pathname)) return signedIn || oddPage(method, pathname) ? 'not-found' : 'deny'
   if (PAIRING.test(pathname)) return 'not-found'
   if (method === 'DELETE' && pathname === '/api/_auth/session') return 'pass'
   if (signedIn) return 'pass'
@@ -324,15 +326,46 @@ export function publicGate(method: string, path: string, signedIn: boolean, pend
 }
 
 /**
+ * A `GET` or `HEAD` of an odd path (not `plainPath`) under the public browse pages (`/explore/…`,
+ * as sent: an escaped spelling of `explore` does not count), with odd characters in a later
+ * segment: a space or another escape, `+`, a letter outside ASCII. Not one with an empty
+ * segment, with `.` or `..` in any segment (escaped or not), or with a malformed escape: those
+ * stay what they were, as does every odd path outside `/explore/`. Such an address is a tag
+ * nobody could have (tags are plain) on pages everyone may read: an unknown page (404), for a
+ * guest as for anyone. `/explore/tag/Not%20A%20Tag` was answered `401 {"error":"Sign in
+ * first."}`, raw, to a browser; signing in would not have made it exist.
+ */
+export function oddPage(method: string, pathname: string): boolean {
+  if (method !== 'GET' && method !== 'HEAD') return false
+  if (plainPath(pathname)) return false
+  const segments = pathname.split('/').slice(1)
+  if (segments[segments.length - 1] === '') segments.pop() // one trailing slash
+  if (segments.length < 2 || segments.some(s => s === '')) return false
+  if (segments[0]!.toLowerCase() !== 'explore') return false
+  for (const s of segments) {
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(s)
+    } catch {
+      return false
+    }
+    if (decoded.split(/[\\/]/).some(x => x === '.' || x === '..')) return false
+  }
+  return true
+}
+
+/**
  * Whether a request the gate found to be `not-found` asked for a page: a `GET` or `HEAD` of a
  * plain path outside the API and the framework's own paths (`/pair` in public mode, where
- * pairing does not exist). The middleware answers it as the app answers any unknown page: its
- * not-found page for a browser. Everything else keeps the API's `404 { error: 'not found' }`.
+ * pairing does not exist), or of an odd address under the browse pages (`oddPage`). The
+ * middleware answers it as the app answers any unknown page: its not-found page for a browser.
+ * Everything else keeps the API's `404 { error: 'not found' }`.
  */
 export function notFoundIsPage(method: string, path: string): boolean {
   if (method !== 'GET' && method !== 'HEAD') return false
   const pathname = path.split('?')[0]!
-  return plainPath(pathname) && !(pathname === '/api' || pathname.startsWith('/api/') || pathname.startsWith('/_'))
+  if (!plainPath(pathname)) return oddPage(method, pathname)
+  return !(pathname === '/api' || pathname.startsWith('/api/') || pathname.startsWith('/_'))
 }
 
 /** Whether a request's `Accept` header asks for a page: a browser's navigation names `text/html`; curl's "anything" and a script's `application/json` do not. */

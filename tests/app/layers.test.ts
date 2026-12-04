@@ -129,4 +129,12 @@ describe('blindHint', () => {
     expect(blindHint('pencil', ALL_LAYERS)).toBeNull()
     expect(blindHint('pencil', only('wires'))).toBeNull()
   })
+  it('on a board whose parts side takes wire links, warns the Pencil and Erase while Wires are hidden', () => {
+    const noWires: Layers = { ...ALL_LAYERS, wires: false }
+    for (const t of ['pencil', 'erase'] as const)
+      expect(blindHint(t, noWires, true), t).toBe('Wires are hidden: a wire link on the top side will not show.')
+    expect(blindHint('joint', noWires, true)).toBeNull()
+    expect(blindHint('pencil', noWires)).toBeNull()
+    expect(blindHint('pencil', ALL_LAYERS, true)).toBeNull()
+  })
 })

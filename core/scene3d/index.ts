@@ -3,7 +3,7 @@ import type { BoardFile } from '../schema'
 import { boardGeometry } from './board'
 import { conductorPrims, leadNets, sceneConnectivity } from './conductors'
 import { partPrims } from './parts'
-import { breadboardPrims, stripBandPrims } from './strips'
+import { breadboardPrims, stripBandPrims, stripHolePositions } from './strips'
 import { featurePrims } from './features'
 import type { Prim, Scene3D, V3 } from './types'
 
@@ -109,5 +109,7 @@ export function buildScene(board: BoardFile): Scene3D {
   if (board.board.type === 'breadboard') prims = prims.filter(p => p.kind !== 'cone')
   prims.push(...stripBandPrims(board), ...breadboardPrims(board), ...featurePrims(board))
   prims = dedupCones(prims)
-  return { ...geo, prims, bounds: sceneBounds(geo.board, prims), skipped }
+  // Only a stripboard has the field: every other board's scene is as it was.
+  const stripHoles = stripHolePositions(board, prims)
+  return { ...geo, ...(stripHoles.length ? { stripHoles } : {}), prims, bounds: sceneBounds(geo.board, prims), skipped }
 }

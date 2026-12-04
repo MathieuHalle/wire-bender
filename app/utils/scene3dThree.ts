@@ -160,8 +160,8 @@ function instanced(name: string, geometry: THREE.BufferGeometry, material: THREE
 }
 
 /**
- * The scene as meshes: the slab, the holes (dark discs on both surfaces) and pads (thin
- * copper rings) as instanced meshes, then one mesh per prim in `scene.prims` order, each
+ * The scene as meshes: the slab, the holes (dark discs on both surfaces, and on a stripboard's
+ * copper bands) and pads (thin copper rings) as instanced meshes, then one mesh per prim in `scene.prims` order, each
  * with `userData.tag`. `dispose()` frees every geometry and material made here.
  */
 export function buildMeshes(scene: Scene3D): BuiltMeshes {
@@ -207,6 +207,12 @@ export function buildMeshes(scene: Scene3D): BuiltMeshes {
     .rotateX(-Math.PI / 2)
   group.add(instanced('holes', disc, new THREE.MeshStandardMaterial({ color: HOLE_COLOR, roughness: 1 }),
     surfaceMatrices(scene.holes, square ? [] : scene.holes, topY + LIFT, bottomY - LIFT)))
+  // A stripboard's copper bands cover the bottom discs above: the same disc again on each band's
+  // outer face, a hair proud of it, so a strip shows a hole every pitch as the real board does.
+  if (scene.stripHoles?.length) {
+    group.add(instanced('strip-holes', disc.clone(), new THREE.MeshStandardMaterial({ color: HOLE_COLOR, roughness: 1 }),
+      surfaceMatrices([], scene.stripHoles, 0, bottomY - COPPER_THICKNESS_MM - LIFT)))
+  }
 
   const ring = new THREE.Shape().absarc(0, 0, PAD_DIAMETER_MM / 2, 0, Math.PI * 2, false)
   ring.holes.push(new THREE.Path().absarc(0, 0, HOLE_DIAMETER_MM / 2, 0, Math.PI * 2, true))

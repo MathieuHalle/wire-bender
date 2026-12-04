@@ -1,6 +1,7 @@
 // The "New board" form: a preset, or Custom (size, copper sides and shape).
 import { BOARD_PRESETS, unverifiedNote, type BoardSides } from '~core/boardPresets'
 import type { BoardShape, CornerCut } from '~core/schema'
+import type { Paper } from '~core/paper'
 
 /** The form's shapes: corner cuts apply to all four corners. */
 export type ShapeChoice = 'rect' | 'round' | 'chamfer' | 'notch'
@@ -53,10 +54,16 @@ function choiceOf(shape: BoardShape | undefined): ShapeChoice {
   return Object.values(shape.corners)[0]?.cut ?? 'rect'
 }
 
-/** The preset menu: Custom first, then the presets in their order. */
+/** A board made for one part (the round connector board): after the general boards in the menu. */
+const forOnePart = (p: { parts?: unknown[] }) => !!p.parts?.length
+
+/**
+ * The preset menu: Custom first, then the general boards in their order (prototype boards,
+ * breadboards, stripboards), then the boards made for one part.
+ */
 export const PRESET_ITEMS: { label: string, value: string }[] = [
   { label: 'Custom', value: 'custom' },
-  ...BOARD_PRESETS.map(p => ({ label: p.name, value: p.id }))
+  ...[...BOARD_PRESETS.filter(p => !forOnePart(p)), ...BOARD_PRESETS.filter(forOnePart)].map(p => ({ label: p.name, value: p.id }))
 ]
 
 const presetOf = (d: NewBoardDraft) => BOARD_PRESETS.find(p => p.id === d.preset)
@@ -67,11 +74,16 @@ export function presetNote(d: NewBoardDraft): string | null {
   return p ? unverifiedNote(p) : null
 }
 
-/** What `POST /api/boards` gets: today's body for Custom (with its shape, if not a rectangle), else just the preset's id. */
-export function newBoardBody(d: NewBoardDraft): { name: string, preset: string } | { name: string, cols: number | null, rows: number | null, type: BoardSides, shape?: BoardShape, copper?: 'strips' } {
-  if (presetOf(d)) return { name: d.name, preset: d.preset }
+/**
+ * What `POST /api/boards` gets: today's body for Custom (with its shape, if not a rectangle), else
+ * just the preset's id. `paper`: the bench sheet's paper for the new board (the browser's,
+ * app/utils/paper.ts); left out, the server's default (letter).
+ */
+export function newBoardBody(d: NewBoardDraft, paper?: Paper): { paper?: Paper } & ({ name: string, preset: string } | { name: string, cols: number | null, rows: number | null, type: BoardSides, shape?: BoardShape, copper?: 'strips' }) {
+  const sheet = paper ? { paper } : {}
+  if (presetOf(d)) return { name: d.name, preset: d.preset, ...sheet }
   const shape = shapeOf(d)
-  return { name: d.name, cols: d.cols, rows: d.rows, type: d.type, ...(shape ? { shape } : {}), ...(d.copper === 'strips' ? { copper: 'strips' as const } : {}) }
+  return { name: d.name, cols: d.cols, rows: d.rows, type: d.type, ...(shape ? { shape } : {}), ...(d.copper === 'strips' ? { copper: 'strips' as const } : {}), ...sheet }
 }
 
 /** What the form shows: the preset's size and shape (fixed) or the Custom values (editable). */

@@ -80,6 +80,26 @@ describe('create and import', () => {
       expect(b.parts.map(p => p.ref)).toEqual(['J1'])
     })
 
+    it('takes the bench sheet\'s paper for a new board (custom or preset), defaults to letter, and refuses another', () => {
+      const paperOf = (r: ReturnType<typeof create>) => stored((r.body as { id: string }).id).bench.paper
+      expect(paperOf(create({ name: 'A', cols: 12, rows: 4, type: 'one-sided', paper: 'a4' }))).toBe('a4')
+      expect(paperOf(create({ name: 'V', preset: 'vero-64x95', paper: 'a4' }))).toBe('a4')
+      expect(paperOf(create({ name: 'L', preset: 'vero-64x95', paper: 'letter' }))).toBe('letter')
+      expect(paperOf(create({ name: 'D', cols: 12, rows: 4, type: 'one-sided' }))).toBe('letter')
+      expect(paperOf(create({ name: 'P', preset: 'proto-5x7' }))).toBe('letter')
+      const bad = create({ name: 'S', cols: 12, rows: 4, type: 'one-sided', paper: 'A3' })
+      expect(bad.status).toBe(422)
+      expect((bad.body as { errors: string[] }).errors).toEqual(['paper: must be letter or a4'])
+    })
+
+    it('an imported board keeps the paper its file says: a `paper` beside it is not read', () => {
+      const made = create({ name: 'X', cols: 12, rows: 4, type: 'one-sided' })
+      const file = stored((made.body as { id: string }).id)
+      const r = create({ board: file, paper: 'a4' })
+      expect(r.status).toBe(200)
+      expect(stored((r.body as { id: string }).id).bench.paper).toBe('letter')
+    })
+
     it('makes a custom stripboard with copper: strips, and refuses another copper', () => {
       const r = create({ name: 'S', cols: 12, rows: 4, type: 'one-sided', copper: 'strips' })
       expect(r.status).toBe(200)

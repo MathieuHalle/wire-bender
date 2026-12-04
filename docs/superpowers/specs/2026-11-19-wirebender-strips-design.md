@@ -261,6 +261,49 @@ Three kinds of feature, from lightest to heaviest:
 - The check's `overOpening` warns of a part body over a cutout or a clearance circle.
 - The bench sheet's "Prepare the board" lists them first (mm from A1 and the nearest hole).
 
+## Wire links by hand (2026-12-04, from the guides' screenshots session)
+
+- A stripboard is built with wire links on the parts side: a wire from one strip to another, its
+  ends through two holes and soldered to the strips. The format, connectivity, the check, the
+  bench sheet and both views already had them (a top-side wire without joints on a one-sided
+  board); the editor could not make one ("This board has no pads on the top side.").
+- **The Pencil, by board and side** (`pencilClick`, `drawsLink` in `core/edit.ts`):
+  breadboard: a jumper (as before). Two-sided board: a bare trail on the side clicked (as
+  before). One-sided board, stripboard or perfboard: a bare trail on the bottom (as before), and
+  on the top a **wire link**: a laid insulated wire, drawn like a jumper (first click the start,
+  each click a corner along a row or a column, the last hole again or Esc to end).
+- **One rule, whoever makes the link** (review of pull request 16, 2026-12-04; `core/wireEnds.ts`,
+  tested case by case in `tests/core/wire-agreement.test.ts`). The Pencil and the Move tool
+  refuse exactly what the check calls an error for the wire; what the check calls a warning or a
+  caution they allow, and the Findings panel reports it. The API's write rules refuse none of
+  these (they hold a write to what the reader would drop, not to the check).
+
+  | case | Pencil | Move | API | check |
+  |---|---|---|---|---|
+  | an end in a leg's hole | refuses | refuses | accepts | `twoInOneHole`, error |
+  | an end in another wire's end hole | refuses | refuses | accepts | `twoInOneHole`, error |
+  | an end on its own start | refuses | refuses | accepts | `twoInOneHole`, error |
+  | under a part that sits flat (terminal, relay, header) | refuses | refuses | accepts | `underBody`, error |
+  | an end in a cut hole | allows | allows | accepts | `onCut`, warning |
+  | under a chip or a part on two leads | allows | allows | accepts | `underBody`, warning |
+  | both ends already joined, or doubled back | allows | allows | accepts | `idleLink`, caution |
+  | an end soldered to nothing | allows | allows | accepts | `looseEnd`, warning |
+
+- **Corners and ends.** An end (the first hole, and the hole the wire ends on) is in its hole. A
+  corner is not: it may be on a leg's hole, a cut hole, another wire's end. So a hole clicked on
+  the way is not held to the end's rule; the wire is, when its last hole is clicked again. Esc or
+  another tool on a hole that cannot hold an end cuts the wire back to the last hole that can,
+  and says so. A link never passes a hole twice. A bare trail is never made on a side with no
+  pads. The format is unchanged: a wire whose two ends are one hole still parses (as a trail of
+  one point does) and the check reports it.
+- **Erase** on that side takes the whole link out (a wire is one piece). Other insulated wires
+  are still not touched by Erase (main design §5).
+- "Pins joined" is a rule about one piece of strip: a link between two pins of one chip is the
+  builder's own join and is not reported by it. A link between two nets is `short`, as any
+  conductor.
+- **3D:** each strip hole is drawn on the outer face of its copper band (`Scene3D.stripHoles`),
+  except under a solder joint; a cut has no band and shows the slab's hole.
+
 ## Owner's answers (2026-11-19)
 
 1. Breadboard row names: show the printed names (above).
