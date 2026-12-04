@@ -551,8 +551,8 @@ function openBench() {
 }
 
 function onKey(e: KeyboardEvent) {
-  const t = e.target as HTMLElement | null
-  if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return
+  // The one rule for every shortcut (composables/useTools.ts): never while typing in a field.
+  if (isTyping(e.target)) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
   const a = pageKey(e.key, view.value, last2d.value, topOnly.value)
   if (!a) return

@@ -4,7 +4,7 @@ import { shallowRef } from 'vue'
 import { parseHole } from '~core/holes'
 import type { BoardFile } from '~core/schema'
 import { stable } from '#shared/yboard'
-import { createTools } from '../../app/composables/useTools'
+import { createTools, isTyping } from '../../app/composables/useTools'
 import { axial, breadboard400, mk, trail } from '../core/helpers'
 
 const h = parseHole
@@ -231,6 +231,23 @@ describe('useTools', () => {
     expect(t.drawing.value).not.toBeNull()
     t.onKeydown(key('z', { ctrlKey: true, target: { tagName: 'DIV', isContentEditable: true } }))
     expect(trails()).toHaveLength(1)
+  })
+
+  // Browser tests of 3 and 4 December 2026: after Enter in the tag field the next letters
+  // picked tools. The guard held; the field had been disabled for the save and lost the focus,
+  // so the keys came from the page (utils/tagEditor.ts `tagFieldEnabled` keeps it enabled).
+  test('isTyping: any field is typing, the page and the canvas are not', () => {
+    for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) expect(isTyping({ tagName, isContentEditable: false } as unknown as EventTarget)).toBe(true)
+    expect(isTyping({ tagName: 'DIV', isContentEditable: true } as unknown as EventTarget)).toBe(true)
+    for (const tagName of ['BODY', 'CANVAS', 'BUTTON']) expect(isTyping({ tagName, isContentEditable: false } as unknown as EventTarget)).toBe(false)
+    expect(isTyping(null)).toBe(false)
+  })
+
+  test('a key typed in the tag field picks no tool; the same key from the page does', () => {
+    t.onKeydown(key('e', { target: { tagName: 'INPUT', id: 'board-info-tag', isContentEditable: false } }))
+    expect(t.tool.value).toBe('inspect')
+    t.onKeydown(key('e', { target: { tagName: 'BODY', isContentEditable: false } }))
+    expect(t.tool.value).toBe('erase')
   })
 
   test('locked (the 3D view): no tool keys, no undo, no edits', () => {

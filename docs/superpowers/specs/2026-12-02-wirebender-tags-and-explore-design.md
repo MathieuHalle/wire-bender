@@ -524,3 +524,54 @@ app's own entries, so they are `<a href>` in the server's HTML.
   check read only the address as written, the router took the other spellings too, and the
   page was drawn as "Page not found" with status 200 and no cache headers, now in a frame
   that differs by viewer. What the router reads as no page (`/explore/other`) is still its.
+
+## The tag editor lost tags (added 2026-12-04, browser tests of 3 and 4 December)
+
+**What was seen.** A board had tags (the API and the board list showed them). After a reload,
+and once a few seconds after an add, the Board tab's tag field was empty and offered the
+board's own tags as suggestions. One click on a suggestion sent that one tag as the whole
+list: five tags became one, with no warning.
+
+**The cause.** The app read the board (`GET /api/boards/:key`, which carries `tags`) and kept
+only some of its fields as the board's meta: `tags` was not among them (`fetchRole` in
+`app/composables/useLiveBoard.ts`). So the editor's `tags` prop was always `meta?.tags ?? []`:
+an empty list, and a new one on every render of the Board tab, which reset the editor's local
+copy to empty whenever the tab re-rendered. Tags added in the session showed until then; the
+write replaced the whole list with the local copy. Reproduced in `tests/app/boardMeta.test.ts`
+(failing before the fix).
+
+**The design now** (this overrules "every add or remove sends the whole list" above, for the
+app's editor; the route is unchanged for a caller that sends no `base`):
+
+- **The editor reads the tags itself and is handed none.** `GET /api/boards/:key/tags` →
+  `{ tags }` (anyone who may read the board; `no-store`). Until it answers the editor is
+  `loading`; if it fails, `failed` with a "Try again" button. In both the field is disabled and
+  no suggestion is offered: "no tags" is only ever shown when the server said so. The tags are
+  read again each time the Board tab comes on show. The state is `app/utils/tagEditor.ts`.
+- **A write says what it was made from.** `PUT /api/boards/:id/tags` takes an optional `base`:
+  the tags as the sender last read them. When the board's tags are no longer that list
+  (compared cleaned and sorted, reserved tags included) nothing is written and the answer is
+  `409 { error, tags }` with the list as it is, as a board write does with `baseRevision`. The
+  editor always sends `base`. On a `409` it shows the server's list, redoes its one change (add
+  this tag, remove that tag) on it, and sends once more; a second `409` stops with a message.
+  An add that no longer fits in 5 is refused and nothing is dropped to make room.
+- **Without `base` the list replaces whatever is there**, as before: a script, the CLI and the
+  MCP tool `set_board_tags` send a whole list on purpose. An admin's reserved tag still
+  survives an owner's write, with or without `base`.
+- No column, no migration: the comparison is with the stored rows, in the same synchronous
+  step as the write.
+
+**The focus after Enter.** The field was disabled while a change was saved; a disabled field
+loses the focus to the page, so the next letters were tool keys. The shortcut rule ("typing in
+a field must never trigger a shortcut", `isTyping`) held: the keys no longer came from a
+field. The field now stays enabled through a save (`tagFieldEnabled`), and the focus is put
+back in it after an add (Enter, comma, a suggestion) and after a remove. The board page's own
+key handler uses the same `isTyping` as the tools.
+
+**Tested, and not.** By tests: the reproduction; the editor's states (loading and failed never
+write; a known empty list does); add and remove; the list changed underneath (another tab, an
+assistant, an admin's `featured`, a full list, a second change during the retry); the route's
+`base` (200, 409, 422, the 404 of a share link) and the tags read; the typing guard for the
+tag field. Not seen in a browser: the editor itself after these changes (no browser on the
+machine that made them), so the focus staying in the field in Chrome is argued from the
+cause, not observed.

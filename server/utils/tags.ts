@@ -6,7 +6,7 @@
 // is the admin of a local server) adds or removes one, never a token or an assistant
 // connection, in the spirit of what a token may never do (service spec §9).
 import { and, count, eq, inArray, isNull, max } from 'drizzle-orm'
-import { COMMON_TAGS, cleanTags, isReservedTag, MAX_TAG_LENGTH, RESERVED_TAGS } from '~core/tags'
+import { COMMON_TAGS, cleanTag, cleanTags, isReservedTag, MAX_TAG_LENGTH, RESERVED_TAGS } from '~core/tags'
 import type { Db } from '../db'
 import { boardTags, boards, users } from '../db/schema'
 import { getBoardByLink, getBoardRow } from './boards'
@@ -29,6 +29,17 @@ export function writeTags(db: Db, boardId: string, tags: readonly string[]): voi
     tx.delete(boardTags).where(eq(boardTags.boardId, boardId)).run()
     if (tags.length > 0) tx.insert(boardTags).values(tags.map(tag => ({ tag, boardId }))).run()
   })
+}
+
+/**
+ * The `base` of a tags write (`PUT .../tags`): the list its sender last read, cleaned and
+ * sorted as `tagsOf` gives it, so the two compare. Null when it is not a list of tags. No
+ * count limit: it is a list the server gave out, reserved tags included.
+ */
+export function baseTags(input: unknown): string[] | null {
+  if (!Array.isArray(input)) return null
+  const tags = input.map(cleanTag)
+  return tags.every(t => t !== null) ? [...new Set(tags)].sort() : null
 }
 
 /**
