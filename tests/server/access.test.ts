@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openDb, type Db } from '../../server/db'
 import {
-  completePairing, gate, isLoopback, lanAddress, legacyRedirect, listDevices, notFoundIsPage, wantsHtml, PAIR_TTL_MS, refusal, resetPairing, startPairing, trust, unpair
+  completePairing, gate, isLoopback, lanAddress, legacyRedirect, listDevices, notFoundIsPage, oddPage, publicGate, wantsHtml, PAIR_TTL_MS, refusal, resetPairing, startPairing, trust, unpair
 } from '../../server/utils/access'
 import { PEER_HEADER, remoteOf, stampPeer, stampSecret, type NodeReqLike } from '../../server/utils/peerAddress'
 
@@ -107,6 +107,59 @@ describe('notFoundIsPage', () => {
     expect(notFoundIsPage('HEAD', '/pair')).toBe(true)
     for (const p of ['/api/pair', '/api/pair/start', '/api/devices', '/api/devices/me', '/api', '/_ws/board/x', '//pair', '/a/../pair', '/pair/%2e%2e']) expect(notFoundIsPage('GET', p), p).toBe(false)
     for (const m of ['POST', 'PUT', 'DELETE', 'PATCH']) expect(notFoundIsPage(m, '/pair'), m).toBe(false)
+  })
+})
+
+// Screenshots session of 4 December 2026: `/explore/tag/Not%20A%20Tag` answered a guest
+// `401 {"error":"Sign in first."}` as text. A page's address with odd characters is an unknown page.
+describe('a page address with odd characters (public mode)', () => {
+  const long = 'x'.repeat(300)
+  const ODD_TAGS = ['Not%20A%20Tag', 'a+b', 'caf%C3%A9', 'café', 'a%2Fb', `${'x'.repeat(200)}%20y`, 'a b', 'tag!', '%E2%9C%93']
+  it('is not found for a guest and for a signed-in user alike, and counts as a page', () => {
+    for (const t of ODD_TAGS) {
+      const p = `/explore/tag/${t}`
+      expect(oddPage('GET', p), p).toBe(true)
+      expect(publicGate('GET', p, false), p).toBe('not-found')
+      expect(publicGate('HEAD', p, false), p).toBe('not-found')
+      expect(publicGate('GET', p, true), p).toBe('not-found')
+      expect(publicGate('GET', `${p}?page=2`, false), p).toBe('not-found')
+      expect(notFoundIsPage('GET', p), p).toBe(true)
+    }
+  })
+  it('a plain tag, however long, still goes to the page, which answers for it', () => {
+    for (const p of ['/explore/tag/timer', `/explore/tag/${long}`, '/explore/tag/Not-A-Tag']) {
+      expect(oddPage('GET', p), p).toBe(false)
+      expect(publicGate('GET', p, false), p).toBe('pass')
+    }
+  })
+  it('opens nothing: no odd spelling passes, and what was refused with "Sign in first." still is', () => {
+    const closed = [
+      // The API, the sign-in routes and the framework's own paths, with odd characters in them.
+      '/api/boards/a%20b', '/api/tags/a+b', '/api/admin/users/caf%C3%A9', '/API/boards/a%20b', '/auth/git%20hub', '/_ws/board/a%20b', '/__nuxt_error/a%20b',
+      // An escaped or doubled first segment, dot segments (escaped too), empty segments, a bad escape.
+      '/%61pi/boards/x', '/%2e%2e/x', '//explore/tag/a%20b', '/explore//a%20b', '/explore/../api/boards', '/explore/tag/%2e%2e', '/explore/tag/..%2Fapi',
+      '/explore/tag/%2E%2E%5Capi', '/explore/tag/%zz', '/explore/tag/a%20b/../x', '/a//b', '/a%20b', '/%65xplore/tag/a%20b', '/explore%20/tag',
+      // Every other page keeps its answer (the dashboard's odd spellings: pull request 13).
+      '/boards/a%20b', '/settings/%41dmin', '/b/a%20b', '/login/a%20b', '/boards%2Fshared', '/x/a%20b'
+    ]
+    for (const p of closed) {
+      expect(oddPage('GET', p), p).toBe(false)
+      expect(publicGate('GET', p, false), p).toBe('deny')
+      // A signed-in user's odd address was already the plain 404; it still never passes.
+      expect(publicGate('GET', p, true), p).toBe('not-found')
+    }
+    // Never a write, whoever asks.
+    for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      expect(oddPage(m, '/explore/tag/a%20b'), m).toBe(false)
+      expect(publicGate(m, '/explore/tag/a%20b', false), m).toBe('deny')
+    }
+    // No answer of the gate for an odd path is ever `pass`.
+    for (const p of [...closed, ...ODD_TAGS.map(t => `/explore/tag/${t}`), '/Explore/Tag/a%20b', '/explore/a%20b'])
+      for (const signedIn of [false, true]) expect(publicGate('GET', p, signedIn), p).not.toBe('pass')
+  })
+  it('local mode is as it was: an unpaired device is refused an odd path', () => {
+    expect(gate('GET', '/explore/tag/a%20b', false)).toBe('deny')
+    expect(gate('GET', '/explore/tag/a%20b', true)).toBe('pass')
   })
 })
 

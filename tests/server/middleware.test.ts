@@ -331,6 +331,27 @@ describe('access middleware, public mode', () => {
     expect(await middleware(publicEvent('GET', '/a//b'))).toEqual({ error: 'Sign in first.' })
   })
 
+  // Screenshots session of 4 December 2026: a guest's `/explore/tag/Not%20A%20Tag` was `401 {"error":"Sign in first."}`.
+  it('a tag address with odd characters is the app\'s not-found page for a browser, guest or signed in; the API\'s 404 for a script', async () => {
+    const id = newUser()
+    for (const s of [{}, { user: { id } }]) {
+      session = s
+      for (const url of ['/explore/tag/Not%20A%20Tag', '/explore/tag/a+b', '/explore/tag/caf%C3%A9', '/explore/tag/a%2Fb', `/explore/tag/${'x'.repeat(200)}%20y`]) {
+        const page = publicEvent('GET', url, { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' })
+        await expect((async () => middleware(page))(), url).rejects.toMatchObject({ statusCode: 404, statusMessage: 'Page not found' })
+        expect(page.status, url).toBeUndefined()
+        const script = publicEvent('GET', url)
+        expect(await middleware(script), url).toEqual({ error: 'not found' })
+        expect(script.status, url).toBe(404)
+      }
+    }
+    // An odd API address is still "Sign in first." for a guest, with or without a browser's Accept.
+    session = {}
+    const api = publicEvent('GET', '/api/boards/a%20b', { accept: 'text/html' })
+    expect(await middleware(api)).toEqual({ error: 'Sign in first.' })
+    expect(api.status).toBe(401)
+  })
+
   it('anyone may sign out', async () => {
     expect(await middleware(publicEvent('DELETE', '/api/_auth/session'))).toBeUndefined()
   })
