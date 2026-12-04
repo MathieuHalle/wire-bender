@@ -193,6 +193,12 @@ export interface MeBody {
   reportEmail: string | null
   /** Where to write to whoever runs this server; null for none. */
   contactEmail: string | null
+  /**
+   * This public server has no admin yet: `/setup` takes the setup code from its log. False once
+   * an admin exists (the page then says setup is done and offers no form) and in local mode.
+   * It says that there is an admin, as `POST /api/setup`'s 410 does, never who.
+   */
+  setupOpen: boolean
   /** Present when this browser's session ended because its account was suspended. */
   ended?: SessionEnded
 }
@@ -201,7 +207,7 @@ export interface MeBody {
 export function meBody(db: Db, mode: Mode, state: SessionState, configured: Provider[], env: Record<string, string | undefined> = process.env): MeBody {
   const id = state.who.kind !== 'anonymous' ? state.who.userId : state.pendingDeletion ? state.account?.id : undefined
   const user = id === undefined ? null : me(db, id)
-  return { mode, user, limits: user ? accountLimits(db, state, env) : null, providers: mode === 'public' ? configured : [], explore: mode === 'public' && exploreSetting(env), reportEmail: mode === 'public' ? reportEmailSetting(env) : null, contactEmail: mode === 'public' ? contactEmailSetting(env) : null, ...(mode === 'public' && state.ended ? { ended: state.ended } : {}) }
+  return { mode, user, limits: user ? accountLimits(db, state, env) : null, providers: mode === 'public' ? configured : [], explore: mode === 'public' && exploreSetting(env), reportEmail: mode === 'public' ? reportEmailSetting(env) : null, contactEmail: mode === 'public' ? contactEmailSetting(env) : null, setupOpen: mode === 'public' && !setupDone(db), ...(mode === 'public' && state.ended ? { ended: state.ended } : {}) }
 }
 
 // The first admin (spec §3). A public server with no admin makes a new setup code at every

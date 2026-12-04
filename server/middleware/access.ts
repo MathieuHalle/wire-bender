@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import { SIGN_IN_FIRST, dashboardTarget, isDashboardPath } from '#shared/dashboard'
-import { TOKEN_REFUSED, gate, legacyRedirect, ownErrorRender, publicGate, refusal, tokenRefusal } from '../utils/access'
+import { TOKEN_REFUSED, gate, legacyRedirect, notFoundIsPage, ownErrorRender, publicGate, refusal, tokenRefusal, wantsHtml } from '../utils/access'
 import { cookieSecure, enforceCookieSecure, type CookieRes } from '../utils/cookieSecure'
 import { mcpChallengeFor } from '../utils/mcpHttp'
 import { checkMode, type Mode } from '../utils/mode'
@@ -16,7 +16,8 @@ import { INVALID_TOKEN, resolveSession, sessionCookieName, type SessionState } f
 //
 // Public mode: who is asking comes from the session alone (never loopback or a device
 // cookie). Anonymous visitors may read; writes need a signed-in user (server/utils/access.ts
-// `publicGate`); the pairing routes do not exist. A dashboard page (the board lists, the
+// `publicGate`); the pairing routes do not exist (the API's are 404 JSON, the `/pair` page is
+// the app's not-found page). A dashboard page (the board lists, the
 // settings) is never rendered for a browser with no session: it is sent to /login here,
 // before any page is drawn (shared/dashboard.ts), and the admin's tab only for the admin.
 // A session that ended because its account was suspended says so: the page goes to
@@ -93,6 +94,11 @@ async function signedIn(event: H3Event) {
   }
   if (g === 'account') return sendRedirect(event, '/account/deleted', 302)
   if (g === 'not-found') {
+    // A page that does not exist in this mode (`/pair`) is an unknown page like any other: the
+    // app's not-found page for a browser (app/error.vue), never the API's JSON shown as text.
+    // Only for a caller that asks for a page (`Accept: text/html`, as the framework decides for
+    // any unknown address): a script that fetches `/pair` keeps the API's JSON, as before.
+    if (notFoundIsPage(event.method, event.path) && wantsHtml(getRequestHeader(event, 'accept'))) throw createError({ statusCode: 404, statusMessage: 'Page not found' })
     setResponseStatus(event, 404)
     return { error: 'not found' }
   }

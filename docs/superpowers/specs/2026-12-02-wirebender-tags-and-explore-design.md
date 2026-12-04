@@ -524,3 +524,117 @@ app's own entries, so they are `<a href>` in the server's HTML.
   check read only the address as written, the router took the other spellings too, and the
   page was drawn as "Page not found" with status 200 and no cache headers, now in a frame
   that differs by viewer. What the router reads as no page (`/explore/other`) is still its.
+
+## The tag editor lost tags (added 2026-12-04, browser tests of 3 and 4 December)
+
+**What was seen.** A board had tags (the API and the board list showed them). After a reload,
+and once a few seconds after an add, the Board tab's tag field was empty and offered the
+board's own tags as suggestions. One click on a suggestion sent that one tag as the whole
+list: five tags became one, with no warning.
+
+**The cause.** The app read the board (`GET /api/boards/:key`, which carries `tags`) and kept
+only some of its fields as the board's meta: `tags` was not among them (`fetchRole` in
+`app/composables/useLiveBoard.ts`). So the editor's `tags` prop was always `meta?.tags ?? []`:
+an empty list, and a new one on every render of the Board tab, which reset the editor's local
+copy to empty whenever the tab re-rendered. Tags added in the session showed until then; the
+write replaced the whole list with the local copy. Reproduced in `tests/app/boardMeta.test.ts`
+(failing before the fix).
+
+**The design now** (this overrules "every add or remove sends the whole list" above, for the
+app's editor; the route is unchanged for a caller that sends no `base`):
+
+- **The editor reads the tags itself and is handed none.** `GET /api/boards/:key/tags` →
+  `{ tags }` (anyone who may read the board; `no-store`). Until it answers the editor is
+  `loading`; if it fails, `failed` with a "Try again" button. In both the field is disabled and
+  no suggestion is offered: "no tags" is only ever shown when the server said so. The tags are
+  read again each time the Board tab comes on show. The state is `app/utils/tagEditor.ts`.
+- **A write says what it was made from.** `PUT /api/boards/:id/tags` takes an optional `base`:
+  the tags as the sender last read them. When the board's tags are no longer that list
+  (compared cleaned and sorted, reserved tags included) nothing is written and the answer is
+  `409 { error, tags }` with the list as it is, as a board write does with `baseRevision`. The
+  editor always sends `base`. On a `409` it shows the server's list, redoes its one change (add
+  this tag, remove that tag) on it, and sends once more; a second `409` stops with a message.
+  An add that no longer fits in 5 is refused and nothing is dropped to make room.
+- **Without `base` the list replaces whatever is there**, as before: a script, the CLI and the
+  MCP tool `set_board_tags` send a whole list on purpose. An admin's reserved tag still
+  survives an owner's write, with or without `base`.
+- No column, no migration: the comparison is with the stored rows, in the same synchronous
+  step as the write.
+
+**The focus after Enter.** The field was disabled while a change was saved; a disabled field
+loses the focus to the page, so the next letters were tool keys. The shortcut rule ("typing in
+a field must never trigger a shortcut", `isTyping`) held: the keys no longer came from a
+field. The field now stays enabled through a save (`tagFieldEnabled`), and the focus is put
+back in it after an add (Enter, comma, a suggestion) and after a remove. The board page's own
+key handler uses the same `isTyping` as the tools.
+
+**Tested, and not.** By tests: the reproduction; the editor's states (loading and failed never
+write; a known empty list does); add and remove; the list changed underneath (another tab, an
+assistant, an admin's `featured`, a full list, a second change during the retry); the route's
+`base` (200, 409, 422, the 404 of a share link) and the tags read; the typing guard for the
+tag field. Not seen in a browser: the editor itself after these changes (no browser on the
+machine that made them), so the focus staying in the field in Chrome is argued from the
+cause, not observed.
+
+## Any tag has a page (added 2026-12-04, browser test of 4 December)
+
+**What was seen.** A board's public page links each of its tags to `/explore/tag/<tag>`. That
+address was 404 until a *listed* board carried the tag, and no board is listed for its first
+day (never, if hidden): every new board's tag links led to "Page not found".
+
+**Now** (this overrules "a tag with no listable board is `404`" above):
+
+- For any tag in its clean form, `/explore/tag/<tag>` is `200`: the browse frame, the heading,
+  the filters, and "No boards tagged <tag> yet. A board appears here a day after its last
+  change, once anyone with its link can view it and it has at least one part."
+- That empty page is `noindex`, has no canonical address, and is never in the sitemap (which
+  still lists only tags with a listable board). A tag's page with boards is indexable as before.
+- It reveals nothing: the page is made from listable boards only, so it is byte for byte the
+  same (but for the tag in the address) whether no board has the tag or only private, hidden,
+  trashed or day-old boards do. `GET /api/explore?tag=` answers the same data.
+- Still 404: what cannot be a tag (`/explore/tag/x`), a reserved tag (`featured`), a page
+  number past the last (`?page=2` of an empty tag), and everything while the browse page is off.
+- Cost: an invented tag is one indexed query that finds nothing, kept for a minute like any
+  page; the kept answers are capped (`MAX_KEPT`) as before.
+
+Tested: the data (`tests/server/explore.test.ts`), the middleware's status and headers
+(`exploreFrame.test.ts`), and the built server's HTML for an unused tag against a private
+board's, a hidden board's and a day-old board's tag, compared to the byte, with the sitemap
+(`exploreRender.test.ts`).
+
+## Review of pull request 15 (2026-12-04)
+
+- **A browser's tags write must carry `base`.** A tab opened before the deploy runs the old
+  editor and keeps sending "the tags I was shown, plus one" with no `base`, and it was shown
+  none. `PUT /api/boards/:id/tags` without `base` is now refused when a browser sends it:
+  `428 { "error": "Reload the page: this tab's editor is out of date. Nothing was changed, and
+  the board still has its tags." }`, nothing written. The old editor shows a refusal's `error`
+  in red under its field and keeps the text typed, so the person reads that sentence.
+  A browser is, in public mode, a signed-in session (no token, no assistant connection). In
+  local mode a script on this computer has no token either (the CLI, the stdio MCP server,
+  curl), so there a browser is a request with an `Origin` header, which a browser sends with
+  every `PUT` and those do not (Claude's call: the review asked for "local mode's own-computer
+  user too", which taken alone would have broken `set_board_tags` on a local server). A token,
+  a connection and a local script replace the whole list without `base`, as before; a new
+  board's `tags` (`POST /api/boards`) need none. `server/utils/tags.ts` `tagsNeedBase`.
+- **The editor's state is of one board** (`open(board)`). Found by the review: board A's
+  write out, board B opened, B's read answered and was discarded, "Loading" for good. A late
+  answer of the board before is now ignored and holds nothing up; a read set aside because a
+  write of the same board was out is made again when the writes settle; a failed read is
+  `failed`, with "Try again".
+- **What is done during a save waits its turn.** A second add or remove while one was saving
+  was dropped without a word. Changes now queue and are applied in order, each made from
+  the list the one before left. The field is emptied when a tag is sent, so the next can be
+  typed at once; an add that fails comes back into the field unless something else was typed,
+  and its reason names the tag ("\"led\" was not added. …"). Backspace in an empty field still
+  removes nothing while a save is under way: the chip it would remove is not the one the
+  person sees last.
+- **The regression test says what it is** (`tests/app/boardMeta.test.ts`): it cannot run on
+  main (the function it reads was cut out by the fix), so it writes out main's editor state,
+  drives it as the page did to show the loss, and holds today's pieces against the same steps;
+  its comment says which line to revert to see it fail.
+- **The sitemap's configured paths** are read as the router reads them and listed in that
+  form, in plain characters only, and never under one of the app's own prefixes (`/explore`,
+  on or off: the server lists its own; `/b/`, the dashboard, the API, sign-in).
+- **`GET /pair` in public mode** is the not-found page only for a caller whose `Accept` names
+  `text/html`; anything else keeps the API's `404 { "error": "not found" }`.

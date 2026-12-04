@@ -19,7 +19,7 @@ import { access, allows, recordVisit, type Access, type Role } from './boardAcce
 import { boardOverviewSvg } from '../../export/svg'
 import { MAX_BOARD_BYTES, MAX_BODY_BYTES, boardBytes, createBoard, getBoard, getBoardRow, getRevision, listBoards, listRevisions, newBoardVisibility, sharedVisits, type SharedInfo } from './boards'
 import { openRoom, type Room } from './rooms'
-import { judgeTags, tagsOf, writeTags } from './tags'
+import { TAGS_RELOAD, baseTags, judgeTags, tagsNeedBase, tagsOf, writeTags } from './tags'
 import { authorIdOf, type Who } from './who'
 import { authorsShown, ownerShown, viewerOf } from './whoSees'
 
@@ -364,17 +364,43 @@ export const tagsRefusal = ownerRefusal
  * only, by board id, like renaming. It makes no revision and is not a change of the board.
  * Reserved tags are the admin's (utils/tags.ts `judgeTags`). Answers `{ tags }`: the list now
  * on the board.
+ *
+ * `base` (optional) is the list the sender made its own from: the board's tags as it last read
+ * them. When the board's tags are no longer that list, nothing is written and the answer is
+ * `409` with `tags`, the list as it is, like a board write whose `baseRevision` is not the
+ * head. The app's editor always sends it, so an editor that knows less than the server (it
+ * never read the tags, or another tab or an assistant changed them) cannot replace tags it
+ * never showed. Without `base` the list replaces whatever is there, for a token, an assistant
+ * connection and a local script: they send a whole list and mean it. A browser's write
+ * without `base` (`fromPage`: the request has an `Origin`; utils/tags.ts `tagsNeedBase`) is a
+ * tab still running the editor of before 0.4.3: `428` with a message to reload the page,
+ * and nothing written. The read, the comparison and the write are one synchronous step, so
+ * nothing comes between them.
  */
-export function setBoardTags(db: Db, req: BoardRequest, text: string): ApiResult {
+export function setBoardTags(db: Db, req: BoardRequest, text: string, fromPage = false): ApiResult {
   return withOwner(db, req, (a) => {
     const p = parseBody(text)
     if (!p.ok) return p.result
     if (!('tags' in p.json)) return invalid('tags: must be a list of tags')
-    const judged = judgeTags(req.who, p.json.tags, tagsOf(db, a.boardId))
+    if (!('base' in p.json) && tagsNeedBase(req.who, fromPage)) return { status: 428, body: { error: TAGS_RELOAD } }
+    const current = tagsOf(db, a.boardId)
+    if ('base' in p.json) {
+      const base = baseTags(p.json.base)
+      if (base === null) return invalid('base: must be the board\'s tags as you last read them (a list of tags)')
+      if (base.join(' ') !== current.join(' ')) {
+        return { status: 409, body: { error: 'The board\'s tags are no longer the list in `base`. `tags` here is the list now: redo your change on it and send it again with that list as `base`.', tags: current } }
+      }
+    }
+    const judged = judgeTags(req.who, p.json.tags, current)
     if (!judged.ok) return { status: judged.status, body: judged.body }
     writeTags(db, a.boardId, judged.tags)
     return ok({ tags: tagsOf(db, a.boardId) })
   })
+}
+
+/** `GET /api/boards/:key/tags`: `{ tags }`, the board's tags alone, for anyone who may read the board (they are in its read too). */
+export function getBoardTags(db: Db, req: BoardRequest): ApiResult {
+  return withAccess(db, req, 'view', a => ok({ tags: tagsOf(db, a.boardId) }))
 }
 
 /** What the findings cannot say: a check that is switched off because the board gives it nothing to go on. */

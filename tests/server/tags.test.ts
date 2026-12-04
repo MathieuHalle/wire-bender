@@ -14,7 +14,7 @@ import * as api from '../../server/utils/api'
 import { getBoardRow, listBoards, listRevisions } from '../../server/utils/boards'
 import { fork, purge, trashBoard } from '../../server/utils/lifecycle'
 import { LIST_QUIET_MS, resetListings } from '../../server/utils/listable'
-import { getAdminBoard, judgeTags, mayReserve, patchAdminBoard, suggestTags, tagUses, tagsOf, writeTags } from '../../server/utils/tags'
+import { TAGS_RELOAD, getAdminBoard, judgeTags, mayReserve, patchAdminBoard, suggestTags, tagUses, tagsNeedBase, tagsOf, writeTags } from '../../server/utils/tags'
 import type { Who } from '../../server/utils/who'
 
 const fixture = JSON.parse(readFileSync(path.resolve(__dirname, '../fixtures/channel-board-2.json'), 'utf8')) as BoardFile
@@ -50,7 +50,8 @@ function boardOf(owner: { userId: string, author: string }, set: Partial<typeof 
   return { id, linkId: getBoardRow(db, id)!.linkId }
 }
 
-const put = (who: Who, key: string, tags: unknown) => api.setBoardTags(db, { key, who }, JSON.stringify({ tags }))
+/** The owner's write as the app's editor sends it: the list, and the list it was made from (the board's tags now). */
+const put = (who: Who, key: string, tags: unknown) => api.setBoardTags(db, { key, who }, JSON.stringify({ tags, base: tagsOf(db, key) }))
 /** A clock past the quiet day of every board made in a test. */
 const later = () => Date.now() + 2 * LIST_QUIET_MS
 
@@ -122,6 +123,166 @@ describe('PUT /api/boards/:id/tags', () => {
     expect({ head: after.head, changedAt: after.changedAt, updatedAt: after.updatedAt, current: after.current })
       .toEqual({ head: before.head, changedAt: before.changedAt, updatedAt: before.updatedAt, current: before.current })
     expect(after.current).not.toContain('fuzz')
+  })
+})
+
+// A write that says what it was made from (the data loss of 3 and 4 December 2026: an editor
+// that believed the board had no tags replaced five with one).
+describe('PUT /api/boards/:id/tags with `base`', () => {
+  const putBase = (who: Who, key: string, tags: unknown, base: unknown) => api.setBoardTags(db, { key, who }, JSON.stringify({ tags, base }))
+
+  it('writes when `base` is the stored list, in any order and as typed', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada)
+    expect(putBase(ada, b.id, ['timer'], [])).toEqual({ status: 200, body: { tags: ['timer'] } })
+    expect(put(ada, b.id, ['timer', 'led']).status).toBe(200)
+    expect(putBase(ada, b.id, ['audio', 'led', 'timer'], ['Timer', 'led'])).toEqual({ status: 200, body: { tags: ['audio', 'led', 'timer'] } })
+  })
+
+  it('409 with the list as it is when `base` is another list; nothing is written', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada)
+    const five = ['audio', 'fuzz-pedal', 'led', 'sensor', 'timer']
+    expect(put(ada, b.id, five).status).toBe(200)
+    // The click of 3 December: an empty editor plus one tag.
+    const r = putBase(ada, b.id, ['breakout'], [])
+    expect(r.status).toBe(409)
+    expect((r.body as { tags: string[] }).tags).toEqual(five)
+    expect((r.body as { error: string }).error).toContain('base')
+    expect(tagsOf(db, b.id)).toEqual(five)
+    // A stale base is refused before the list is judged: the sender first learns what is there.
+    expect(putBase(ada, b.id, ['a1', 'b2', 'c3', 'd4', 'e5', 'f6'], ['led']).status).toBe(409)
+    // Redone on the list it was given, the change goes through.
+    expect(putBase(ada, b.id, five.filter(t => t !== 'led'), five).status).toBe(200)
+    expect(tagsOf(db, b.id)).toEqual(['audio', 'fuzz-pedal', 'sensor', 'timer'])
+  })
+
+  it('a reserved tag is part of the list to compare, and still survives the owner\'s write', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada)
+    expect(put(ada, b.id, ['fuzz']).status).toBe(200)
+    expect(patchAdminBoard(db, b.id, { tags: ['featured'] }).status).toBe(200)
+    // The admin featured the board since the owner read its tags: the owner's write is stopped once.
+    expect(putBase(ada, b.id, ['audio', 'fuzz'], ['fuzz'])).toMatchObject({ status: 409, body: { tags: ['featured', 'fuzz'] } })
+    // With the list as read, and whether or not the new list names `featured`, it stays.
+    expect(putBase(ada, b.id, ['audio', 'fuzz'], ['featured', 'fuzz'])).toEqual({ status: 200, body: { tags: ['audio', 'featured', 'fuzz'] } })
+    expect(putBase(ada, b.id, [], ['audio', 'featured', 'fuzz'])).toEqual({ status: 200, body: { tags: ['featured'] } })
+  })
+
+  it('422 for a `base` that is not a list of tags; without `base` the list replaces, as before', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada)
+    expect(put(ada, b.id, ['fuzz']).status).toBe(200)
+    for (const bad of ['fuzz', null, 3, ['c++'], [7]]) {
+      const r = putBase(ada, b.id, ['audio'], bad)
+      expect(r.status).toBe(422)
+      expect((r.body as { errors: string[] }).errors[0]).toContain('base:')
+    }
+    expect(tagsOf(db, b.id)).toEqual(['fuzz'])
+    expect(put(withToken(ada), b.id, ['synth'])).toEqual({ status: 200, body: { tags: ['synth'] } })
+  })
+
+  it('never tells a stranger the tags: a share link and a stale base is the plain 404', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada, { visibility: 'edit' })
+    expect(put(ada, b.id, ['fuzz']).status).toBe(200)
+    expect(putBase(user('Bob'), b.linkId, ['audio'], [])).toEqual({ status: 404, body: { error: 'not found' } })
+  })
+})
+
+// Review of pull request 15: a tab opened before the editor sent `base` keeps sending "the
+// tags I was shown, plus one", and it was shown none. A browser's write must carry `base`.
+describe('PUT /api/boards/:id/tags from a browser', () => {
+  const send = (who: Who, key: string, body: object, fromPage: boolean) => api.setBoardTags(db, { key, who }, JSON.stringify(body), fromPage)
+  const RELOAD = { status: 428, body: { error: TAGS_RELOAD } }
+
+  it('tagsNeedBase: a signed-in session, and a page of a local server; never a token, a connection or a local script', () => {
+    const ada = user('Ada')
+    expect(tagsNeedBase(ada, true)).toBe(true)
+    // The session is what makes it a browser in public mode, whatever headers a proxy drops.
+    expect(tagsNeedBase(ada, false)).toBe(true)
+    expect(tagsNeedBase(LOCAL, true)).toBe(true)
+    // curl, the CLI and the stdio MCP server on this computer: no token, and no Origin.
+    expect(tagsNeedBase(LOCAL, false)).toBe(false)
+    for (const fromPage of [true, false]) {
+      expect(tagsNeedBase(withToken(ada), fromPage)).toBe(false)
+      expect(tagsNeedBase(withToken(ada, 'Assistant'), fromPage)).toBe(false)
+      expect(tagsNeedBase({ ...LOCAL, token: { id: 't', name: 'Claude' } }, fromPage)).toBe(false)
+      expect(tagsNeedBase(ANON, fromPage)).toBe(false)
+    }
+  })
+
+  it('the old editor\'s write (a session, no `base`) is refused with a message to reload, and nothing is written', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada)
+    const five = ['audio', 'fuzz-pedal', 'led', 'sensor', 'timer']
+    writeTags(db, b.id, five)
+    // The click of 3 December, from a tab that was open before the deploy.
+    expect(send(ada, b.id, { tags: ['breakout'] }, true)).toEqual(RELOAD)
+    expect(send(ada, b.id, { tags: [] }, true)).toEqual(RELOAD)
+    expect(send(ada, b.id, { tags: five }, false)).toEqual(RELOAD)
+    expect(tagsOf(db, b.id)).toEqual(five)
+    // The message is one text under `error`: what the old editor shows in red under its field.
+    expect(TAGS_RELOAD).toMatch(/^Reload the page/)
+    // The same on a local server, from a page (this computer's browser or a paired tablet's).
+    const own = boardOf(LOCAL)
+    writeTags(db, own.id, ['led', 'timer'])
+    expect(send(LOCAL, own.id, { tags: ['breakout'] }, true)).toEqual(RELOAD)
+    expect(tagsOf(db, own.id)).toEqual(['led', 'timer'])
+  })
+
+  it('a session with `base` writes as before; a stale one is the 409', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada)
+    writeTags(db, b.id, ['led', 'timer'])
+    expect(send(ada, b.id, { tags: ['breakout', 'led', 'timer'], base: ['led', 'timer'] }, true)).toEqual({ status: 200, body: { tags: ['breakout', 'led', 'timer'] } })
+    expect(send(ada, b.id, { tags: ['x1'], base: [] }, true).status).toBe(409)
+    expect(send(LOCAL, boardOf(LOCAL).id, { tags: ['timer'], base: [] }, true)).toEqual({ status: 200, body: { tags: ['timer'] } })
+  })
+
+  it('a token, an assistant connection and a local script replace the whole list without `base`, as before', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada)
+    writeTags(db, b.id, ['led', 'timer'])
+    expect(send(withToken(ada), b.id, { tags: ['synth'] }, false)).toEqual({ status: 200, body: { tags: ['synth'] } })
+    expect(send(withToken(ada, 'Assistant'), b.id, { tags: ['audio'] }, false)).toEqual({ status: 200, body: { tags: ['audio'] } })
+    // A token is a token even from a page that sends an Origin.
+    expect(send(withToken(ada), b.id, { tags: ['fuzz'] }, true)).toEqual({ status: 200, body: { tags: ['fuzz'] } })
+    const own = boardOf(LOCAL)
+    writeTags(db, own.id, ['led'])
+    expect(send(LOCAL, own.id, { tags: ['relay'] }, false)).toEqual({ status: 200, body: { tags: ['relay'] } })
+    expect(send({ ...LOCAL, token: { id: 't', name: 'Claude' } }, own.id, { tags: ['sensor'] }, true)).toEqual({ status: 200, body: { tags: ['sensor'] } })
+  })
+
+  it('a refusal that comes first stays first: a stranger learns nothing, a body that is no list is 422', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada, { visibility: 'edit' })
+    expect(send(user('Bob'), b.linkId, { tags: ['fuzz'] }, true)).toEqual({ status: 404, body: { error: 'not found' } })
+    expect(send(ada, b.id, {}, true).status).toBe(422)
+  })
+
+  it('a new board\'s tags need no `base`: there is nothing to lose', () => {
+    const ada = user('Ada')
+    const r = api.createOrImport(db, JSON.stringify({ board: fixture, tags: ['led', 'timer'] }), ada.author, ada.userId)
+    expect(r.status).toBe(200)
+    expect(tagsOf(db, (r.body as { id: string }).id)).toEqual(['led', 'timer'])
+  })
+})
+
+describe('GET /api/boards/:id/tags', () => {
+  it('the tags alone, for anyone who may read the board; 404 otherwise', () => {
+    const ada = user('Ada')
+    const b = boardOf(ada)
+    expect(put(ada, b.id, ['led', 'timer']).status).toBe(200)
+    expect(api.getBoardTags(db, { key: b.id, who: ada })).toEqual({ status: 200, body: { tags: ['led', 'timer'] } })
+    expect(api.getBoardTags(db, { key: b.linkId, who: ANON })).toEqual({ status: 200, body: { tags: ['led', 'timer'] } })
+    expect(api.getBoardTags(db, { key: b.id, who: ANON }).status).toBe(404)
+    db.update(boards).set({ visibility: 'private' }).where(eq(boards.id, b.id)).run()
+    expect(api.getBoardTags(db, { key: b.linkId, who: ANON }).status).toBe(404)
+    expect(api.getBoardTags(db, { key: 'nothing', who: ada }).status).toBe(404)
+    // Like the board read, the access rule sends it on to the route, which decides per board.
+    expect(publicGate('GET', `/api/boards/${b.linkId}/tags`, false)).toBe('pass')
+    expect(tokenRefusal(`/api/boards/${b.id}/tags`, 'GET')).toBe(false)
   })
 })
 

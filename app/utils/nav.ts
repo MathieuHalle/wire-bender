@@ -1,6 +1,7 @@
 // Navigation rules for the dashboard: which board lists and settings tabs each mode shows,
 // where `/` sends you, and the wording of sign-in errors. Pure: no Vue.
 import { SIGN_IN_FIRST, dashboardPage, dashboardTarget, isDashboardPath, isExplorePath, loginPath, normalPath, type Asker, type Viewer } from '#shared/dashboard'
+import { isSitePath } from '#shared/sitePath'
 import type { Me } from '../composables/useMe'
 
 export type BoardList = 'mine' | 'shared' | 'trash'
@@ -206,14 +207,10 @@ const MAX_LABEL = 60
 const MAX_TO = 2000
 /** An icon of a bundled set, by its class name (`i-lucide-book-open`). */
 const ICON = /^i-[a-z0-9]+(?:-[a-z0-9]+)+$/
-/** A path of this site: one leading slash, then nothing that could lead elsewhere (no `//`, no backslash, no space or control character). */
-// eslint-disable-next-line no-control-regex
-const SITE_PATH = /^\/(?![/\\])[^\s\\\u0000-\u001f\u007f]*$/
-
 /** `to` as given if it is a same-site path or an `https:` address, else null (`javascript:`, `http:`, `//host`, anything odd). */
 function navTarget(to: unknown): { to: string, offSite: boolean } | null {
   if (typeof to !== 'string' || to === '' || to.length > MAX_TO) return null
-  if (SITE_PATH.test(to)) return { to, offSite: false }
+  if (isSitePath(to)) return { to, offSite: false }
   if (!/^https:\/\/[^\s\\]+$/i.test(to)) return null
   try {
     const u = new URL(to)

@@ -130,7 +130,6 @@ async function downloadBundle() {
     <TagEditor
       v-if="isOwner"
       :board-id="boardId"
-      :tags="meta?.tags ?? []"
       :active="active"
     />
     <ul

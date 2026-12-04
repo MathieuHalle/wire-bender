@@ -7,8 +7,8 @@ export type Provider = 'github' | 'google'
 export interface MeUser { id: string, name: string, displayName: string | null, avatar: string | null, isAdmin: boolean, isPremium: boolean, providers: Provider[], deletedAt: number | null, isOnlyAdmin: boolean }
 /** `limits`: where the account stands against the server's board and storage limits; null signed out. */
 /** `explore`: this server has the public browse page (`/explore`). `reportEmail`: where "Report this board" writes to, if anywhere. */
-/** `contactEmail`: where to write to the server's operator, if anywhere. `ended`: this browser's session ended because its account was suspended. */
-export interface Me { mode: 'local' | 'public', user: MeUser | null, providers: Provider[], limits?: MeLimits | null, explore?: boolean, reportEmail?: string | null, contactEmail?: string | null, ended?: SessionEnded }
+/** `contactEmail`: where to write to the server's operator, if anywhere. `setupOpen`: this public server has no admin yet (`/setup` takes the code). `ended`: this browser's session ended because its account was suspended. */
+export interface Me { mode: 'local' | 'public', user: MeUser | null, providers: Provider[], limits?: MeLimits | null, explore?: boolean, reportEmail?: string | null, contactEmail?: string | null, setupOpen?: boolean, ended?: SessionEnded }
 
 /** Hosts the sign-in providers serve avatars from; any other avatar URL (a peer can claim one) is not loaded. */
 const AVATAR_HOSTS = new Set(['avatars.githubusercontent.com', 'lh3.googleusercontent.com'])

@@ -65,7 +65,10 @@ const shell = computed(() => boardShell({
 }))
 /** No board to show (not found, or access lost): a plain page, never the editor's frame. */
 const plain = computed(() => isPlain(shell.value))
-/** Where a plain page sends its reader: the boards when signed in, else the start page. */
+/**
+ * Where a plain page, and the logo of every board page, sends its reader: the boards when
+ * signed in, else the start page (`/boards` would send a guest to sign in).
+ */
 const wayOut = computed(() => (signedIn.value ? { to: '/boards', label: 'Back to the board list' } : { to: '/', label: 'WireBender home' }))
 /** This server has the public browse page: said by the server with the page, or by /api/me once loaded. */
 const exploreOn = computed(() => shared.value?.explore ?? me.value?.explore ?? false)
@@ -551,8 +554,8 @@ function openBench() {
 }
 
 function onKey(e: KeyboardEvent) {
-  const t = e.target as HTMLElement | null
-  if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return
+  // The one rule for every shortcut (composables/useTools.ts): never while typing in a field.
+  if (isTyping(e.target)) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
   const a = pageKey(e.key, view.value, last2d.value, topOnly.value)
   if (!a) return
@@ -572,9 +575,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   <div class="flex h-dvh flex-col overflow-hidden">
     <header class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-default px-4 py-2">
       <NuxtLink
-        :to="plain ? wayOut.to : '/boards'"
+        :to="wayOut.to"
         class="flex items-center gap-2"
-        :title="plain ? wayOut.label : 'All boards'"
+        :title="plain || !signedIn ? wayOut.label : 'All boards'"
       >
         <img
           src="/icon.svg"

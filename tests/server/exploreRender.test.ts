@@ -158,6 +158,10 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
     board('Render Mixer', ['audio', 'mixer'])
     board('Render Private', ['fuzz'], { visibility: 'private' })
     board('Render Fresh', ['fuzz'], {}, false)
+    // Tags no listed board carries: one on a private board, one on a hidden one, one on a board made today.
+    board('Render Secret', ['secret-tag'], { visibility: 'private' })
+    board('Render Hidden', ['hidden-tag'], { hiddenAt: Date.now() })
+    board('Render Today', ['today-tag0'], {}, false)
     db.$client.close()
 
     cookies.ada = await sessionCookie({ user: { id: ada } })
@@ -283,7 +287,7 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
   })
 
   it('an address that is no page: 404, not indexable, in the frame of who asks', async () => {
-    const guest = await get(on, '/explore/tag/nobody-uses-this')
+    const guest = await get(on, '/explore/tag/featured')
     expect(guest.status).toBe(404)
     expect(guest.html).toContain('noindex')
     expect(guest.html).toContain('data-viewer="guest"')
@@ -292,6 +296,38 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
     expect(account.status).toBe(404)
     expect(account.html).toContain('data-viewer="account"')
     expect(account.headers.get('cache-control')).toBe('private, no-store')
+  })
+
+  // Browser test of 4 December 2026: a new board's public page links each of its tags to the
+  // tag's page, which was 404 until a listed board had the tag: for a day, every link was dead.
+  it('a tag no listed board carries: an empty page, not indexable, the same whether or not a board that is not listed has the tag', async () => {
+    const unused = await get(on, '/explore/tag/unused-tag')
+    expect(unused.status).toBe(200)
+    expect(unused.html).toContain('No boards tagged unused-tag yet. A board appears here a day after its last change')
+    expect(unused.html).toContain('noindex')
+    expect(unused.html).not.toContain('rel="canonical"')
+    expect(unused.html).toContain('data-viewer="guest"')
+    expect(anchor(unused, '/explore')).toBeDefined()
+    expect(h1s(unused)).toBe(1)
+    // The same bytes, but for the tag asked (the four tags are as long as each other).
+    for (const tag of ['secret-tag', 'hidden-tag', 'today-tag0']) {
+      const p = await get(on, `/explore/tag/${tag}`)
+      expect(p.status, tag).toBe(200)
+      expect(p.html.replaceAll(tag, 'unused-tag'), tag).toBe(unused.html)
+      expect(p.headers.get('cache-control'), tag).toBe(unused.headers.get('cache-control'))
+      for (const name of ['Render Secret', 'Render Hidden', 'Render Today']) expect(p.html, tag).not.toContain(name)
+    }
+    // The data route says the same.
+    const data = async (tag: string) => (await fetch(`${on.base}/api/explore?tag=${tag}`)).text()
+    expect((await data('secret-tag')).replaceAll('secret-tag', 'unused-tag')).toBe(await data('unused-tag'))
+    expect(JSON.parse(await data('unused-tag'))).toMatchObject({ kind: 'page', tag: 'unused-tag', boards: [] })
+    // Never in the sitemap; a tag with a listed board is, and its page is indexable.
+    const xml = await (await fetch(`${on.base}/sitemap.xml`)).text()
+    for (const tag of ['unused-tag', 'secret-tag', 'hidden-tag', 'today-tag0']) expect(xml, tag).not.toContain(tag)
+    expect(xml).toContain(`${on.base}/explore/tag/audio`)
+    expect((await get(on, '/explore/tag/audio')).html).not.toContain('noindex')
+    // What cannot be a tag, and a reserved tag, are still no page.
+    for (const url of ['/explore/tag/x', '/explore/tag/featured', '/explore/tag/unused-tag?page=2']) expect((await get(on, url)).status, url).toBe(404)
   })
 
   it('the dashboard\'s own pages are still the server\'s to refuse a guest', async () => {
@@ -308,7 +344,7 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
   })
 
   it('one <h1> a page, the listing\'s own; the navbar\'s name is not a heading', async () => {
-    for (const [url, heading] of [['/explore', 'Explore boards'], ['/explore/tag/audio', 'Boards tagged audio'], ['/explore/tag/nobody-uses-this', 'Page not found']] as const) {
+    for (const [url, heading] of [['/explore', 'Explore boards'], ['/explore/tag/audio', 'Boards tagged audio'], ['/explore/tag/nobody-uses-this', 'Boards tagged nobody-uses-this'], ['/explore/tag/featured', 'Page not found']] as const) {
       for (const cookie of [undefined, cookies.ada]) {
         const p = await get(on, url, cookie)
         expect(h1s(p), url).toBe(1)
@@ -333,12 +369,54 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
     }
   })
 
+  // Browser tests of 3 and 4 December 2026: `/pair` showed `{"error":"not found"}` as text in a
+  // browser, and `/setup` offered its form on a server that had an admin.
+  it('/pair is an unknown page like any other here; /api/me says setup is closed, and not who the admin is', async () => {
+    const asBrowser = (url: string, cookie?: string) => fetch(`${on.base}${url}`, { redirect: 'manual', headers: { accept: 'text/html,application/xhtml+xml', ...(cookie ? { cookie } : {}) } })
+    const unknown = await asBrowser('/no-such-page')
+    for (const cookie of [undefined, cookies.ada]) {
+      const pair = await asBrowser('/pair', cookie)
+      expect(pair.status).toBe(404)
+      expect(pair.headers.get('content-type')).toContain('text/html')
+      const html = await pair.text()
+      expect(html).toContain('Page not found')
+      expect(html).not.toContain('{"error":"not found"}')
+      expect(html).not.toContain('Pair this device')
+      expect(unknown.headers.get('content-type')).toBe(pair.headers.get('content-type'))
+    }
+    // A caller that does not ask for a page keeps the API's own 404, as before this branch.
+    for (const accept of ['application/json', '*/*']) {
+      const plain = await fetch(`${on.base}/pair`, { headers: { accept } })
+      expect([plain.status, await plain.json()], accept).toEqual([404, { error: 'not found' }])
+    }
+    const api = await fetch(`${on.base}/api/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    expect([api.status, await api.json()]).toEqual([404, { error: 'not found' }])
+    // This server has an admin (Root-Quux): setup is closed for a guest and for an account alike.
+    for (const cookie of [undefined, cookies.ada]) {
+      const me = await (await fetch(`${on.base}/api/me`, { headers: cookie ? { cookie } : {} })).text()
+      expect(JSON.parse(me).setupOpen).toBe(false)
+      expect(me).not.toContain('Root-Quux')
+    }
+    const setup = await asBrowser('/setup', cookies.ada)
+    expect(setup.status).toBe(200)
+    expect(await setup.text()).not.toContain('becomes the admin')
+  })
+
+  // Browser test of 4 December 2026: on a board's public page the logo led a guest to `/boards`, so to sign-in.
+  it('a board\'s public page: the logo leads to the start page in the HTML everyone is sent', async () => {
+    const p = await get(on, links['Render Fuzz']!)
+    expect(p.status).toBe(200)
+    const logo = [...p.html.matchAll(/<a\b[^>]*>/g)].map(m => m[0]).find(a => a.includes('title="WireBender home"'))
+    expect(logo).toContain('href="/"')
+    expect(p.html).not.toContain('title="All boards"')
+  })
+
   // Review of pull request 14: the viewer was stated in every page's payload, so pages that
   // are public and were the same for everyone differed by session, with no cache headers.
   it('a public page is byte for byte the same for a guest and a signed-in person; a page that differs says so to caches', async () => {
     const board = links['Render Fuzz']!
     const same = ['/', '/login', board, '/logout', '/setup', '/Explore', '/explore/nothing', '/no-such-page']
-    const differs = ['/explore', '/explore/tag/audio', '/explore/tag/nobody-uses-this', '/boards', '/boards/trash', '/settings/account']
+    const differs = ['/explore', '/explore/tag/audio', '/explore/tag/nobody-uses-this', '/explore/tag/featured', '/boards', '/boards/trash', '/settings/account']
     const seen: string[] = []
     for (const url of [...same, ...differs]) {
       const guest = await get(on, url)

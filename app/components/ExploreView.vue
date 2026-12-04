@@ -9,7 +9,7 @@
 // footer carries the advisory line.
 import { BOARD_KINDS, type BoardKind } from '~core/boardSummary'
 import { PREVIEW_HEIGHT, PREVIEW_WIDTH } from '#shared/boardPage'
-import { EXPLORE_TITLE, KIND_LABEL, exploreHead, explorePath, reportHref, tagTitle, type ExploreCard, type ExploreData } from '#shared/explore'
+import { EXPLORE_TITLE, KIND_LABEL, LISTED_WHEN, exploreHead, explorePath, reportHref, tagTitle, type ExploreCard, type ExploreData } from '#shared/explore'
 
 const route = useRoute()
 const one = (v: unknown): string | undefined => {
@@ -51,11 +51,9 @@ const nothing = computed(() => {
   const p = page.value
   if (!p || p.boards.length > 0) return null
   const what = p.type ? `${KIND_LABEL[p.type].toLowerCase()}s` : 'boards'
-  if (p.tag) return `No ${what} tagged ${p.tag} yet.`
+  if (p.tag) return `No ${what} tagged ${p.tag} yet.${p.type ? '' : ` ${LISTED_WHEN}`}`
   if (p.featured.length > 0) return `No other ${what} yet.`
-  return p.type
-    ? `No ${what} to show yet.`
-    : 'No boards to show yet. A board appears here a day after its last change, once anyone with its link can view it and it has at least one part.'
+  return p.type ? `No ${what} to show yet.` : `No boards to show yet. ${LISTED_WHEN}`
 })
 
 // The admin's two switches on a card (PATCH /api/admin/boards/:key, by the card's link id).

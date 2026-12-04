@@ -6,6 +6,10 @@
 // `main`: under "Explore", for everyone, guests included; `foot`: at the sidebar's foot.
 // Each is `{ label, to, icon?, external? }`; what does not fit is left out
 // (app/utils/nav.ts `navLinks`). Empty here: this app has no pages of its own to add.
+//
+// `wirebender.sitemap`: same-site paths of that app's own public pages (`/terms`, `/guides`)
+// for `/sitemap.xml`, after the start page and the browse pages (server/utils/sitemap.ts
+// `sitemapExtra`; the server reads this config too). Empty here.
 import type { NavLink } from './utils/nav'
 
 export default defineAppConfig({
@@ -19,6 +23,7 @@ export default defineAppConfig({
     nav: {
       main: [] as NavLink[],
       foot: [] as NavLink[]
-    }
+    },
+    sitemap: [] as string[]
   }
 })

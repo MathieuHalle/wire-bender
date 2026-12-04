@@ -263,17 +263,38 @@ describe('a tag\'s page', () => {
     expect(names(p.boards)).toEqual(['New fuzz', 'Featured fuzz', 'Old fuzz'])
   })
 
-  it('a tag no listable board carries has no page; with a type picked, "none of this type" still is one', () => {
+  it('any tag has a page: with no listable board it is empty, not indexable, and tells nothing of boards that are not listed', () => {
     const ada = user('Ada')
     boardOf(ada, 'Fuzz', { tags: ['fuzz'] })
     boardOf(ada, 'Private synth', { set: { visibility: 'private' }, tags: ['synth'] })
+    boardOf(ada, 'Hidden relay', { set: { hiddenAt: 1 }, tags: ['relay'] })
+    // A board made today: the case of every new board, whose public page links to its tags' pages.
+    boardOf(ada, 'New led', { set: { changedAt: Date.now() }, tags: ['led'] })
     const ask = (tag: string, type: 'breadboard' | null = null) => explorePage(db, { tag, type, page: 1 }, BASE, null, NOW())
-    expect(ask('nobody-uses-this')).toEqual({ kind: 'missing' })
-    // A private board's tag tells a stranger nothing: the same 404.
-    expect(ask('synth')).toEqual({ kind: 'missing' })
-    expect(ask('synth', 'breadboard')).toEqual({ kind: 'missing' })
+    const unused = ask('nobody-uses-this')
+    expect(unused).toMatchObject({ kind: 'page', tag: 'nobody-uses-this', boards: [], featured: [], next: false, tags: [{ tag: 'fuzz', count: 1 }] })
+    // A tag only a private or a hidden board carries: the same page, to the byte, but for the tag asked.
+    const same = (tag: string) => JSON.stringify(ask(tag)).replaceAll(tag, 'nobody-uses-this')
+    expect(same('synth')).toBe(JSON.stringify(unused))
+    expect(same('relay')).toBe(JSON.stringify(unused))
+    expect(JSON.stringify(ask('synth', 'breadboard')).replaceAll('synth', 'x1')).toBe(JSON.stringify(ask('x1', 'breadboard')))
     expect(ask('fuzz', 'breadboard')).toMatchObject({ kind: 'page', boards: [] })
-    expect(exploreHead(ask('nobody-uses-this')).meta).toEqual([{ name: 'robots', content: 'noindex' }])
+    expect(same('led')).toBe(JSON.stringify(unused))
+    // Never indexed, no canonical address; the tag's page with a board still is.
+    const head = exploreHead(unused)
+    expect(head.meta).toContainEqual({ name: 'robots', content: 'noindex' })
+    expect(head.link).toEqual([])
+    expect(head.title).toBe('Boards tagged nobody-uses-this · WireBender')
+    expect(exploreHead(ask('synth'))).toEqual(JSON.parse(JSON.stringify(head).replaceAll('nobody-uses-this', 'synth')))
+    const used = exploreHead(ask('fuzz'))
+    expect(used.meta).not.toContainEqual({ name: 'robots', content: 'noindex' })
+    expect(used.link).toEqual([{ rel: 'canonical', href: `${BASE}/explore/tag/fuzz` }])
+    // A second page of nothing is still no page, and neither is a reserved tag's.
+    expect(explorePage(db, { tag: 'nobody-uses-this', type: null, page: 2 }, BASE, null, NOW())).toEqual({ kind: 'missing' })
+    expect(ask('featured')).toEqual({ kind: 'missing' })
+    // What cannot be a tag has no address at all.
+    for (const bad of ['c++', 'x', 'a'.repeat(25)]) expect(exploreAsk(bad, {}), bad).toEqual({ ok: false })
+    expect(exploreAsk('featured', {})).toEqual({ ok: false })
   })
 })
 
@@ -587,7 +608,7 @@ describe('the setting', () => {
     const changed = new Date(getBoardRow(db, b.id)!.changedAt!).toISOString()
     for (const env of [{ WIREBENDER_MODE: 'public' }, { WIREBENDER_MODE: 'public', WIREBENDER_EXPLORE: 'off' }, { WIREBENDER_MODE: 'local', WIREBENDER_EXPLORE: 'on' }]) {
       resetListings()
-      expect(sitemapPages(db, NOW(), env)).toEqual([])
+      expect(sitemapPages(db, NOW(), env)).toEqual([{ path: '/' }])
       expect(sitemap(db, BASE, NOW(), env)).not.toContain('/explore')
     }
     resetListings()
@@ -604,9 +625,9 @@ describe('the setting', () => {
     expect(sitemap(db, BASE, NOW(), ON)).toContain(`${BASE}/explore`)
   })
 
-  it('no boards to show: the sitemap does not offer an empty browse page', () => {
+  it('no boards to show: the sitemap still names the browse page (it says so itself), with no date and no tag', () => {
     boardOf(user('Ada'), 'Private', { set: { visibility: 'private' }, tags: ['fuzz'] })
-    expect(sitemapPages(db, NOW(), ON)).toEqual([])
+    expect(sitemapPages(db, NOW(), ON)).toEqual([{ path: '/' }, { path: '/explore' }])
   })
 
   it('robots.txt keeps crawlers out of /boards and not out of /explore', () => {

@@ -323,6 +323,24 @@ export function publicGate(method: string, path: string, signedIn: boolean, pend
   return 'pass'
 }
 
+/**
+ * Whether a request the gate found to be `not-found` asked for a page: a `GET` or `HEAD` of a
+ * plain path outside the API and the framework's own paths (`/pair` in public mode, where
+ * pairing does not exist). The middleware answers it as the app answers any unknown page: its
+ * not-found page for a browser. Everything else keeps the API's `404 { error: 'not found' }`.
+ */
+export function notFoundIsPage(method: string, path: string): boolean {
+  if (method !== 'GET' && method !== 'HEAD') return false
+  const pathname = path.split('?')[0]!
+  return plainPath(pathname) && !(pathname === '/api' || pathname.startsWith('/api/') || pathname.startsWith('/_'))
+}
+
+/** Whether a request's `Accept` header asks for a page: a browser's navigation names `text/html`; curl's "anything" and a script's `application/json` do not. */
+export function wantsHtml(accept: string | string[] | undefined): boolean {
+  const value = Array.isArray(accept) ? accept.join(',') : accept
+  return typeof value === 'string' && /(^|[\s,])text\/html\b/i.test(value)
+}
+
 /** The old page URLs and where each moved to (the dashboard layout). */
 const MOVED_PAGES: Record<string, string> = {
   '/account': '/settings/account',

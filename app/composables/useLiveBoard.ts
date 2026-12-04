@@ -412,11 +412,16 @@ export function createLiveBoard(id: Ref<string>, deps: LiveDeps) {
 
 export type LiveBoard = ReturnType<typeof createLiveBoard>
 
+/** The meta in what GET /api/boards/:key answered. Exported for tests. */
+export function boardMetaOf(r: BoardMeta): BoardMeta {
+  return { role: r.role, name: r.name, owner: r.owner ?? null, visibility: r.visibility, signInToEdit: r.signInToEdit, forkedFrom: r.forkedFrom ?? null, tags: Array.isArray(r.tags) ? r.tags : undefined }
+}
+
 /** GET /api/boards/:key as a role read. */
 async function fetchRole(key: string, unpaired: () => void): Promise<RoleRead> {
   try {
     const r = await $fetch<BoardMeta>(`/api/boards/${encodeURIComponent(key)}`)
-    return { ok: true, info: { role: r.role, name: r.name, owner: r.owner ?? null, visibility: r.visibility, signInToEdit: r.signInToEdit, forkedFrom: r.forkedFrom ?? null } }
+    return { ok: true, info: boardMetaOf(r) }
   } catch (e) {
     const { statusCode, data } = e as { statusCode?: number, data?: { password?: unknown } }
     if (statusCode === 401 && data?.password === true) return { ok: false, reason: 'password' }

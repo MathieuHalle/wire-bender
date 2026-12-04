@@ -50,6 +50,7 @@ vi.stubGlobal('replaceUserSession', async (_event: unknown, data: SessionData) =
 vi.stubGlobal('getRouterParam', (event: FakeEvent, name: string) => (event.context.params as Record<string, string> | undefined)?.[name])
 vi.stubGlobal('getRequestHeader', (event: FakeEvent, name: string) => event.node.req.headers[name])
 vi.stubGlobal('setResponseHeader', () => {})
+vi.stubGlobal('createError', (e: { statusCode: number, statusMessage: string }) => Object.assign(new Error(e.statusMessage), e))
 vi.stubGlobal('setResponseHeaders', () => {})
 // The link-password check: a stand-in for nuxt-auth-utils' scrypt.
 vi.stubGlobal('verifyPassword', async (hash: string, plain: string) => hash === `h:${plain}`)
@@ -338,10 +339,37 @@ describe('access middleware, public mode', () => {
     const id = newUser()
     for (const s of [{}, { user: { id } }]) {
       session = s
-      for (const [method, url] of [['POST', '/api/pair'], ['POST', '/api/pair/start'], ['GET', '/api/devices'], ['GET', '/api/devices/me'], ['DELETE', '/api/devices/x'], ['GET', '/pair']] as const) {
+      for (const [method, url] of [['POST', '/api/pair'], ['POST', '/api/pair/start'], ['GET', '/api/devices'], ['GET', '/api/devices/me'], ['DELETE', '/api/devices/x'], ['POST', '/pair']] as const) {
         const e = publicEvent(method, url)
         expect(await middleware(e), url).toEqual({ error: 'not found' })
         expect(e.status, url).toBe(404)
+      }
+    }
+  })
+
+  // Browser tests of 3 and 4 December 2026: `/pair` showed `{"error":"not found"}` as text.
+  it('the pairing page, asked for by a browser, is an unknown page like any other: the 404 the app draws its not-found page for', async () => {
+    const id = newUser()
+    for (const s of [{}, { user: { id } }]) {
+      session = s
+      for (const url of ['/pair', '/pair?code=123456', '/pair/']) {
+        const e = publicEvent('GET', url, { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' })
+        await expect((async () => middleware(e))(), url).rejects.toMatchObject({ statusCode: 404, statusMessage: 'Page not found' })
+        // Nothing was answered here: the error page is the framework's to draw (app/error.vue).
+        expect(e.status, url).toBeUndefined()
+      }
+    }
+  })
+
+  // Review of pull request 15: a script that fetched `/pair` got the framework's error JSON, not the API's.
+  it('the pairing page, asked for by anything else, keeps the API\'s 404', async () => {
+    const id = newUser()
+    for (const s of [{}, { user: { id } }]) {
+      session = s
+      for (const accept of [undefined, '*/*', 'application/json']) {
+        const e = publicEvent('GET', '/pair', accept === undefined ? {} : { accept })
+        expect(await middleware(e), String(accept)).toEqual({ error: 'not found' })
+        expect(e.status, String(accept)).toBe(404)
       }
     }
   })
