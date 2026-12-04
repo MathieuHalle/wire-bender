@@ -2,6 +2,7 @@
 // First run in public mode (spec §3): the setup code from the server's log, then a sign-in.
 // The account that signs in becomes the admin and takes over this server's local boards.
 // Already signed in, the code makes this account the admin at once (ruling R9).
+// Once the server has an admin the page says so and shows no form, to everyone (utils/setupPage.ts).
 definePageMeta({ layout: 'auth' })
 useHead({ title: 'Setup · WireBender' })
 
@@ -18,6 +19,7 @@ const error = ref<string | null>(null)
 /** The code was right: signed out, sign in next. */
 const accepted = ref(false)
 const done = ref(false)
+const view = computed(() => setupView({ me: me.value, accepted: accepted.value, gone: done.value }))
 const toast = useToast()
 
 async function send() {
@@ -50,23 +52,29 @@ async function send() {
     </h1>
 
     <p
-      v-if="me?.mode === 'public' && refused && !accepted && !done"
+      v-if="refused && view === 'form'"
       class="text-sm text-warning"
       role="alert"
     >
-      You are signed in, but this account was not made the admin: either the server already
-      has an admin, or it restarted and printed a new setup code after you entered yours. If
-      there is a new code in the log, enter it below.
+      You are signed in, but this account was not made the admin: the server restarted and
+      printed a new setup code after you entered yours. Enter the new code from the log below.
+    </p>
+    <p
+      v-else-if="refused && view === 'done'"
+      class="text-sm text-warning"
+      role="alert"
+    >
+      You are signed in, but this account was not made the admin.
     </p>
 
     <p
-      v-if="!me"
+      v-if="view === 'loading'"
       class="text-sm text-muted"
     >
       Loading…
     </p>
 
-    <template v-else-if="me.mode === 'local'">
+    <template v-else-if="view === 'local'">
       <p class="text-sm">
         This server runs in local mode: there is no setup and no admin to make.
       </p>
@@ -78,19 +86,19 @@ async function send() {
       />
     </template>
 
-    <template v-else-if="done">
+    <template v-else-if="view === 'done'">
       <p class="text-sm">
-        Setup is done: this server has an admin.
+        Setup is done: this server has an admin. There is nothing to enter here.
       </p>
       <UButton
-        to="/boards"
-        label="Back to boards"
+        to="/"
+        label="Go to the start page"
         variant="soft"
         class="self-start"
       />
     </template>
 
-    <template v-else-if="accepted">
+    <template v-else-if="view === 'accepted' && me">
       <p class="text-sm">
         Code accepted. Now sign in: the account you sign in with becomes the admin of this
         server, and takes over the boards made on it in local mode, with their history.
@@ -99,7 +107,7 @@ async function send() {
     </template>
 
     <form
-      v-else
+      v-else-if="me"
       class="space-y-3"
       @submit.prevent="send"
     >
