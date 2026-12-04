@@ -54,10 +54,16 @@ function choiceOf(shape: BoardShape | undefined): ShapeChoice {
   return Object.values(shape.corners)[0]?.cut ?? 'rect'
 }
 
-/** The preset menu: Custom first, then the presets in their order. */
+/** A board made for one part (the round connector board): after the general boards in the menu. */
+const forOnePart = (p: { parts?: unknown[] }) => !!p.parts?.length
+
+/**
+ * The preset menu: Custom first, then the general boards in their order (prototype boards,
+ * breadboards, stripboards), then the boards made for one part.
+ */
 export const PRESET_ITEMS: { label: string, value: string }[] = [
   { label: 'Custom', value: 'custom' },
-  ...BOARD_PRESETS.map(p => ({ label: p.name, value: p.id }))
+  ...[...BOARD_PRESETS.filter(p => !forOnePart(p)), ...BOARD_PRESETS.filter(forOnePart)].map(p => ({ label: p.name, value: p.id }))
 ]
 
 const presetOf = (d: NewBoardDraft) => BOARD_PRESETS.find(p => p.id === d.preset)

@@ -21,10 +21,10 @@ describe('pinsJoined on a stripboard', () => {
     const b = mk({ board: strips, parts: [dip8('E10')] })
     const f = of(b)
     expect(f.map(x => x.message)).toEqual([
-      'Pins joined: strip E1–E20 joins U1.1 (at E10) and U1.8 (at E13), two pins of U1 with no net. Cut at one of E11 or E12, unless they are meant to be joined',
-      'Pins joined: strip F1–F20 joins U1.2 (at F10) and U1.7 (at F13), two pins of U1 with no net. Cut at one of F11 or F12, unless they are meant to be joined',
-      'Pins joined: strip G1–G20 joins U1.3 (at G10) and U1.6 (at G13), two pins of U1 with no net. Cut at one of G11 or G12, unless they are meant to be joined',
-      'Pins joined: strip H1–H20 joins U1.4 (at H10) and U1.5 (at H13), two pins of U1 with no net. Cut at one of H11 or H12, unless they are meant to be joined'
+      'Pins joined: strip E1–E20 joins U1.1 (at E10) and U1.8 (at E13), two pins of U1 with no net. Cut at one of E11 or E12, unless they are meant to be joined.',
+      'Pins joined: strip F1–F20 joins U1.2 (at F10) and U1.7 (at F13), two pins of U1 with no net. Cut at one of F11 or F12, unless they are meant to be joined.',
+      'Pins joined: strip G1–G20 joins U1.3 (at G10) and U1.6 (at G13), two pins of U1 with no net. Cut at one of G11 or G12, unless they are meant to be joined.',
+      'Pins joined: strip H1–H20 joins U1.4 (at H10) and U1.5 (at H13), two pins of U1 with no net. Cut at one of H11 or H12, unless they are meant to be joined.'
     ])
     expect(f.every(x => x.severity === 'warning')).toBe(true)
     expect(f[0]!.holes).toEqual(['E11', 'E12'])
@@ -43,7 +43,7 @@ describe('pinsJoined on a stripboard', () => {
   })
   it('says a two-lead part with both leads on one strip is shorted out', () => {
     const f = of(mk({ board: strips, parts: [axial('R1', 'B2', 'B6', null)] }))
-    expect(f.map(x => x.message)).toEqual(['Shorted out: strip B1–B20 joins both leads of R1 (B2 and B6), so the current goes past the part. Cut at one of B3, B4 or B5'])
+    expect(f.map(x => x.message)).toEqual(['Shorted out: strip B1–B20 joins both leads of R1 (B2 and B6), so the current goes past the part. Cut at one of B3, B4 or B5.'])
     expect(f[0]!.holes).toEqual(['B3', 'B4', 'B5'])
     // One lead with a net, one without: still shorted out.
     expect(of(mk({ board: strips, parts: [axial('R1', 'B2', 'B6', 'X', null)] }))).toHaveLength(1)
@@ -61,17 +61,17 @@ describe('pinsJoined on a stripboard', () => {
     const b = mk({ board: strips, parts: [dip8('E10', 0, ['VCC', null, null, null, null, null, null, null])] })
     const f = of(b)
     expect(f).toHaveLength(4)
-    expect(f[0]!.message).toBe('Pins joined: strip E1–E20 joins U1.1 (at E10) and U1.8 (at E13), two pins of U1 (U1.8 has no net). Cut at one of E11 or E12, unless they are meant to be joined')
+    expect(f[0]!.message).toBe('Pins joined: strip E1–E20 joins U1.1 (at E10) and U1.8 (at E13), two pins of U1 (U1.8 has no net). Cut at one of E11 or E12, unless they are meant to be joined.')
     expect(of(b, 'cutProposal')).toEqual([])
   })
   it('proposes no hole another lead is in, and says when none is free', () => {
     const taken = mk({ board: strips, parts: [dip8('E10'), header('J1', 'E11', null)] })
     expect(of(taken)[0]!.holes).toEqual(['E12'])
-    expect(of(taken)[0]!.message).toMatch(/\. Cut at E12, unless they are meant to be joined$/)
+    expect(of(taken)[0]!.message).toMatch(/\. Cut at E12, unless they are meant to be joined\.$/)
     // Turned: pins 1 to 4 along one strip, hole by hole, and 5 to 8 along another.
     const along = of(mk({ board: strips, parts: [dip8('E10', 90)] }))
     expect(along).toHaveLength(6)
-    expect(along[0]!.message).toMatch(/with no free hole between them to cut\. Move or turn the part, unless they are meant to be joined$/)
+    expect(along[0]!.message).toMatch(/with no free hole between them to cut\. Move or turn the part, unless they are meant to be joined\.$/)
     expect(proposedCuts(along[0]!)).toEqual([])
     expect(along[0]!.holes).toHaveLength(2)
   })
@@ -86,7 +86,7 @@ describe('pinsJoined on a breadboard', () => {
     // Not turned: pins 1–4 down column 5, one clip strip (the case `short` reports when it has nets).
     const f = of(mk({ board: breadboard400(), parts: [dip8('D5')] }))
     expect(f).toHaveLength(6)
-    expect(f[0]!.message).toBe('Pins joined: strip j5–f5 (D5–H5) joins U1.1 (at j5 (D5)) and U1.2 (at i5 (E5)), two pins of U1 with no net. Move the part to other strips, unless they are meant to be joined (a chip goes across the channel)')
+    expect(f[0]!.message).toBe('Pins joined: strip j5–f5 (D5–H5) joins U1.1 (at j5 (D5)) and U1.2 (at i5 (E5)), two pins of U1 with no net. Move the part to other strips, unless they are meant to be joined (a chip goes across the channel).')
     expect(f.every(x => proposedCuts(x).length === 0 && !/cut/i.test(x.message))).toBe(true)
   })
   it('says nothing for a chip across the channel', () => {
@@ -99,7 +99,7 @@ describe('pinsJoined on a breadboard', () => {
   })
   it('says a resistor with both leads in one clip strip is shorted out', () => {
     const f = of(mk({ board: breadboard400(), parts: [axial('R1', 'D5', 'G5', null)] }))
-    expect(f.map(x => x.message)).toEqual(['Shorted out: strip j5–f5 (D5–H5) joins both leads of R1 (j5 (D5) and g5 (G5)), so the current goes past the part. Move one lead to another strip'])
+    expect(f.map(x => x.message)).toEqual(['Shorted out: strip j5–f5 (D5–H5) joins both leads of R1 (j5 (D5) and g5 (G5)), so the current goes past the part. Move one lead to another strip.'])
   })
 })
 

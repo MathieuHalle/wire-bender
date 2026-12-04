@@ -57,6 +57,16 @@ export const tagFieldEnabled = (state: TagsState): boolean => state.kind === 'kn
 export const fieldAfterAdd = (now: string, sent: string, ok: boolean): string => (ok || now !== '' ? now : sent)
 
 export const TOO_MANY_TAGS = `A board has at most ${MAX_TAGS} tags. Remove one first.`
+
+/**
+ * A refusal of the tags API as the editor shows it. The API's sentence ends with what a program
+ * should do next ("Send the list without it."); a person in the editor sent no list, so that
+ * part becomes what happened here: nothing was changed. Any other message is shown as it is.
+ */
+export function tagRefusal(message: string): string {
+  const forPrograms = / ?Send the list without it\.$/
+  return forPrograms.test(message) ? `${message.replace(forPrograms, '')} The board's tags were not changed.` : message
+}
 export const TAGS_CHANGED_ELSEWHERE = 'The tags were changed somewhere else just now. This is the list as it is; try again.'
 
 /** A failed change, said with the tag it was about: the field may hold something else by now. */
@@ -166,7 +176,7 @@ export function createTagEditor(deps: TagEditorDeps): TagEditorModel {
         return true
       }
       if (!('conflict' in r)) {
-        error.value = failure(c, r.message)
+        error.value = failure(c, tagRefusal(r.message))
         return false
       }
       // Someone else changed the list: show theirs, and redo the one change on it.
