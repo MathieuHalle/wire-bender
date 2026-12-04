@@ -348,15 +348,28 @@ describe('access middleware, public mode', () => {
   })
 
   // Browser tests of 3 and 4 December 2026: `/pair` showed `{"error":"not found"}` as text.
-  it('the pairing page is an unknown page like any other: the 404 the app draws its not-found page for, never the API\'s JSON', async () => {
+  it('the pairing page, asked for by a browser, is an unknown page like any other: the 404 the app draws its not-found page for', async () => {
     const id = newUser()
     for (const s of [{}, { user: { id } }]) {
       session = s
       for (const url of ['/pair', '/pair?code=123456', '/pair/']) {
-        const e = publicEvent('GET', url)
+        const e = publicEvent('GET', url, { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' })
         await expect((async () => middleware(e))(), url).rejects.toMatchObject({ statusCode: 404, statusMessage: 'Page not found' })
-        // Nothing was answered here: the error is the framework's to draw (app/error.vue), or to send as JSON to a caller that asks for JSON.
+        // Nothing was answered here: the error page is the framework's to draw (app/error.vue).
         expect(e.status, url).toBeUndefined()
+      }
+    }
+  })
+
+  // Review of pull request 15: a script that fetched `/pair` got the framework's error JSON, not the API's.
+  it('the pairing page, asked for by anything else, keeps the API\'s 404', async () => {
+    const id = newUser()
+    for (const s of [{}, { user: { id } }]) {
+      session = s
+      for (const accept of [undefined, '*/*', 'application/json']) {
+        const e = publicEvent('GET', '/pair', accept === undefined ? {} : { accept })
+        expect(await middleware(e), String(accept)).toEqual({ error: 'not found' })
+        expect(e.status, String(accept)).toBe(404)
       }
     }
   })

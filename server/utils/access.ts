@@ -335,6 +335,12 @@ export function notFoundIsPage(method: string, path: string): boolean {
   return plainPath(pathname) && !(pathname === '/api' || pathname.startsWith('/api/') || pathname.startsWith('/_'))
 }
 
+/** Whether a request's `Accept` header asks for a page: a browser's navigation names `text/html`; curl's "anything" and a script's `application/json` do not. */
+export function wantsHtml(accept: string | string[] | undefined): boolean {
+  const value = Array.isArray(accept) ? accept.join(',') : accept
+  return typeof value === 'string' && /(^|[\s,])text\/html\b/i.test(value)
+}
+
 /** The old page URLs and where each moved to (the dashboard layout). */
 const MOVED_PAGES: Record<string, string> = {
   '/account': '/settings/account',

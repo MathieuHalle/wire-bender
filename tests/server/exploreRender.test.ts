@@ -384,10 +384,11 @@ describe.skipIf(why !== null)(`the browse pages as the server renders them${why 
       expect(html).not.toContain('Pair this device')
       expect(unknown.headers.get('content-type')).toBe(pair.headers.get('content-type'))
     }
-    // A caller that does not ask for a page gets JSON, and the pairing API its own 404.
-    const plain = await fetch(`${on.base}/pair`, { headers: { accept: 'application/json' } })
-    expect(plain.status).toBe(404)
-    expect(plain.headers.get('content-type')).toContain('json')
+    // A caller that does not ask for a page keeps the API's own 404, as before this branch.
+    for (const accept of ['application/json', '*/*']) {
+      const plain = await fetch(`${on.base}/pair`, { headers: { accept } })
+      expect([plain.status, await plain.json()], accept).toEqual([404, { error: 'not found' }])
+    }
     const api = await fetch(`${on.base}/api/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
     expect([api.status, await api.json()]).toEqual([404, { error: 'not found' }])
     // This server has an admin (Root-Quux): setup is closed for a guest and for an account alike.

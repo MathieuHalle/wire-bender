@@ -20,12 +20,14 @@
 // a listable board follow. Then the public pages an app that extends this one names in its
 // app config (`wirebender.sitemap`: its landing, terms, guides), then the boards.
 import { desc, eq } from 'drizzle-orm'
+import { normalPath } from '#shared/dashboard'
 import { explorePath } from '#shared/explore'
 import { isSitePath } from '#shared/sitePath'
 import type { Db } from '../db'
 import { boards, users } from '../db/schema'
 import { exploreOn } from './exploreSettings'
 import { LIST_QUIET_MS, listable, onListingsReset } from './listable'
+import { ROBOTS_DISALLOW } from './robots'
 import { tagUses } from './tags'
 
 /** The sitemap protocol's limit for one file. Past it the boards changed longest ago are left out. */
@@ -42,19 +44,41 @@ export interface SitemapPage { path: string, changedAt?: number }
 /** At most this many configured pages (`wirebender.sitemap`) are listed. */
 export const MAX_SITEMAP_EXTRA = 1000
 
+/** What a listed path is made of, once normal: letters, digits, `-`, `_`, `.`, `~` and `/`. */
+const PLAIN_PATH = /^\/[a-z0-9\-_.~/]*$/
+/**
+ * Prefixes that are this app's own and never an extending app's page to list: what
+ * robots.txt keeps crawlers out of (the API, sign-in, the dashboard), the boards' pages
+ * (`/b/`: the listable ones are listed by the server, by its rule alone), the browse pages
+ * (`/explore`: listed by the server when it has them, a 404 when it has not), and the
+ * framework's own paths.
+ */
+const OWN_PREFIXES = [...ROBOTS_DISALLOW.map(p => p.replace(/\/$/, '')), '/b', '/explore']
+const isOwn = (path: string): boolean => path.startsWith('/_') || OWN_PREFIXES.some(p => path === p || path.startsWith(`${p}/`))
+
 /**
  * The paths in a configured list (`appConfig.wirebender.sitemap`) that can be listed, in
  * order, each once. The list comes from configuration, so nothing about it is trusted
  * (as the sidebar's entries, app/utils/nav.ts `navLinks`): anything that is not a list is
- * no paths, and what is not a same-site path (`//host`, an `https:` address, a backslash, a
- * space), or has a fragment, is left out. Never throws.
+ * no paths. A path is read as the app's router reads it (shared/dashboard.ts `normalPath`:
+ * percent-escapes decoded, lower case, one slash at a time, none at the end) and listed in
+ * that form, so two spellings of a page are one entry. Left out, without an error:
+ * - what is not a same-site path (`//host`, an `https:` address, a backslash, a space);
+ * - a path with a query or a fragment, a `.` or `..` segment, or any character outside
+ *   letters, digits, `-`, `_`, `.`, `~` and `/` once decoded (`<`, `&`, a space, another script);
+ * - a path under one of this app's own prefixes (`OWN_PREFIXES`): `/api`, `/boards`,
+ *   `/settings`, `/b/…`, `/explore…` and the like.
+ * Never throws.
  */
 export function sitemapExtra(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
   const out = new Set<string>()
   for (const item of raw as unknown[]) {
     if (out.size >= MAX_SITEMAP_EXTRA) break
-    if (isSitePath(item) && !item.includes('#')) out.add(item)
+    if (!isSitePath(item) || /[?#]/.test(item)) continue
+    const path = normalPath(item)
+    if (!PLAIN_PATH.test(path) || path.split('/').some(seg => seg === '.' || seg === '..') || isOwn(path)) continue
+    out.add(path)
   }
   return [...out]
 }

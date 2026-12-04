@@ -42,6 +42,26 @@ export function baseTags(input: unknown): string[] | null {
   return tags.every(t => t !== null) ? [...new Set(tags)].sort() : null
 }
 
+/** What a browser's tags write without `base` is told (428): the person sees it under the tag field of a tab opened before 0.4.3. */
+export const TAGS_RELOAD = 'Reload the page: this tab\'s editor is out of date. Nothing was changed, and the board still has its tags.'
+
+/**
+ * Whether a tags write must say what it was made from (`base`): every write a browser sends.
+ * A tab opened before the editor sent `base` keeps sending "the tags I was shown, plus one",
+ * and it was shown none; the server cannot tell that from a list meant as a whole unless
+ * the app's own writes always carry `base`. So a write by a browser without it is refused.
+ *
+ * A browser is: in public mode, a signed-in session (no token and no assistant connection,
+ * both of which are `who.token`); in local mode, where a script on this computer has no
+ * token either, a request that carries an `Origin` header (`fromPage`), which every browser
+ * sends with a `PUT` and curl, the CLI and the stdio MCP server do not. A token, a
+ * connection and a local script send a whole list on purpose and need no `base`.
+ */
+export function tagsNeedBase(who: Who, fromPage: boolean): boolean {
+  if (who.kind === 'anonymous' || who.token) return false
+  return who.kind === 'user' || fromPage
+}
+
 /**
  * Whether `who` may add or remove a reserved tag: an admin signed in (public mode) or the
  * local user (local mode), and never through a token or an assistant connection.

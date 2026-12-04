@@ -19,7 +19,7 @@ import { access, allows, recordVisit, type Access, type Role } from './boardAcce
 import { boardOverviewSvg } from '../../export/svg'
 import { MAX_BOARD_BYTES, MAX_BODY_BYTES, boardBytes, createBoard, getBoard, getBoardRow, getRevision, listBoards, listRevisions, newBoardVisibility, sharedVisits, type SharedInfo } from './boards'
 import { openRoom, type Room } from './rooms'
-import { baseTags, judgeTags, tagsOf, writeTags } from './tags'
+import { TAGS_RELOAD, baseTags, judgeTags, tagsNeedBase, tagsOf, writeTags } from './tags'
 import { authorIdOf, type Who } from './who'
 import { authorsShown, ownerShown, viewerOf } from './whoSees'
 
@@ -370,15 +370,19 @@ export const tagsRefusal = ownerRefusal
  * `409` with `tags`, the list as it is, like a board write whose `baseRevision` is not the
  * head. The app's editor always sends it, so an editor that knows less than the server (it
  * never read the tags, or another tab or an assistant changed them) cannot replace tags it
- * never showed. Without `base` the list replaces whatever is there: a script or an assistant
- * that sends a whole list means it. The read, the comparison and the write are one
- * synchronous step, so nothing comes between them.
+ * never showed. Without `base` the list replaces whatever is there, for a token, an assistant
+ * connection and a local script: they send a whole list and mean it. A browser's write
+ * without `base` (`fromPage`: the request has an `Origin`; utils/tags.ts `tagsNeedBase`) is a
+ * tab still running the editor of before 0.4.3: `428` with a message to reload the page,
+ * and nothing written. The read, the comparison and the write are one synchronous step, so
+ * nothing comes between them.
  */
-export function setBoardTags(db: Db, req: BoardRequest, text: string): ApiResult {
+export function setBoardTags(db: Db, req: BoardRequest, text: string, fromPage = false): ApiResult {
   return withOwner(db, req, (a) => {
     const p = parseBody(text)
     if (!p.ok) return p.result
     if (!('tags' in p.json)) return invalid('tags: must be a list of tags')
+    if (!('base' in p.json) && tagsNeedBase(req.who, fromPage)) return { status: 428, body: { error: TAGS_RELOAD } }
     const current = tagsOf(db, a.boardId)
     if ('base' in p.json) {
       const base = baseTags(p.json.base)

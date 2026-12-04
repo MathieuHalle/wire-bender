@@ -9,7 +9,7 @@
 // The state and both rules are in utils/tagEditor.ts.
 // A reserved tag (`featured`) is the admin's: it shows, is sent back as read, and only an admin can take it off.
 import { MAX_TAGS, TAG_RULE, cleanTag, isReservedTag } from '~core/tags'
-import { createTagEditor, tagFieldEnabled, type TagWrite } from '~/utils/tagEditor'
+import { createTagEditor, fieldAfterAdd, tagFieldEnabled, type TagWrite } from '~/utils/tagEditor'
 
 const props = defineProps<{
   /** The board's id (the owner's key). */
@@ -25,12 +25,12 @@ const FIELD_ID = 'board-info-tag'
 const { me } = useMe()
 const mayReserve = computed(() => me.value?.mode === 'local' || !!me.value?.user?.isAdmin)
 
-const url = () => `/api/boards/${encodeURIComponent(props.boardId)}/tags`
-const { state, saving, error, load, reset, change } = createTagEditor({
-  read: async () => (await $fetch<{ tags: string[] }>(url())).tags,
-  async write(tags, base): Promise<TagWrite> {
+const url = (board: string) => `/api/boards/${encodeURIComponent(board)}/tags`
+const { state, saving, error, open, load, change } = createTagEditor({
+  read: async board => (await $fetch<{ tags: string[] }>(url(board))).tags,
+  async write(board, tags, base): Promise<TagWrite> {
     try {
-      return { ok: true, tags: (await $fetch<{ tags: string[] }>(url(), { method: 'PUT', body: { tags, base } })).tags }
+      return { ok: true, tags: (await $fetch<{ tags: string[] }>(url(board), { method: 'PUT', body: { tags, base } })).tags }
     } catch (e) {
       const { statusCode, data } = e as { statusCode?: number, data?: { tags?: unknown } }
       if (statusCode === 409 && Array.isArray(data?.tags)) return { ok: false, conflict: data.tags.map(String) }
@@ -38,16 +38,13 @@ const { state, saving, error, load, reset, change } = createTagEditor({
     }
   }
 })
-// Another board: forget the old one's tags before anything else. The tab coming on show: read
-// them again (another tab or an assistant may have changed them).
-watch(() => props.boardId, () => {
-  reset()
-  void load()
-})
+// Another board: the editor starts over for it (the old board's late answers are ignored).
+// The tab coming on show: read the tags again (another tab or an assistant may have changed them).
+watch(() => props.boardId, id => void open(id))
 watch(() => props.active, (active) => {
   if (active) void load()
 })
-onMounted(() => void load())
+onMounted(() => void open(props.boardId))
 
 /** The tags, once known. Empty while they are not: nothing reads this as "no tags" without checking `known`. */
 const known = computed(() => state.value.kind === 'known')
@@ -64,25 +61,32 @@ const typed = ref('')
  */
 const focusField = () => nextTick(() => document.getElementById(FIELD_ID)?.focus())
 
-async function add(raw: string) {
-  if (!known.value || saving.value) return
+/**
+ * Adds what was typed (or a suggestion). The field is emptied at once so the next tag can be
+ * typed while this one is saved; a change made during a save waits its turn (utils/tagEditor.ts),
+ * and an add that does not go through comes back into the field, with the reason under it.
+ */
+async function add(raw: string, fromField: boolean) {
+  if (!known.value) return
   const tag = cleanTag(raw)
   if (tag === null) {
     if (raw.trim() !== '') error.value = `That is not a tag: ${TAG_RULE}.`
     return
   }
-  if (await change({ add: tag })) typed.value = ''
+  if (fromField) typed.value = ''
   void focusField()
+  const ok = await change({ add: tag })
+  if (fromField) typed.value = fieldAfterAdd(typed.value, raw, ok)
 }
 async function remove(tag: string) {
-  await change({ remove: tag })
   void focusField()
+  await change({ remove: tag })
 }
 
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' || e.key === ',') {
     e.preventDefault()
-    void add(typed.value)
+    void add(typed.value, true)
   } else if (e.key === 'Backspace' && typed.value === '' && own.value.length > 0 && !saving.value) {
     void remove(own.value[own.value.length - 1]!)
   }
@@ -142,7 +146,6 @@ const placeholder = computed(() => {
             v-if="!isReservedTag(t) || mayReserve"
             type="button"
             class="rounded-sm text-muted hover:text-default"
-            :disabled="saving"
             :aria-label="`Remove the tag ${t}`"
             @click="remove(t)"
           >
@@ -209,8 +212,7 @@ const placeholder = computed(() => {
         icon="i-lucide-plus"
         :label="s.tag"
         :title="s.count ? `${s.count} public ${s.count === 1 ? 'board' : 'boards'}` : undefined"
-        :disabled="saving"
-        @click="add(s.tag)"
+        @click="add(s.tag, false)"
       />
     </div>
     <p class="text-xs text-muted">

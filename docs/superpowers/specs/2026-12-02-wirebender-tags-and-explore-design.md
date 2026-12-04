@@ -601,3 +601,40 @@ Tested: the data (`tests/server/explore.test.ts`), the middleware's status and h
 (`exploreFrame.test.ts`), and the built server's HTML for an unused tag against a private
 board's, a hidden board's and a day-old board's tag, compared to the byte, with the sitemap
 (`exploreRender.test.ts`).
+
+## Review of pull request 15 (2026-12-04)
+
+- **A browser's tags write must carry `base`.** A tab opened before the deploy runs the old
+  editor and keeps sending "the tags I was shown, plus one" with no `base`, and it was shown
+  none. `PUT /api/boards/:id/tags` without `base` is now refused when a browser sends it:
+  `428 { "error": "Reload the page: this tab's editor is out of date. Nothing was changed, and
+  the board still has its tags." }`, nothing written. The old editor shows a refusal's `error`
+  in red under its field and keeps the text typed, so the person reads that sentence.
+  A browser is, in public mode, a signed-in session (no token, no assistant connection). In
+  local mode a script on this computer has no token either (the CLI, the stdio MCP server,
+  curl), so there a browser is a request with an `Origin` header, which a browser sends with
+  every `PUT` and those do not (Claude's call: the review asked for "local mode's own-computer
+  user too", which taken alone would have broken `set_board_tags` on a local server). A token,
+  a connection and a local script replace the whole list without `base`, as before; a new
+  board's `tags` (`POST /api/boards`) need none. `server/utils/tags.ts` `tagsNeedBase`.
+- **The editor's state is of one board** (`open(board)`). Found by the review: board A's
+  write out, board B opened, B's read answered and was discarded, "Loading" for good. A late
+  answer of the board before is now ignored and holds nothing up; a read set aside because a
+  write of the same board was out is made again when the writes settle; a failed read is
+  `failed`, with "Try again".
+- **What is done during a save waits its turn.** A second add or remove while one was saving
+  was dropped without a word. Changes now queue and are applied in order, each made from
+  the list the one before left. The field is emptied when a tag is sent, so the next can be
+  typed at once; an add that fails comes back into the field unless something else was typed,
+  and its reason names the tag ("\"led\" was not added. …"). Backspace in an empty field still
+  removes nothing while a save is under way: the chip it would remove is not the one the
+  person sees last.
+- **The regression test says what it is** (`tests/app/boardMeta.test.ts`): it cannot run on
+  main (the function it reads was cut out by the fix), so it writes out main's editor state,
+  drives it as the page did to show the loss, and holds today's pieces against the same steps;
+  its comment says which line to revert to see it fail.
+- **The sitemap's configured paths** are read as the router reads them and listed in that
+  form, in plain characters only, and never under one of the app's own prefixes (`/explore`,
+  on or off: the server lists its own; `/b/`, the dashboard, the API, sign-in).
+- **`GET /pair` in public mode** is the not-found page only for a caller whose `Accept` names
+  `text/html`; anything else keeps the API's `404 { "error": "not found" }`.

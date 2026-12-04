@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import { SIGN_IN_FIRST, dashboardTarget, isDashboardPath } from '#shared/dashboard'
-import { TOKEN_REFUSED, gate, legacyRedirect, notFoundIsPage, ownErrorRender, publicGate, refusal, tokenRefusal } from '../utils/access'
+import { TOKEN_REFUSED, gate, legacyRedirect, notFoundIsPage, ownErrorRender, publicGate, refusal, tokenRefusal, wantsHtml } from '../utils/access'
 import { cookieSecure, enforceCookieSecure, type CookieRes } from '../utils/cookieSecure'
 import { mcpChallengeFor } from '../utils/mcpHttp'
 import { checkMode, type Mode } from '../utils/mode'
@@ -96,7 +96,9 @@ async function signedIn(event: H3Event) {
   if (g === 'not-found') {
     // A page that does not exist in this mode (`/pair`) is an unknown page like any other: the
     // app's not-found page for a browser (app/error.vue), never the API's JSON shown as text.
-    if (notFoundIsPage(event.method, event.path)) throw createError({ statusCode: 404, statusMessage: 'Page not found' })
+    // Only for a caller that asks for a page (`Accept: text/html`, as the framework decides for
+    // any unknown address): a script that fetches `/pair` keeps the API's JSON, as before.
+    if (notFoundIsPage(event.method, event.path) && wantsHtml(getRequestHeader(event, 'accept'))) throw createError({ statusCode: 404, statusMessage: 'Page not found' })
     setResponseStatus(event, 404)
     return { error: 'not found' }
   }
